@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-lifecycle-restart";
-  imageClosureIdentity = "ae00f0df87ad44a052e82d44910fe4c88a90a0f591be60a6f38abaa6a6799e4c";
+  imageClosureIdentity = "7695baa944e5c6658986b638d810f77b38fe077b54895f0952186fd5601c458f";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

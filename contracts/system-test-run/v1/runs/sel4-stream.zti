@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-stream";
-  imageClosureIdentity = "27cc2d9f39e3f16afd5a2e0c4b6fd0a96c5d827a4729e36bcfa5b3c27c4b0b41";
+  imageClosureIdentity = "b5f3a53cf3687015c98476e040ca16b514984c5d340eeb0273caaa6f24aa0d9c";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

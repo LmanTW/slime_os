@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-boot";
-  imageClosureIdentity = "c124df0fed22226c2535cddd6f4f3df4188867207d8ad8af096d89182c5e558b";
+  imageClosureIdentity = "b5b400e19ce075fcab7016061ea8d9c114c72168eb918953c6547038480ddcfb";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];
