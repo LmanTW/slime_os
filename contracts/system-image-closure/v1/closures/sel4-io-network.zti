@@ -70,22 +70,22 @@
     sdkRelease = {
       path = "contracts/system-image-closure/v1/inputs/sdk-release.json";
       kind = "file";
-      identity = "72f6402b68f42395c400975f2a92fcd45592235fe57edf1829c93cdab82d9497";
+      identity = "ca831610bc64004c91b06ce71374fd28c6291cb6124308881a6fc7a2a8b09b54";
     };
     prefix = {
       path = "contracts/system-image-closure/v1/inputs/sel4-prefix";
       kind = "tree";
-      identity = "c33e54a3948b2ff75b406a4ab26db38f9223e641f5fa321dff3b4ed5106374e9";
+      identity = "8ec18dc551401eacc51c91be90616b51007a58ce8b9bdefccd4611290dfe5cc1";
     };
     toolchain = "nightly-2026-04-04";
-    rustSel4Commit = "070c6a384a01ce0f6c60e081fddc8c40fb2a6132";
+    rustSel4Commit = "d441a880938209f661201704dfbee7b91c5aa905";
   };
   root = {
     role = "embedded-generation";
     implementation = {
       path = "slime-root";
       kind = "tree";
-      identity = "865c3feeb5ee8115b5189e274bbc020c933eac11f33cd21e445646771343b057";
+      identity = "8a0fc5fac9fe2b1e6ee96704f3f1431e448dbc3c605ad5c1b787bbc832e141fa";
     };
     parameters = [];
   };
@@ -176,7 +176,7 @@
       artifact = {
         path = "just";
         kind = "tree";
-        identity = "d3c5fb5fccb68265a7190d774aa7391ede2637095e7c0bd59032a0055e22ad69";
+        identity = "ed7c64128957c24e7c28e9dfff97d526ab1f0ede422d4ec0f6bb4d8a8663b17d";
       };
     };
     {

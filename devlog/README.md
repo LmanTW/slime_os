@@ -415,3 +415,4 @@ The `Keys` column carries the human aliases the entries are searched by, so "whi
 | 2026-09-07 | [The work-item store hard cutover: deleting the pre-MyQue identifier system](2026-09-07-work-item-store-hard-cutover/index.md) | Change | Verified | MQ3 |
 | 2026-09-07 | [Memory capacity milestones: mechanism before larger working sets](2026-09-07-memory-capacity-milestones/index.md) | Decision | Proposed | MEM-CAPACITY, MEM-LARGE, MEM-ARENAS, MEM-64M, MEM-PLATFORM, MEM-1G |
 | 2026-09-07 | [Mixed-size private frames preserve exact growth semantics](2026-09-07-mem-large-private-frames/index.md) | Change | Verified | MEM-LARGE |
+| 2026-09-08 | [MEM-ARENAS: capacity-scaled CSpace and segmented task backing](2026-09-08-mem-arenas-segmented-backing/index.md) | Change | Verified | MEM-ARENAS |

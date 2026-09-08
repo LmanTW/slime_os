@@ -1546,12 +1546,17 @@ pub(super) fn serve_instance_graph(
         terminations.recorded(),
     );
     sel4::debug_println!(
-        "SLIME_ROOT allocator live_slots={} live_objects={} live_bytes={} slot_reuses={} arena_reuses={}",
+        "SLIME_ROOT allocator live_slots={} free_slots={} live_objects={} live_bytes={} mapped_ram={} reusable_ram={} allocation_descriptors_free={} extent_descriptors_free={} slot_reuses={} extent_reuses={}",
         allocator.live_slots(),
+        allocator.free_slots(),
         allocator.live_objects(),
         allocator.live_bytes(),
+        tasks.private_memory().total_pages() * child_vspace::GRANULE_SIZE,
+        allocator.reusable_extent_bytes(),
+        allocator.allocation_descriptors_free(),
+        allocator.extent_descriptors_free(),
         allocator.slots_reused(),
-        allocator.arena_reuses(),
+        allocator.extents_reused(),
     );
     let completed = completed_required.iter().filter(|done| **done).count();
     if live == 0 && required != 0 && completed == required {
