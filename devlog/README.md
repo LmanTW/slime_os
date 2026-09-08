@@ -416,3 +416,4 @@ The `Keys` column carries the human aliases the entries are searched by, so "whi
 | 2026-09-07 | [Memory capacity milestones: mechanism before larger working sets](2026-09-07-memory-capacity-milestones/index.md) | Decision | Proposed | MEM-CAPACITY, MEM-LARGE, MEM-ARENAS, MEM-64M, MEM-PLATFORM, MEM-1G |
 | 2026-09-07 | [Mixed-size private frames preserve exact growth semantics](2026-09-07-mem-large-private-frames/index.md) | Change | Verified | MEM-LARGE |
 | 2026-09-08 | [MEM-ARENAS: capacity-scaled CSpace and segmented task backing](2026-09-08-mem-arenas-segmented-backing/index.md) | Change | Verified | MEM-ARENAS |
+| 2026-09-08 | [Private growth: the rollback boundary, failed-map ownership, and worker IPC](2026-09-08-private-growth-rollback-and-worker-ipc/index.md) | Defect | Verified | none |

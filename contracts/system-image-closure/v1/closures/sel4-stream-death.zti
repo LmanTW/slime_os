@@ -107,7 +107,7 @@
     implementation = {
       path = "slime-root";
       kind = "tree";
-      identity = "8a0fc5fac9fe2b1e6ee96704f3f1431e448dbc3c605ad5c1b787bbc832e141fa";
+      identity = "3f1d9fec6a1e97cc3d92810683605605243ddac0affa0f5fd7586bb4b453b2c2";
     };
     parameters = [];
   };
@@ -182,7 +182,7 @@
       artifact = {
         path = "contracts/component-spec/v1";
         kind = "tree";
-        identity = "d851ea32d8e123461b44b295feb4d9911af62b1df41abab6e0644269bafa444e";
+        identity = "4a26299c549382e256d0f62e6e02bc77089b48d73b080666d559985acf1fc606";
       };
     };
     {
@@ -198,7 +198,7 @@
       artifact = {
         path = "just";
         kind = "tree";
-        identity = "ed7c64128957c24e7c28e9dfff97d526ab1f0ede422d4ec0f6bb4d8a8663b17d";
+        identity = "f93d9df05d9ee30cf6015923f523ee81e8eab8773828c681af2316d327476d19";
       };
     };
     {
@@ -214,7 +214,7 @@
       artifact = {
         path = "slime-root/child";
         kind = "tree";
-        identity = "020bdeb47a534c86a28eb7c736ce7af4f3bb63a48dfb11508a40c3cc56d74794";
+        identity = "22704008ada7281a790debeb595e6c06c27939c69801a5ffeae0267b8c606250";
       };
     };
     {
