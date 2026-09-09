@@ -272,7 +272,7 @@ test_sel4_root:
     fi
     # MEM-ARENAS covers four-holder capacity against static and private costs,
     # static-record ownership, arithmetic overflow, and retained-leaf reclaim.
-    expected=222
+    expected=227
     # Use the toolchain pinned to the installed seL4 prefix, not the ambient one.
     toolchain="$(python3 -c "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('sel4/pins.toml').read_text())['rust_sel4']['toolchain'])")"
     host="$(rustc -vV | sed -n 's/^host: //p')"

@@ -418,3 +418,4 @@ The `Keys` column carries the human aliases the entries are searched by, so "whi
 | 2026-09-08 | [MEM-ARENAS: capacity-scaled CSpace and segmented task backing](2026-09-08-mem-arenas-segmented-backing/index.md) | Change | Verified | MEM-ARENAS |
 | 2026-09-08 | [Private growth: the rollback boundary, failed-map ownership, and worker IPC](2026-09-08-private-growth-rollback-and-worker-ipc/index.md) | Defect | Verified | none |
 | 2026-09-08 | [Private-memory capacity qualification and zero-page retry review](2026-09-08-private-memory-capacity-and-retry-review/index.md) | Defect | Verified | none |
+| 2026-09-09 | [Private backing accounting and bounded growth traversal](2026-09-09-private-backing-accounting/index.md) | Defect | Fixed | none |
