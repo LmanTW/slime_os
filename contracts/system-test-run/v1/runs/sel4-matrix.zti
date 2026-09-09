@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-matrix";
-  imageClosureIdentity = "4a31743683fbea617bf18da11fad734ebebe809b434be77258751a46178133f5";
+  imageClosureIdentity = "51463f7fa04c7673c43e1580ec6b89cb253d23483b2be3006149f623fbd0fd6e";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

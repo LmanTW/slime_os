@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-reclamation";
-  imageClosureIdentity = "3b4a1bb2b1206ff6cf05d8145f7fe8b270e39708102ad6a3728606644e11f452";
+  imageClosureIdentity = "c66237e8aa1a4f3552f7ca36cd17d1e00297085a495877775e189fda029ea255";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

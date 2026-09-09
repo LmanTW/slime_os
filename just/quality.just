@@ -270,10 +270,9 @@ test_sel4_root:
         echo "test_sel4_root: no installed seL4 prefix at $prefix; run 'just sel4_qemu_image_check' first" >&2
         exit 1
     fi
-    # MEM-ARENAS adds a four-holder capacity rejection case over the real
-    # CSlot, allocation-descriptor, extent-descriptor, and RAM bounds, and the
-    # private-growth rollback boundary adds three record-level ownership cases.
-    expected=219
+    # MEM-ARENAS covers four-holder capacity against static and private costs,
+    # static-record ownership, arithmetic overflow, and retained-leaf reclaim.
+    expected=222
     # Use the toolchain pinned to the installed seL4 prefix, not the ambient one.
     toolchain="$(python3 -c "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('sel4/pins.toml').read_text())['rust_sel4']['toolchain'])")"
     host="$(rustc -vV | sed -n 's/^host: //p')"

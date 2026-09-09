@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-io-driver-authority";
-  imageClosureIdentity = "803c50a28a384af3650570321331aa64630a2a3bb519ad2db90bf7d5e652365b";
+  imageClosureIdentity = "c79ab8d8221f6481f102aa975e18699c52b5476576914dc393e2968713ebfcf9";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [

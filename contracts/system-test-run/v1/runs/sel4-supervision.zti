@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-supervision";
-  imageClosureIdentity = "54b6f2d42b3e63ada6bec3477d755ab67623ca673e3da7b32c0475972e4bac90";
+  imageClosureIdentity = "471d6ee1a067a0dbc2fcbff9a1ac403531e61a62e5f45377085f5428e483abef";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];
