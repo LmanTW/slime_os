@@ -53,21 +53,8 @@ pub(crate) fn take_forced_private_large_map_failure() -> bool {
     FORCE_PRIVATE_LARGE_MAP_FAILURE.swap(false, PrivateMapOrdering::Relaxed)
 }
 
-/// Untyped regions the root accepts from BootInfo, kernel and device each.
-///
-/// Derived from the kernel's own `MAX_NUM_BOOTINFO_UNTYPED_CAPS` rather than
-/// chosen: that constant is the exact number of descriptors seL4 can place in
-/// the boot info at all, so a table this size cannot be overrun by any kernel
-/// the root is built against, and the `UntypedTableFull`/`DeviceTableFull`
-/// refusals become unreachable-by-construction rather than a bound a new
-/// machine can exceed. A fixed 64 was enough for the ARM and RISC-V reference
-/// machines and is not enough for a q35 PC, which declares 78 device regions
-/// for its ACPI, APIC, PCI ECAM, and firmware-reserved ranges.
-///
-/// Both roles share one bound because the kernel emits them into one list; the
-/// two arrays stay separate because the root treats their authority differently.
-pub const MAX_KERNEL_UNTYPEDS: usize = sel4::sel4_cfg_usize!(MAX_NUM_BOOTINFO_UNTYPED_CAPS);
-pub const MAX_DEVICE_UNTYPEDS: usize = MAX_KERNEL_UNTYPEDS;
+pub const MAX_KERNEL_UNTYPEDS: usize = 64;
+pub const MAX_DEVICE_UNTYPEDS: usize = 64;
 /// Maximum root CSpace width admitted by the software slot bitmap.
 ///
 /// This is the widest CNode the bitmap and [`ArenaAllocation`]'s packed slot

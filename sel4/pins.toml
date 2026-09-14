@@ -6,58 +6,26 @@ schema = 1
 # moves for all of them while every other pinned artifact stays byte-identical.
 # When that is the whole of the drift, re-pin the config hashes in the same
 # change; anything else moving is a finding.
-#
-# This branch pins the fork's x86 framebuffer commit on top of that baseline.
-# Multiboot2 leaves the bootloader in EGA text mode unless the image asks for a
-# linear framebuffer, and the Framework 13 has no serial port, so without this
-# tag P6's only evidence channel does not exist. It touches
-# `src/arch/x86/multiboot.S` alone, so no AArch64 or RISC-V artifact moves.
 repository = "https://github.com/iceice666/seL4.git"
 release = "16.0.0"
-commit = "fea36b20f5b410288631c9cf1c6b090a4beac88e"
+commit = "532146e67e6aef04d719027b7b2f4a9b36d65653"
 
 [rust_sel4]
-# The shared base. Every platform builds `crates/sel4`,
-# `crates/sel4-panicking-env`, `crates/sel4-runtime-common`, and the
-# component/root target specs from this one checkout, because none of the
-# physical-platform loader patches below touch those paths -- each adds exactly
-# one arm to `sel4-kernel-loader`'s platform selector plus its own platform
-# module. Only the *loader* build for a patched platform reads from that
-# platform's own `[rust_sel4_<platform>]` table instead.
-#
-# The pinned commit is v5.0.0 plus two shared-crate fixes x86-64 cannot boot
-# without, so it is a strict superset of the release rather than a divergence:
-# `crates/sel4/src/arch/x86/` gains the `IOPort` capability type and its 8-bit
-# accessors, which seL4 defines invocations for but the safe wrapper never
-# exposed, and `sel4-runtime-common/src/start.rs` corrects the x86-64 entry
-# stack alignment -- upstream over-corrects by 8 once that arm reaches Rust
-# through a second `call`, so the root faults on its first `movaps`. Both are
-# on the shared path by nature; neither is a loader patch, so neither belongs
-# in a per-platform table.
+# The shared base: seL4/rust-sel4 v5.0.0, unmodified. Every platform builds
+# `crates/sel4`, `crates/sel4-panicking-env`, `crates/sel4-runtime-common`,
+# and the component/root target specs from this one checkout, because none
+# of the physical-platform loader patches below touch those paths -- each
+# adds exactly one arm to `sel4-kernel-loader`'s platform selector plus its
+# own platform module. Only the *loader* build for a patched platform reads
+# from that platform's own `[rust_sel4_<platform>]` table instead.
 repository = "https://github.com/iceice666/rust-sel4.git"
 release = "v5.0.0"
-commit = "14d98403c1dd95fd97109919e13466f0ecb37c01"
+commit = "d441a880938209f661201704dfbee7b91c5aa905"
 toolchain = "nightly-2026-04-04"
 root_target = "deps/rust-sel4/support/targets/aarch64-sel4-roottask-minimal.json"
 root_target_sha256 = "84fcb8cd021b032041f1e2b0c4996cafc8d7aa0f7ba2ae56d5868a313c53956e"
 riscv64_root_target = "deps/rust-sel4/support/targets/riscv64imac-sel4-roottask-minimal.json"
 riscv64_root_target_sha256 = "1ba7236f7df19f49777dc2f3bc189ea06ce30d7af1e3746c0183fe94467f64c9"
-# P6.1's x86-64 specifications are repo-owned rather than rust-sel4's, because
-# the upstream pair disables SSE and forces a softfloat ABI, which has no LLVM
-# lowering for the 128-bit integer arithmetic `slime-root`'s release-signature
-# verification performs. `sel4/targets/README.md` records the exact failure and
-# why hardware float is the correct configuration for a kernel that saves
-# x87/SSE state per thread. Both `upstream_*` hashes pin what these copies were
-# derived from, so an upstream change to either spec is a finding rather than a
-# silent divergence.
-x86_64_root_target = "sel4/targets/x86_64-sel4-roottask-minimal.json"
-x86_64_root_target_sha256 = "34ec23870dbdb344757cd1b3304c6b0ad0133dc17ca2f174f7c3eff90e8f254e"
-x86_64_root_target_upstream = "deps/rust-sel4/support/targets/x86_64-sel4-roottask-minimal.json"
-x86_64_root_target_upstream_sha256 = "13575da7c4495e985d21a848c15fae67d953306b1ff5d038935db7f1428b74c3"
-x86_64_child_target = "sel4/targets/x86_64-sel4-minimal.json"
-x86_64_child_target_sha256 = "e04fa8c9eb3e6f8f894e9bace309c9b3c4f5610bbddc359f64a101c05fe10115"
-x86_64_child_target_upstream = "deps/rust-sel4/support/targets/x86_64-sel4-minimal.json"
-x86_64_child_target_upstream_sha256 = "a4056f0b61caaf8101ae15036184a67e3bad43978e8e6f914ef0b5bf3b6e7586"
 loader_target = "aarch64-unknown-none"
 riscv64_loader_target = "riscv64imac-unknown-none-elf"
 
@@ -135,131 +103,6 @@ timer_frequency_hz = 10000000
 uart = "ns16550a-0x10000000"
 virtio_mmio_base = "0x10001000"
 virtio_mmio_count = 8
-
-# P6's x86-64 architecture reference. These are QEMU's explicit q35 machine
-# facts and this repository's pc99 kernel profile, pinned so the port never
-# inherits a newer emulator's chipset, CPU feature set, interrupt routing, or
-# firmware silently.
-#
-#  * `machine` names the versioned q35 model rather than the `q35` alias, which
-#    follows whatever the installed QEMU's newest revision happens to be.
-#  * `cpu` is the oldest model this profile can use: the pc99 kernel profile
-#    keeps `KernelFSGSBase "inst"`, whose boot path requires the CPU to report
-#    `FSGSBASE` in `CPUID.07h:EBX[0]` and halts with a diagnostic if it does
-#    not. `Nehalem` and earlier models do not implement it; `Haswell` is the
-#    first QEMU model that does, and the Framework's Ryzen AI 300 does too.
-#  * `cpu_features` are the exact model deltas the kernel's boot path forces,
-#    each one a boot-halt or refusal without it. `pdpe1gb` is required because
-#    the inherited x64 profile keeps `KernelHugePage` on and the kernel maps
-#    its own window with 1 GiB PDPT entries (`head.S`'s `huge_page_check`,
-#    then `map_kernel_window`); QEMU's `Haswell` model does not advertise it
-#    even though TCG implements it. Nothing here may name a feature TCG does
-#    not implement: `qemu_features_unavailable` records the reverse direction,
-#    the features this profile must *not* require, which is why the CMake
-#    profile turns `KernelSupportPCID` off.
-#  * `pcid` is the resulting kernel setting, pinned beside the emulator fact
-#    that forces it so the two cannot drift apart.
-#  * `interrupt_controller` and `lapic_mode` are what the installed kernel
-#    configuration reports (`KERNEL_IRQ_CONTROLLER`, `KERNEL_LAPIC_MODE`),
-#    not a Slime choice. `IRQ_PIC` is off, so the legacy 8259 pins are
-#    reserved rather than available.
-#  * `timer_frequency_hz` is the IA-PC HPET's fixed 10 MHz main-counter rate on
-#    this machine, which is the monotonic source `slime-root` drives; the local
-#    APIC timer belongs to seL4's own scheduling tick and is claimed at kernel
-#    boot (`setIRQState(IRQTimer, irq_timer)`).
-#  * `virtio` records that this machine exposes no virtio-mmio window at all.
-#    Its virtio devices are PCI functions, and P6 does not enumerate PCI, so
-#    the root's bootstrap inventory finds nothing here by construction.
-#  * `firmware`/`bootloader` are P6.2's boot contract. P6.1 pinned no firmware
-#    because it never launched an emulator; a boot claim needs the exact UEFI
-#    firmware and the exact bootloader that supplies the Multiboot2 modules,
-#    since either one silently changing changes what booted. `firmware_vars`
-#    is the writable variable store, copied per boot: OVMF mutates it, so the
-#    pinned hash describes the pristine template rather than a boot's residue.
-#  * `grub_modules` is the exact bounded module set linked into `BOOTX64.EFI`.
-#    A standalone image with a fixed module list is what makes the boot
-#    reproducible: nothing is loaded from the medium at run time, so the
-#    bootloader cannot acquire behavior the identity manifest does not name.
-#    The video modules are in that set because P6.6's only evidence channel on
-#    a serial-less Framework is the panel: `all_video` must already be linked
-#    in for the configuration's `insmod` to resolve, and without a negotiated
-#    linear mode the kernel receives no Multiboot2 framebuffer tag.
-[qemu_pc99]
-platform = "pc99"
-sel4_arch = "x86_64"
-mcs = false
-nodes = 1
-verification_build = false
-debug_build = true
-printing = true
-machine = "pc-q35-11.0"
-cpu = "Haswell"
-cpus = 1
-memory_mib = 2048
-qemu_version = "11.0.1"
-fsgs_base = "inst"
-fpu = "XSAVE"
-vtx = false
-pcid = false
-cpu_features = ["pdpe1gb"]
-qemu_features_unavailable = ["pcid", "invpcid"]
-interrupt_controller = "ioapic"
-lapic_mode = "XAPIC"
-irq_pic = false
-max_num_ioapic = 1
-timer_frequency_hz = 10000000
-serial = "com1-16550a-0x3f8"
-serial_baud = 115200
-virtio_mmio_count = 0
-efi_boot_file = "EFI/BOOT/BOOTX64.EFI"
-grub_config = "boot/grub/grub.cfg"
-kernel_module = "slime/kernel.elf"
-root_module = "slime/slime-root.elf"
-grub_modules = [
-    "part_gpt",
-    "part_msdos",
-    "fat",
-    "normal",
-    "multiboot2",
-    "configfile",
-    "serial",
-    "terminal",
-    "echo",
-    "search",
-    "search_fs_file",
-    "minicmd",
-    "boot",
-    "halt",
-    "reboot",
-    "all_video",
-    "video",
-    "video_fb",
-    "efi_gop",
-    "efi_uga",
-]
-
-# P6.2's boot inputs: the two host artifacts that are not built from this
-# repository yet decide what a boot claim means. Both are provided by the
-# development shell as absolute store paths, for the same reason
-# `X86_64_COMPILER_PREFIX` is — the ambient `PATH` does not name one exact
-# firmware build or one exact GRUB build.
-#
-# `grub_modules_sha256` is an order-sensitive digest over the pinned module
-# list rather than a hash of the produced `BOOTX64.EFI`: `grub-mkimage` embeds
-# a build-time-derived prefix and its output is not byte-stable across GRUB
-# builds, while the module bytes it links, in the order it links them, are
-# exactly what determines the bootloader's behavior. `check-sel4-pins.py`
-# recomputes it and refuses drift, and `scripts/lib/pc99_media.py` recomputes
-# it again before assembling anything.
-[qemu_pc99_boot]
-firmware = "OVMF"
-firmware_release = "202605"
-firmware_code_sha256 = "1ca959a064594f9bb8932cb8a4a004cf7445617db6174976483699003e8a7fbe"
-firmware_vars_sha256 = "5d2ac383371b408398accee7ec27c8c09ea5b74a0de0ceea6513388b15be5d1e"
-bootloader = "GRUB"
-bootloader_version = "2.12"
-bootloader_format = "x86_64-efi"
-grub_modules_sha256 = "39f85f765876fadde025a2ebb1b75cf99fdebb10fb517f623799bdb0f4b8069c"
 
 # P4's physical target. Every value here is read from seL4's own platform
 # description or the board's firmware device tree, never asserted by Slime:
@@ -456,12 +299,3 @@ kernel_config_sha256 = "cd840a2d821a9c6aa57fbb095c3c2522d49b6341747e4605cea1014b
 libsel4_config_sha256 = "ccd1c7f73790485f92fadaf954e71f3d68b80a664a96b402e33da5bb57a06825"
 dtb_sha256 = "5e38d5dad9b4e1b3e600330acb7750599c0a0d146c5c790ff8175b9d24e9db1b"
 platform_info_sha256 = "1e386f61b9578985a7cdfff93e647cbfab0468ff88fbf339ff715619d7ce138a"
-# P6.1's x86-64 seL4 reference prefix. There is no `dtb_sha256` or
-# `platform_info_sha256` here: an x86 machine describes itself through ACPI at
-# run time, so seL4 pc99 compiles no device tree and generates no
-# `platform_gen.yaml`, and the install has no `support/` directory at all.
-# `check-sel4-pins.py` asserts that absence rather than skipping it.
-[observed_prefix_qemu_pc99]
-kernel_sha256 = "1ae6fd038c8f24ba9a1be0ae53396a9cae881c620b4c15e96294b0e48b50f5e4"
-kernel_config_sha256 = "76be38ed8872ac6deabb7577c7398b53e21884068c371889537a7b14ef818216"
-libsel4_config_sha256 = "ccd1c7f73790485f92fadaf954e71f3d68b80a664a96b402e33da5bb57a06825"

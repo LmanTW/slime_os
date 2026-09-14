@@ -3,7 +3,7 @@
 
 pub const FORMAT_VERSION: u32 = 1;
 pub const MAX_NAME_BYTES: usize = 32;
-pub const PROFILE_COUNT: usize = 9;
+pub const PROFILE_COUNT: usize = 7;
 
 pub const ARCH_X86_64: u32 = 1;
 pub const ARCH_AARCH64: u32 = 2;
@@ -14,7 +14,6 @@ pub const ABI_SLIME_AARCH64_V1: u32 = 2;
 pub const ABI_SLIME_RISCV64_V1: u32 = 3;
 pub const ABI_SLIME_AARCH64_SEL4_V1: u32 = 4;
 pub const ABI_SLIME_RISCV64_SEL4_V1: u32 = 5;
-pub const ABI_SLIME_X86_64_SEL4_V1: u32 = 6;
 
 pub const PAGE_PROFILE_X86_64_4K: u32 = 1;
 pub const PAGE_PROFILE_AARCH64_4K: u32 = 2;
@@ -28,7 +27,6 @@ pub const FEATURE_AARCH64_GENERIC_TIMER: u64 = 8;
 pub const FEATURE_RISCV64_BASELINE: u64 = 16;
 pub const FEATURE_AARCH64_SEL4: u64 = 64;
 pub const FEATURE_RISCV64_SEL4: u64 = 128;
-pub const FEATURE_X86_64_SEL4: u64 = 256;
 
 pub const PROFILE_X86_64_QEMU_VIRTIO: u32 = 1;
 pub const PROFILE_AARCH64_QEMU_VIRT: u32 = 2;
@@ -37,8 +35,6 @@ pub const PROFILE_AARCH64_SEL4_QEMU_VIRT: u32 = 5;
 pub const PROFILE_RISCV64_QEMU_VIRT: u32 = 4;
 pub const PROFILE_RISCV64_SEL4_QEMU_VIRT: u32 = 6;
 pub const PROFILE_RISCV64_SEL4_MILKV_DUO: u32 = 7;
-pub const PROFILE_X86_64_SEL4_QEMU_PC99: u32 = 8;
-pub const PROFILE_X86_64_SEL4_FRAMEWORK13_AI300: u32 = 9;
 
 pub const PROFILES: [TargetProfile; PROFILE_COUNT] = [
     TargetProfile {
@@ -127,32 +123,6 @@ pub const PROFILES: [TargetProfile; PROFILE_COUNT] = [
         page_profile: 3,
         required_features: 144,
         elf_machine: 243,
-        page_bytes: 4096,
-        kernel_preferred_base: 0xFFFF_FFFF_8000_0000,
-        kernel_load_base: 0xFFFF_FFFF_9000_0000,
-        component_base: 0x0040_0000,
-    },
-    TargetProfile {
-        id: 8,
-        name: "x86_64-sel4-qemu-pc99",
-        architecture: 1,
-        abi: 6,
-        page_profile: 1,
-        required_features: 257,
-        elf_machine: 62,
-        page_bytes: 4096,
-        kernel_preferred_base: 0xFFFF_FFFF_8000_0000,
-        kernel_load_base: 0xFFFF_FFFF_9000_0000,
-        component_base: 0x0040_0000,
-    },
-    TargetProfile {
-        id: 9,
-        name: "x86_64-sel4-framework13-ai300",
-        architecture: 1,
-        abi: 6,
-        page_profile: 1,
-        required_features: 257,
-        elf_machine: 62,
         page_bytes: 4096,
         kernel_preferred_base: 0xFFFF_FFFF_8000_0000,
         kernel_load_base: 0xFFFF_FFFF_9000_0000,

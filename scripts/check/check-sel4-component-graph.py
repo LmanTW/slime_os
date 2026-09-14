@@ -23,9 +23,12 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import threading
 import time
+import tomllib
 from pathlib import Path
 from typing import NoReturn
 
@@ -34,25 +37,15 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 from harness import (  # noqa: E402
     GENERATION_COMPOSITIONS,
     GENERATION_CONTRACT,
-    load_qemu_profile,
     profile_integer,
     profile_text,
-    qemu_kernel_arguments,
     sha256_file,
-)
-from sel4_boot import (  # noqa: E402
-    PLATFORMS,
-    artifact_paths,
-    boot_command,
-    run as run_boot,
-    verify_identity,
 )
 from closure_image import ClosureImageError, build as build_closure_image  # noqa: E402
 from zutai_cli import STDLIB, binary  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 PINS_PATH = ROOT / "sel4" / "pins.toml"
-BUILD_SCRIPT = ROOT / "scripts" / "build" / "build-sel4.py"
 CLOSURE = "sel4"
 # `--no-build` is used only by `check-external-component-admission.py`, which
 # builds a mixed-source generation through the legacy image builder's
@@ -166,6 +159,10 @@ REQUIRED_MARKERS: tuple[tuple[str, str], ...] = (
     ("Slisp requested sysinfo through spawn-service", r"sysinfo\n\[spawn-service\] request"),
     ("sysinfo completed through the generation profile", r"\[sysinfo\] spawned through profile"),
     ("sysinfo exited cleanly", r"SLIME_GRAPH component exit task=\d+ status=0"),
+    (
+        "spawn-service collected detached supervision",
+        r"SLIME_GRAPH supervision collected task=2 child=\d+ kind=0",
+    ),
     ("Slisp reported the accepted spawn", TERMINAL_MARKER),
 )
 
@@ -173,17 +170,7 @@ REQUIRED_MARKERS: tuple[tuple[str, str], ...] = (
 # terminal Slisp marker, so product admission checks its declared source string
 # without making it part of the bounded transcript prefix.
 SPAWN_SERVICE_READY = r"\[spawn-service\] ready"
-
-# Evidence that must appear but whose position cannot be pinned, because a
-# different actor emits it than the marker beside it in the chain.
-#
-# The root collects `sysinfo`'s detached supervision record while Slisp is
-# independently printing its own reply to the same console. Neither waits on
-# the other, so their order is a scheduling detail; asserting it made this gate
-# fail intermittently on whichever ran second.
-EXPECTED_UNORDERED: tuple[str, ...] = (
-    r"SLIME_GRAPH supervision collected task=2 child=\d+ kind=0",
-)
+EXPECTED_UNORDERED: tuple[str, ...] = ()
 
 # B50 is a repository-wide cutover. Guard every surviving implementation source
 # that could reintroduce the universal dispatcher or product-plane selection;
@@ -251,6 +238,20 @@ def fail(message: str) -> NoReturn:
     raise SystemExit(f"seL4 component graph check: {message}")
 
 
+def load_pins() -> dict[str, object]:
+    if not PINS_PATH.is_file():
+        fail(f"missing pin manifest: {PINS_PATH.relative_to(ROOT)}")
+    try:
+        pins = tomllib.loads(PINS_PATH.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        fail(f"cannot parse {PINS_PATH.relative_to(ROOT)}: {error}")
+    if pins.get("schema") != 1:
+        fail("unsupported sel4/pins.toml schema (expected 1)")
+    if not isinstance(pins.get("qemu_arm_virt"), dict):
+        fail("sel4/pins.toml is missing [qemu_arm_virt]")
+    return pins
+
+
 def generator_module(name: str):
     spec = importlib.util.spec_from_file_location(name, GENERATOR)
     if spec is None or spec.loader is None:
@@ -315,16 +316,8 @@ def check_automatic_binding_slots() -> None:
     )
 
 
-def build_image(platform: str, image_path: Path) -> None:
+def build_image() -> None:
     global IMAGE
-    if platform == "qemu-pc99":
-        # pc99's Multiboot2 media has no loader image, so it remains on the
-        # legacy builder until closure packaging supports that boot route.
-        command = [sys.executable, str(BUILD_SCRIPT), "--component-graph", "--platform", platform]
-        process = subprocess.run(command, cwd=ROOT, check=False)
-        if process.returncode != 0:
-            fail("image build failed")
-        return
     try:
         built = build_closure_image(CLOSURE)
     except ClosureImageError as error:
@@ -338,96 +331,89 @@ def build_image(platform: str, image_path: Path) -> None:
     IMAGE = built.image
 
 
-def check_manifest(image_path: Path, manifest_path: Path, platform: str) -> dict[str, object]:
-    manifest = verify_identity(
-        manifest_path,
-        platform=platform,
-        variant=None,
-        image_path=image_path,
-        fail=fail,
-    )
-    if manifest.get("component_graph") is not True:
-        fail(
-            f"{manifest_path.relative_to(ROOT)} does not record a component-graph image; "
-            "rebuild with `--component-graph`"
-        )
-    return manifest
 
 
-def boot(manifest: dict[str, object], platform: str, image_path: Path) -> str:
-    """Boot the resident product graph and drive one bounded input session.
+def boot(profile: dict[str, object]) -> str:
+    """Boot the image and return the serial transcript.
 
-    Unlike the fixture planes, this graph never drains: init stays alive
-    supervising its services. The gate therefore ends the boot on the terminal
-    marker after feeding input, and the feed itself waits for the guest to
-    announce that it is waiting for input rather than sending on a timer.
+    The root task suspends itself once the graph has drained, so QEMU stays
+    alive afterwards and waiting for an exit would always time out. Serial
+    output is read line by line and the guest is killed as soon as the terminal
+    or any failure marker appears.
     """
+    qemu = shutil.which("qemu-system-aarch64")
+    if qemu is None:
+        fail("qemu-system-aarch64 is not on PATH")
+    command = [
+        qemu,
+        "-machine",
+        profile_text(profile, "machine", fail),
+        "-cpu",
+        profile_text(profile, "cpu", fail),
+        "-smp",
+        str(profile_integer(profile, "cpus", fail)),
+        "-m",
+        f"size={profile_integer(profile, 'memory_mib', fail)}M",
+        "-nographic",
+        "-serial",
+        "mon:stdio",
+        "-kernel",
+        str(IMAGE),
+    ]
+    print(f"[boot] {' '.join(command)}", flush=True)
     input_wait = re.compile(INPUT_WAIT_MARKER)
     terminal = re.compile(TERMINAL_MARKER)
-    collected = re.compile(EXPECTED_UNORDERED[0])
     failures = re.compile("|".join(FAILURE_MARKERS))
-
-    def feed(process: subprocess.Popen[str], lines: list[str]) -> None:
-        assert process.stdin is not None
+    lines: list[str] = []
+    try:
+        process = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+    except OSError as error:
+        fail(f"cannot run QEMU: {error}")
+    assert process.stdin is not None
+    # A wedged guest emits nothing, so the deadline cannot live in the read
+    # loop; a watchdog kills QEMU, which closes the pipe and ends the loop.
+    watchdog = threading.Timer(BOOT_TIMEOUT_SECONDS, process.kill)
+    watchdog.start()
+    sent_expression = False
+    try:
         assert process.stdout is not None
-        sent_expression = False
-        saw_terminal = False
-        saw_collected = False
         for line in process.stdout:
             lines.append(line.rstrip("\n"))
             if failures.search(line):
                 break
             if not sent_expression and input_wait.search(line):
-                # Pauses between characters force the FIFO empty between
-                # keystrokes, so a diagnostic redrawn mid-command cannot be
-                # mistaken for the shell losing input.
                 time.sleep(0.5)
-                for text in ("(+ 1 1)\n", "sysinfo\n"):
-                    for character in text:
+                for command in ("(+ 1 1)\n", "sysinfo\n"):
+                    for character in command:
                         process.stdin.write(character)
                         process.stdin.flush()
                         time.sleep(0.05)
                 sent_expression = True
                 continue
-            # Both the terminal marker and the root's supervision record must
-            # be captured, and either can come first: they are emitted by
-            # different actors that do not wait on each other. Stopping on the
-            # terminal alone truncated the transcript before the other arrived
-            # whenever Slisp won the race.
             if sent_expression and terminal.search(line):
-                saw_terminal = True
-            if sent_expression and collected.search(line):
-                saw_collected = True
-            if saw_terminal and saw_collected:
                 break
-
-    if platform == "qemu-pc99":
-        command = boot_command(manifest, platform=platform, image_path=image_path, fail=fail)
-    else:
-        section, qemu_binary = PLATFORMS[platform]
-        profile = load_qemu_profile(fail, PINS_PATH, section)
-        command = [
-            qemu_binary,
-            "-machine",
-            profile_text(profile, "machine", fail, section),
-            "-cpu",
-            profile_text(profile, "cpu", fail, section),
-            "-smp",
-            str(profile_integer(profile, "cpus", fail, section)),
-            "-m",
-            f"size={profile_integer(profile, 'memory_mib', fail, section)}M",
-            "-nographic",
-            "-serial",
-            "mon:stdio",
-            *qemu_kernel_arguments(qemu_binary, image_path, fail),
-        ]
-    return run_boot(
-        command,
-        terminal=terminal,
-        timeout=BOOT_TIMEOUT_SECONDS,
-        fail=fail,
-        feed=feed,
-    )
+    finally:
+        timed_out = not watchdog.is_alive()
+        watchdog.cancel()
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+    transcript = "\n".join(lines)
+    if timed_out and terminal.search(transcript) is None:
+        print(transcript)
+        fail(f"boot exceeded {BOOT_TIMEOUT_SECONDS}s without completing sysinfo")
+    return transcript
 
 
 def report_transcript(transcript: str) -> None:
@@ -541,37 +527,25 @@ def main() -> None:
         action="store_true",
         help="boot the already-built image instead of rebuilding it first",
     )
-    parser.add_argument(
-        "--platform",
-        choices=sorted(PLATFORMS),
-        default="qemu-arm-virt",
-        help="the pinned QEMU profile and image to build and boot",
-    )
     arguments = parser.parse_args()
 
     if Path.cwd().resolve() != ROOT:
         fail(f"run from repository root: {ROOT}")
+    pins = load_pins()
     check_automatic_binding_slots()
-    image_path, manifest_path = artifact_paths("slime-sel4-graph", arguments.platform)
     if arguments.no_build:
-        if arguments.platform != "qemu-arm-virt":
-            fail("--no-build legacy admission is only supported on qemu-arm-virt")
         IMAGE = LEGACY_IMAGE
     else:
-        build_image(arguments.platform, image_path)
-    if arguments.platform == "qemu-pc99":
-        manifest = check_manifest(image_path, manifest_path, arguments.platform)
-    else:
-        assert IMAGE is not None
-        image_path = IMAGE
-        manifest = {}
+        build_image()
     check_deleted_compatibility_surface()
-    check_transcript(boot(manifest, arguments.platform, image_path))
+    profile = pins["qemu_arm_virt"]
+    assert isinstance(profile, dict)
+    check_transcript(boot(profile))
     print(
         "seL4 component graph check: init launched console, spawn-service, and "
         "Slisp with generation-declared authority; QEMU serial input evaluated "
         "and launched sysinfo through its declared context endpoint; all four "
-        f"required resident instances remained live on {arguments.platform}"
+        "required resident instances remained live"
     )
 
 
