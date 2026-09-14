@@ -451,3 +451,4 @@ The `Keys` column carries the human aliases the entries are searched by, so "whi
 | 2026-09-14 | [System-image closures were stale after upstream history rewrite: rust-sel4 commit mismatch](2026-09-14-stale-closures-after-history-rewrite/index.md) | Defect | Fixed | none |
 | 2026-09-14 | [generate-system-test-runs.py could not run at all: check-sel4-x86-64-image.py boots no image](2026-09-14-system-test-run-x86-64-image-exclusion/index.md) | Defect | Fixed | none |
 | 2026-09-14 | [RP4-QEMU's evidence is CP5's existing out-of-tree gate, run and observed directly](2026-09-14-rp4-qemu-evidence-from-cp5/index.md) | Audit | Verified | RP4-QEMU, CP5, RP4 |
+| 2026-09-14 | [RP5's dependency edges named RP4 and IO4 where its own text needs RP4-QEMU and IO11](2026-09-14-rp5-dependency-corrections/index.md) | Decision | Proposed | RP5, RP4-QEMU, RP4, IO4, IO11, IO10 |
