@@ -447,3 +447,5 @@ The `Keys` column carries the human aliases the entries are searched by, so "whi
 | 2026-09-13 | [Enable native GitHub milestone projection](2026-09-13-myque-native-milestones/index.md) | Change | Proposed | none |
 | 2026-09-13 | [P6.5: one raw image becomes the QEMU-proven Framework boot medium](2026-09-13-p6-5-framework-media/index.md) | Change | Verified | P6.5 |
 | 2026-09-13 | [P6.6: Slime OS boots on the Framework, and the boot leaves checkable evidence](2026-09-13-p6-6-framework-cpu-boot/index.md) | Change | Monitoring | P6.6 |
+| 2026-09-14 | [RP4 split: separate the QEMU-only leg from the physical-board leg blocked on RP3](2026-09-14-rp4-qemu-split/index.md) | Decision | Proposed | RP4, RP4-QEMU, RP3, R0, RP5 |
+| 2026-09-14 | [System-image closures were stale after upstream history rewrite: rust-sel4 commit mismatch](2026-09-14-stale-closures-after-history-rewrite/index.md) | Defect | Fixed | none |
