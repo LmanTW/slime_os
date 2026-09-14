@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-b40-extra";
-  baseClosureIdentity = "c34a79540b6487611f0a265492db4a2eaaacfdfad9bb646a1e86358a02487c2c";
+  baseClosureIdentity = "a71f3ba759313f611abe1bdf514203582d21478b30c2bf0e0c2aeee67197a33f";
   mutation = "extra";
   expectedRefusal = "CSpaceMismatch";
 }

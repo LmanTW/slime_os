@@ -1,0 +1,326 @@
+-- Pure renderer for Slime OS bounded Zenoh transport wire constants (R0).
+--
+-- Unlike `fabric-stream/v1/gen_rust.zt`, this renderer emits only scalar
+-- `pub const` declarations and `pub const ADMITTED_*: &[u8]` slices -- no
+-- fixed-offset wire structs -- because nothing in `contracts/zenoh-transport/v1/schema.zt`
+-- is a fixed-width record. See that file's header comment for why.
+
+n ::= import stdlib.num;
+w ::= import wire.rust;
+
+Constants :: type {
+  formatVersion : Int;
+  protocolVersion : Int;
+  batchLengthBytes : Int;
+  maxBatchBytes : Int;
+  whatAmIRouter : Int;
+  whatAmIPeer : Int;
+  whatAmIClient : Int;
+  zenohIdBytes : Int;
+  resolutionBits8 : Int;
+  resolutionBits16 : Int;
+  resolutionBits32 : Int;
+  resolutionBits64 : Int;
+  maxCookieBytes : Int;
+  maxKeyexprBytes : Int;
+  maxAttachmentBytes : Int;
+  maxPayloadBytes : Int;
+  transportIdOam : Int;
+  transportIdInit : Int;
+  transportIdOpen : Int;
+  transportIdClose : Int;
+  transportIdKeepAlive : Int;
+  transportIdFrame : Int;
+  transportIdFragment : Int;
+  transportIdJoin : Int;
+  admittedTransportIds : List Int;
+  initFlagA : Int;
+  initFlagS : Int;
+  initFlagZ : Int;
+  initSynHeader : Int;
+  initAckHeader : Int;
+  openFlagA : Int;
+  openFlagT : Int;
+  openFlagZ : Int;
+  openSynHeader : Int;
+  openAckHeader : Int;
+  closeFlagS : Int;
+  closeFlagZ : Int;
+  closeHeader : Int;
+  reasonGeneric : Int;
+  reasonUnsupported : Int;
+  reasonInvalid : Int;
+  reasonMaxSessions : Int;
+  reasonMaxLinks : Int;
+  reasonExpired : Int;
+  reasonUnresponsive : Int;
+  reasonConnectionToSelf : Int;
+  frameFlagR : Int;
+  frameFlagZ : Int;
+  frameHeader : Int;
+  networkIdInterest : Int;
+  networkIdResponseFinal : Int;
+  networkIdResponse : Int;
+  networkIdRequest : Int;
+  networkIdPush : Int;
+  networkIdDeclare : Int;
+  networkIdOam : Int;
+  admittedNetworkIds : List Int;
+  declareFlagI : Int;
+  declareFlagZ : Int;
+  declareHeader : Int;
+  declareBodyIdKeyexpr : Int;
+  declareBodyIdUndeclareKeyexpr : Int;
+  declareBodyIdSubscriber : Int;
+  declareBodyIdUndeclareSubscriber : Int;
+  declareBodyIdQueryable : Int;
+  declareBodyIdUndeclareQueryable : Int;
+  declareBodyIdToken : Int;
+  declareBodyIdUndeclareToken : Int;
+  declareBodyIdFinal : Int;
+  admittedDeclareBodyIds : List Int;
+  declareSubFlagN : Int;
+  declareSubFlagM : Int;
+  declareSubFlagZ : Int;
+  pushFlagN : Int;
+  pushFlagM : Int;
+  pushFlagZ : Int;
+  zenohBodyIdOam : Int;
+  zenohBodyIdPut : Int;
+  zenohBodyIdDel : Int;
+  zenohBodyIdQuery : Int;
+  zenohBodyIdReply : Int;
+  zenohBodyIdErr : Int;
+  admittedZenohBodyIds : List Int;
+  putFlagT : Int;
+  putFlagE : Int;
+  putFlagZ : Int;
+  putHeader : Int;
+  extFlagZ : Int;
+  extEncUnit : Int;
+  extEncZ64 : Int;
+  extEncZBuf : Int;
+  extIdMask : Int;
+  extFlagMandatory : Int;
+  attachmentExtId : Int;
+  attachmentExtHeader : Int;
+};
+
+-- Every field above is a small non-negative integer that fits `u8` (a wire
+-- header byte, flag bit, or id) except the three `Int` bounds
+-- (`maxBatchBytes`, `maxCookieBytes`, `maxKeyexprBytes`, `maxAttachmentBytes`,
+-- `maxPayloadBytes`) and `protocolVersion`/`formatVersion`, which render as
+-- `usize`/`u32` instead. `u8Fields` lists every field name that must render
+-- as `pub const NAME: u8`; anything not in this list falls through to the
+-- `usize`/`u32` renderer chosen by `wideFields`.
+u8FieldNames :: List Text = {
+  "whatAmIRouter"; "whatAmIPeer"; "whatAmIClient";
+  "resolutionBits8"; "resolutionBits16"; "resolutionBits32"; "resolutionBits64";
+  "transportIdOam"; "transportIdInit"; "transportIdOpen"; "transportIdClose";
+  "transportIdKeepAlive"; "transportIdFrame"; "transportIdFragment"; "transportIdJoin";
+  "initFlagA"; "initFlagS"; "initFlagZ"; "initSynHeader"; "initAckHeader";
+  "openFlagA"; "openFlagT"; "openFlagZ"; "openSynHeader"; "openAckHeader";
+  "closeFlagS"; "closeFlagZ"; "closeHeader";
+  "reasonGeneric"; "reasonUnsupported"; "reasonInvalid"; "reasonMaxSessions";
+  "reasonMaxLinks"; "reasonExpired"; "reasonUnresponsive"; "reasonConnectionToSelf";
+  "frameFlagR"; "frameFlagZ"; "frameHeader";
+  "networkIdInterest"; "networkIdResponseFinal"; "networkIdResponse"; "networkIdRequest";
+  "networkIdPush"; "networkIdDeclare"; "networkIdOam";
+  "declareFlagI"; "declareFlagZ"; "declareHeader";
+  "declareBodyIdKeyexpr"; "declareBodyIdUndeclareKeyexpr"; "declareBodyIdSubscriber";
+  "declareBodyIdUndeclareSubscriber"; "declareBodyIdQueryable"; "declareBodyIdUndeclareQueryable";
+  "declareBodyIdToken"; "declareBodyIdUndeclareToken"; "declareBodyIdFinal";
+  "declareSubFlagN"; "declareSubFlagM"; "declareSubFlagZ";
+  "pushFlagN"; "pushFlagM"; "pushFlagZ";
+  "zenohBodyIdOam"; "zenohBodyIdPut"; "zenohBodyIdDel"; "zenohBodyIdQuery";
+  "zenohBodyIdReply"; "zenohBodyIdErr";
+  "putFlagT"; "putFlagE"; "putFlagZ"; "putHeader";
+  "extFlagZ"; "extEncUnit"; "extEncZ64"; "extEncZBuf"; "extIdMask"; "extFlagMandatory";
+  "attachmentExtId"; "attachmentExtHeader";
+};
+
+u8Const :: Text -> Int -> Text
+  = name value => w.join { "pub const "; name; ": u8 = "; n.toText value; ";\n"; };
+
+u8SliceConst :: Text -> List Int -> Text
+  = name values => w.join {
+    "pub const "; name; ": &[u8] = &["; w.join (map n.toText values); "];\n";
+  };
+
+-- `w.join` above expects `List Text`, so comma-separate first.
+-- Rust tolerates a trailing comma in a slice literal, so this always
+-- appends one rather than special-casing the last element.
+commaJoin :: List Text -> Text
+  = items => match items {
+    | {;} => "";
+    | { first; ...rest } => w.join { first; ", "; commaJoin rest; };
+  };
+
+u8SliceConstCommas :: Text -> List Int -> Text
+  = name values => w.join {
+    "pub const "; name; ": &[u8] = &["; commaJoin (map n.toText values); "];\n";
+  };
+
+header :: Text
+  = w.join {
+    "// @generated by contracts/zenoh-transport/v1/gen_rust.zt; do not edit.\n";
+    "// Source contract: contracts/zenoh-transport/v1/schema.zt\n\n";
+    "// Every constant here identifies one byte, flag bit, or scalar bound of\n";
+    "// the bounded Zenoh 1.0.0 wire subset R0 admits (INIT/OPEN handshake,\n";
+    "// FRAME, CLOSE, DECLARE_SUBSCRIBER/UNDECLARE_SUBSCRIBER, PUSH/Put). This\n";
+    "// module intentionally has no fixed-offset decode structs: Zenoh's wire\n";
+    "// format is TLV/LEB128-varint, so the component owns the codec and reads\n";
+    "// these constants rather than a generated struct layout.\n\n";
+  };
+
+rustBindings :: Constants -> Text
+  = c => w.join {
+    header;
+    w.usizeConst "FORMAT_VERSION" c.formatVersion;
+    u8Const "PROTOCOL_VERSION" c.protocolVersion;
+    w.usizeConst "BATCH_LENGTH_BYTES" c.batchLengthBytes;
+    w.usizeConst "MAX_BATCH_BYTES" c.maxBatchBytes;
+    w.usizeConst "ZENOH_ID_BYTES" c.zenohIdBytes;
+    w.usizeConst "MAX_COOKIE_BYTES" c.maxCookieBytes;
+    w.usizeConst "MAX_KEYEXPR_BYTES" c.maxKeyexprBytes;
+    w.usizeConst "MAX_ATTACHMENT_BYTES" c.maxAttachmentBytes;
+    w.usizeConst "MAX_PAYLOAD_BYTES" c.maxPayloadBytes;
+    "\n";
+    u8Const "WHAT_AM_I_ROUTER" c.whatAmIRouter;
+    u8Const "WHAT_AM_I_PEER" c.whatAmIPeer;
+    u8Const "WHAT_AM_I_CLIENT" c.whatAmIClient;
+    "\n";
+    u8Const "RESOLUTION_BITS_8" c.resolutionBits8;
+    u8Const "RESOLUTION_BITS_16" c.resolutionBits16;
+    u8Const "RESOLUTION_BITS_32" c.resolutionBits32;
+    u8Const "RESOLUTION_BITS_64" c.resolutionBits64;
+    "\n";
+    u8Const "TRANSPORT_ID_OAM" c.transportIdOam;
+    u8Const "TRANSPORT_ID_INIT" c.transportIdInit;
+    u8Const "TRANSPORT_ID_OPEN" c.transportIdOpen;
+    u8Const "TRANSPORT_ID_CLOSE" c.transportIdClose;
+    u8Const "TRANSPORT_ID_KEEP_ALIVE" c.transportIdKeepAlive;
+    u8Const "TRANSPORT_ID_FRAME" c.transportIdFrame;
+    u8Const "TRANSPORT_ID_FRAGMENT" c.transportIdFragment;
+    u8Const "TRANSPORT_ID_JOIN" c.transportIdJoin;
+    u8SliceConstCommas "ADMITTED_TRANSPORT_IDS" c.admittedTransportIds;
+    "\n";
+    u8Const "INIT_FLAG_A" c.initFlagA;
+    u8Const "INIT_FLAG_S" c.initFlagS;
+    u8Const "INIT_FLAG_Z" c.initFlagZ;
+    u8Const "INIT_SYN_HEADER" c.initSynHeader;
+    u8Const "INIT_ACK_HEADER" c.initAckHeader;
+    "\n";
+    u8Const "OPEN_FLAG_A" c.openFlagA;
+    u8Const "OPEN_FLAG_T" c.openFlagT;
+    u8Const "OPEN_FLAG_Z" c.openFlagZ;
+    u8Const "OPEN_SYN_HEADER" c.openSynHeader;
+    u8Const "OPEN_ACK_HEADER" c.openAckHeader;
+    "\n";
+    u8Const "CLOSE_FLAG_S" c.closeFlagS;
+    u8Const "CLOSE_FLAG_Z" c.closeFlagZ;
+    u8Const "CLOSE_HEADER" c.closeHeader;
+    u8Const "REASON_GENERIC" c.reasonGeneric;
+    u8Const "REASON_UNSUPPORTED" c.reasonUnsupported;
+    u8Const "REASON_INVALID" c.reasonInvalid;
+    u8Const "REASON_MAX_SESSIONS" c.reasonMaxSessions;
+    u8Const "REASON_MAX_LINKS" c.reasonMaxLinks;
+    u8Const "REASON_EXPIRED" c.reasonExpired;
+    u8Const "REASON_UNRESPONSIVE" c.reasonUnresponsive;
+    u8Const "REASON_CONNECTION_TO_SELF" c.reasonConnectionToSelf;
+    "\n";
+    u8Const "FRAME_FLAG_R" c.frameFlagR;
+    u8Const "FRAME_FLAG_Z" c.frameFlagZ;
+    u8Const "FRAME_HEADER" c.frameHeader;
+    "\n";
+    u8Const "NETWORK_ID_INTEREST" c.networkIdInterest;
+    u8Const "NETWORK_ID_RESPONSE_FINAL" c.networkIdResponseFinal;
+    u8Const "NETWORK_ID_RESPONSE" c.networkIdResponse;
+    u8Const "NETWORK_ID_REQUEST" c.networkIdRequest;
+    u8Const "NETWORK_ID_PUSH" c.networkIdPush;
+    u8Const "NETWORK_ID_DECLARE" c.networkIdDeclare;
+    u8Const "NETWORK_ID_OAM" c.networkIdOam;
+    u8SliceConstCommas "ADMITTED_NETWORK_IDS" c.admittedNetworkIds;
+    "\n";
+    u8Const "DECLARE_FLAG_I" c.declareFlagI;
+    u8Const "DECLARE_FLAG_Z" c.declareFlagZ;
+    u8Const "DECLARE_HEADER" c.declareHeader;
+    u8Const "DECLARE_BODY_ID_KEYEXPR" c.declareBodyIdKeyexpr;
+    u8Const "DECLARE_BODY_ID_UNDECLARE_KEYEXPR" c.declareBodyIdUndeclareKeyexpr;
+    u8Const "DECLARE_BODY_ID_SUBSCRIBER" c.declareBodyIdSubscriber;
+    u8Const "DECLARE_BODY_ID_UNDECLARE_SUBSCRIBER" c.declareBodyIdUndeclareSubscriber;
+    u8Const "DECLARE_BODY_ID_QUERYABLE" c.declareBodyIdQueryable;
+    u8Const "DECLARE_BODY_ID_UNDECLARE_QUERYABLE" c.declareBodyIdUndeclareQueryable;
+    u8Const "DECLARE_BODY_ID_TOKEN" c.declareBodyIdToken;
+    u8Const "DECLARE_BODY_ID_UNDECLARE_TOKEN" c.declareBodyIdUndeclareToken;
+    u8Const "DECLARE_BODY_ID_FINAL" c.declareBodyIdFinal;
+    u8SliceConstCommas "ADMITTED_DECLARE_BODY_IDS" c.admittedDeclareBodyIds;
+    "\n";
+    u8Const "DECLARE_SUB_FLAG_N" c.declareSubFlagN;
+    u8Const "DECLARE_SUB_FLAG_M" c.declareSubFlagM;
+    u8Const "DECLARE_SUB_FLAG_Z" c.declareSubFlagZ;
+    "\n";
+    u8Const "PUSH_FLAG_N" c.pushFlagN;
+    u8Const "PUSH_FLAG_M" c.pushFlagM;
+    u8Const "PUSH_FLAG_Z" c.pushFlagZ;
+    "\n";
+    u8Const "ZENOH_BODY_ID_OAM" c.zenohBodyIdOam;
+    u8Const "ZENOH_BODY_ID_PUT" c.zenohBodyIdPut;
+    u8Const "ZENOH_BODY_ID_DEL" c.zenohBodyIdDel;
+    u8Const "ZENOH_BODY_ID_QUERY" c.zenohBodyIdQuery;
+    u8Const "ZENOH_BODY_ID_REPLY" c.zenohBodyIdReply;
+    u8Const "ZENOH_BODY_ID_ERR" c.zenohBodyIdErr;
+    u8SliceConstCommas "ADMITTED_ZENOH_BODY_IDS" c.admittedZenohBodyIds;
+    "\n";
+    u8Const "PUT_FLAG_T" c.putFlagT;
+    u8Const "PUT_FLAG_E" c.putFlagE;
+    u8Const "PUT_FLAG_Z" c.putFlagZ;
+    u8Const "PUT_HEADER" c.putHeader;
+    "\n";
+    u8Const "EXT_FLAG_Z" c.extFlagZ;
+    u8Const "EXT_ENC_UNIT" c.extEncUnit;
+    u8Const "EXT_ENC_Z64" c.extEncZ64;
+    u8Const "EXT_ENC_ZBUF" c.extEncZBuf;
+    u8Const "EXT_ID_MASK" c.extIdMask;
+    u8Const "EXT_FLAG_MANDATORY" c.extFlagMandatory;
+    "\n";
+    u8Const "ATTACHMENT_EXT_ID" c.attachmentExtId;
+    u8Const "ATTACHMENT_EXT_HEADER" c.attachmentExtHeader;
+  };
+
+-- Every field this schema declares is a byte-range integer (a header byte,
+-- flag bit, id, or small bound). `validByte` also allows the wider
+-- usize-rendered fields (`formatVersion`, `batchLengthBytes`,
+-- `maxBatchBytes`, `maxCookieBytes`, `maxKeyexprBytes`, `maxAttachmentBytes`,
+-- `maxPayloadBytes`, `zenohIdBytes`) up to `65535` (the transport's own
+-- batch-size ceiling), since those are not required to fit one byte.
+validByte :: Int -> Bool = value => value >= 0 && value <= 255;
+validWide :: Int -> Bool = value => value >= 0 && value <= 65535;
+allValidBytes :: List Int -> Bool
+  = values => match values {
+    | {;} => true;
+    | { value; ...rest } => validByte value && allValidBytes rest;
+  };
+
+valid :: Constants -> Bool
+  = c =>
+    validWide c.formatVersion
+      && validByte c.protocolVersion
+      && validWide c.batchLengthBytes
+      && validWide c.maxBatchBytes
+      && validWide c.zenohIdBytes
+      && validWide c.maxCookieBytes
+      && validWide c.maxKeyexprBytes
+      && validWide c.maxAttachmentBytes
+      && validWide c.maxPayloadBytes
+      && allValidBytes c.admittedTransportIds
+      && allValidBytes c.admittedNetworkIds
+      && allValidBytes c.admittedDeclareBodyIds
+      && allValidBytes c.admittedZenohBodyIds;
+
+render :: Constants -> { rust : Text; }
+  = c => if valid c
+    then { rust = rustBindings c; }
+    else { rust = "INVALID_ZENOH_TRANSPORT_SCHEMA"; };
+
+{ render =; }

@@ -1,0 +1,376 @@
+-- Slime OS bounded Zenoh transport wire constants, version 1 (R0).
+--
+-- This contract pins the message identifiers, header flag bits, reason
+-- codes, and scalar bounds for the exact Zenoh 1.0.0 wire subset R0 admits:
+-- the `INIT`/`OPEN` unicast handshake, `FRAME` batching, `CLOSE`, and the
+-- `DECLARE`/`PUSH` network messages carrying `DeclareSubscriber`,
+-- `UndeclareSubscriber`, and a `Put` body. `contracts/rpi5-ros2-demo/v2`
+-- already freezes this exact message set, protocol version, and per-message
+-- attachment length in its fixture; this contract is the byte-level layer
+-- underneath it that generated Rust bindings can be produced from, the way
+-- `contracts/fabric-stream/v1` is the byte-level layer under the C8 fabric.
+--
+-- Every constant below is transcribed from the upstream Zenoh 1.0.0
+-- specification (spec.zenoh.io/spec/1.0.0/) and cross-checked against
+-- `eclipse-zenoh/zenoh`'s own `commons/zenoh-protocol/src` source, not
+-- invented: message IDs and flag bit positions come from
+-- `transport::{init,open,close,frame}` and `network::{mod,declare,push}`,
+-- the zenoh-body sub-ids come from `zenoh::mod`, and the extension TLV
+-- header layout comes from `common::extension`. Where upstream leaves a
+-- choice open (lease units, whether a timestamp/encoding extension rides on
+-- a given `Put`), this schema either fixes the choice explicitly as an R0
+-- profile decision (documented at the constant) or leaves it as a named,
+-- bounded field for the component to decide, never as an undeclared default.
+--
+-- What this contract does *not* do: unlike `fabric-stream/v1`, it does not
+-- render fixed byte-offset decode structs for whole messages. Zenoh's wire
+-- format is TLV and LEB128-varint at the specification level -- a
+-- `ZenohID`'s length, a lease, a sequence number, and a key-expression
+-- suffix are each variable-width by design, so no single fixed struct
+-- layout describes a message the way `StreamSample` describes 64 fixed
+-- bytes. What is fixed -- and therefore schema-owned and generated -- is
+-- every message's identifying byte, its flag bit positions, its known
+-- sub-message and extension ids, and the scalar bounds R0's profile pins
+-- (protocol version, batch length width, maximum batch bytes, maximum
+-- ZenohID bytes, maximum key-expression bytes, maximum attachment bytes,
+-- maximum cookie bytes, maximum payload bytes). The LEB128 varint codec and
+-- the per-field encode/decode order are component implementation, written
+-- against these constants, exactly as `rpi5-ros2-demo/v2`'s classic-CDR
+-- encoding is component/check implementation written against its own pinned
+-- field list rather than a generated codec.
+--
+-- R0 rejects every message outside this admitted set: `OAM`, `KEEP_ALIVE`,
+-- `FRAGMENT`, and `JOIN` at the transport level; `REQUEST`, `RESPONSE`,
+-- `RESPONSE_FINAL`, `INTEREST`, network-level `OAM`, and every `DeclareBody`
+-- variant other than `DeclareSubscriber`/`UndeclareSubscriber` at the
+-- network level; and `Del`/`Query`/`Reply`/`Err` at the zenoh-body level.
+-- Their ids are still declared below (`known*Ids` lists) so a decoder can
+-- name what it refused rather than fail on an unrecognized byte.
+
+env ::= import stdlib.env;
+fs ::= import stdlib.fs;
+gen ::= import "gen_rust.zt";
+t ::= import stdlib.text;
+
+formatVersion :: Int = 1;
+
+-- The Zenoh wire protocol version this profile negotiates.
+-- `commons/zenoh-protocol/src/lib.rs` pins `pub const VERSION: u8 = 0x09`
+-- upstream; `contracts/rpi5-ros2-demo/v2`'s fixture already freezes the same
+-- value (`protocolVersion = 9`). A peer proposing a different version closes
+-- with `CLOSE`/`UNSUPPORTED` rather than negotiating -- see `reasonUnsupported`.
+protocolVersion :: Int = 9;
+
+-- Every stream-oriented link (R0 uses one TCP link) prepends this many
+-- little-endian bytes naming the total message length, per the `NOTE` on
+-- every transport message in the upstream source. Matches the fixture's
+-- `batchLengthBytes = 2`.
+batchLengthBytes :: Int = 2;
+
+-- The largest batch this profile accepts, matching the fixture's
+-- `maxBatchBytes = 512`. Upstream's own unicast default ceiling is 65535
+-- (`batch_size::UNICAST`); R0 declares a far smaller bound because its whole
+-- admitted payload is one fixed four-field counter message.
+maxBatchBytes :: Int = 512;
+
+-- WhatAmI values a `zid_len|x|x|wai` byte's low two bits carry (INIT message).
+-- R0's fixture selects `sessionMode = "peer"`, so both ends of the one
+-- admitted link present `whatAmIPeer`.
+whatAmIRouter :: Int = 0;
+whatAmIPeer :: Int = 1;
+whatAmIClient :: Int = 2;
+
+-- ZenohID length. Upstream's `zid_len` nibble encodes `real_zid_len - 1`, so
+-- a `ZenohID` is 1-16 bytes. R0 fixes the length at the maximum rather than
+-- negotiating it, keeping the INIT/OPEN prefix before the first
+-- LEB128-varint field a fixed width for both directions.
+zenohIdBytes :: Int = 16;
+
+-- SN/ID resolution values the `S`-flagged INIT resolution byte carries (one
+-- 2-bit field for frame/fragment sequence numbers, one for request ids).
+-- R0 admits no `Request`/`Response` messages, so only `resolutionBits32`
+-- (frame sequence numbers) is meaningful; the request-id field is still
+-- present on the wire and is set to the same value for determinism.
+resolutionBits8 :: Int = 0;
+resolutionBits16 :: Int = 1;
+resolutionBits32 :: Int = 2;
+resolutionBits64 :: Int = 3;
+
+-- Bounds for the variable-length fields this profile still admits. Each is
+-- an R0 profile ceiling, not an upstream wire limit; a peer proposing more
+-- fails closed rather than being accommodated.
+maxCookieBytes :: Int = 64;
+maxKeyexprBytes :: Int = 256;
+maxAttachmentBytes :: Int = 33;
+maxPayloadBytes :: Int = 64;
+
+-- Transport-message identifying bytes (low 5 bits of the header byte, the
+-- remaining 3 bits are per-message flags). Source:
+-- `commons/zenoh-protocol/src/transport/mod.rs`'s `pub mod id`.
+transportIdOam :: Int = 0;
+transportIdInit :: Int = 1;
+transportIdOpen :: Int = 2;
+transportIdClose :: Int = 3;
+transportIdKeepAlive :: Int = 4;
+transportIdFrame :: Int = 5;
+transportIdFragment :: Int = 6;
+transportIdJoin :: Int = 7;
+
+-- Transport ids R0 admits on the wire; everything else in the table above
+-- is a named, structured denial.
+admittedTransportIds :: List Int = { transportIdInit; transportIdOpen; transportIdClose; transportIdFrame; };
+
+-- INIT header flags (`transport::init::flag`). The header byte is
+-- `transportIdInit | (initFlagA if ack) | (initFlagS if size params) | (initFlagZ if extensions)`.
+initFlagA :: Int = 32;
+initFlagS :: Int = 64;
+initFlagZ :: Int = 128;
+
+-- R0 profile choice: every INIT exchanges size parameters (S=1, so batch
+-- size is always negotiated) and carries no zenoh extensions (Z=0). Ack is
+-- the only bit that varies between InitSyn (A=0) and InitAck (A=1).
+initSynHeader :: Int = 65;
+initAckHeader :: Int = 97;
+
+-- OPEN header flags (`transport::open::flag`).
+openFlagA :: Int = 32;
+openFlagT :: Int = 64;
+openFlagZ :: Int = 128;
+
+-- R0 profile choice: lease is expressed in milliseconds (T=0) and no
+-- extensions ride on OPEN (Z=0).
+openSynHeader :: Int = 2;
+openAckHeader :: Int = 34;
+
+-- CLOSE header flags (`transport::close::flag`) and reason codes
+-- (`transport::close::reason`).
+closeFlagS :: Int = 32;
+closeFlagZ :: Int = 128;
+-- R0 profile choice: every CLOSE this profile emits closes the whole
+-- session (S=1) rather than one link of a multi-link transport, and carries
+-- no extensions (Z=0).
+closeHeader :: Int = 35;
+
+reasonGeneric :: Int = 0;
+reasonUnsupported :: Int = 1;
+reasonInvalid :: Int = 2;
+reasonMaxSessions :: Int = 3;
+reasonMaxLinks :: Int = 4;
+reasonExpired :: Int = 5;
+reasonUnresponsive :: Int = 6;
+reasonConnectionToSelf :: Int = 7;
+
+-- FRAME header flags (`transport::frame::flag`). R0's one admitted route is
+-- reliable (R=1, matching the fixture's `qos.reliability = "reliable"`) and
+-- carries no extensions (Z=0).
+frameFlagR :: Int = 32;
+frameFlagZ :: Int = 128;
+frameHeader :: Int = 37;
+
+-- Network-message identifying bytes. Source:
+-- `commons/zenoh-protocol/src/network/mod.rs`'s `pub mod id`. Note these
+-- occupy the same 5-bit space as transport ids but on a different layer
+-- (inside a FRAME's payload, never at the top level of a batch), so the two
+-- id spaces are declared separately and must never be compared to each
+-- other.
+networkIdInterest :: Int = 25;
+networkIdResponseFinal :: Int = 26;
+networkIdResponse :: Int = 27;
+networkIdRequest :: Int = 28;
+networkIdPush :: Int = 29;
+networkIdDeclare :: Int = 30;
+networkIdOam :: Int = 31;
+
+admittedNetworkIds :: List Int = { networkIdPush; networkIdDeclare; };
+
+-- DECLARE header flags (`network::declare::flag`). R0 never answers an
+-- `Interest` (I=0) and carries no extensions (Z=0).
+declareFlagI :: Int = 32;
+declareFlagZ :: Int = 128;
+declareHeader :: Int = 30;
+
+-- DeclareBody sub-ids (`network::declare::id`). R0 admits only the
+-- subscriber pair.
+declareBodyIdKeyexpr :: Int = 0;
+declareBodyIdUndeclareKeyexpr :: Int = 1;
+declareBodyIdSubscriber :: Int = 2;
+declareBodyIdUndeclareSubscriber :: Int = 3;
+declareBodyIdQueryable :: Int = 4;
+declareBodyIdUndeclareQueryable :: Int = 5;
+declareBodyIdToken :: Int = 6;
+declareBodyIdUndeclareToken :: Int = 7;
+declareBodyIdFinal :: Int = 26;
+
+admittedDeclareBodyIds :: List Int = { declareBodyIdSubscriber; declareBodyIdUndeclareSubscriber; };
+
+-- DeclareSubscriber/UndeclareSubscriber flags
+-- (`network::declare::subscriber::flag`). `N` marks that the key expression
+-- carries a name/suffix rather than a bare previously-declared id; `M`
+-- marks whose mapping resolves the key-expression scope. R0's fixture uses
+-- one static key expression declared with a suffix, so N=1 on the subscriber
+-- declaration; M follows the direction already fixed by the endpoint's role.
+declareSubFlagN :: Int = 32;
+declareSubFlagM :: Int = 64;
+declareSubFlagZ :: Int = 128;
+
+-- PUSH header flags (`network::push::flag`). Same N/M/Z meaning as the
+-- subscriber declaration, applied to the key expression a `PUSH` names.
+pushFlagN :: Int = 32;
+pushFlagM :: Int = 64;
+pushFlagZ :: Int = 128;
+
+-- Zenoh-body sub-ids carried inside a PUSH (`zenoh::id`). R0 admits only
+-- `Put`.
+zenohBodyIdOam :: Int = 0;
+zenohBodyIdPut :: Int = 1;
+zenohBodyIdDel :: Int = 2;
+zenohBodyIdQuery :: Int = 3;
+zenohBodyIdReply :: Int = 4;
+zenohBodyIdErr :: Int = 5;
+
+admittedZenohBodyIds :: List Int = { zenohBodyIdPut; };
+
+-- PUT header flags (`zenoh::put::flag`). `T` marks a present HLC timestamp,
+-- `E` marks a present encoding descriptor, `Z` marks at least one
+-- extension. R0's profile carries no HLC timestamp (T=0, sequencing is by
+-- the fixture's own `sequence` field inside the payload, not Zenoh's own
+-- clock), always states an encoding (E=1), and always carries exactly the
+-- one attachment extension `rmw_zenoh` requires (Z=1).
+putFlagT :: Int = 32;
+putFlagE :: Int = 64;
+putFlagZ :: Int = 128;
+-- `zenohBodyIdPut | putFlagE | putFlagZ`: the low 5 bits of a `Put` header
+-- byte are its own id (`zenoh::id::PUT = 0x01`), not implied by context, so
+-- this constant must include it alongside the flags above.
+putHeader :: Int = 193;
+
+-- Zenoh extension TLV header layout (`common::extension::iext`), shared by
+-- every extension on every message kind above. `Z` marks another extension
+-- following this one; `enc` selects how the value is encoded; `M` marks the
+-- extension mandatory (an unrecognized mandatory extension must fail
+-- closed, never be silently skipped); the low 4 bits are the extension id.
+extFlagZ :: Int = 128;
+extEncUnit :: Int = 0;
+extEncZ64 :: Int = 32;
+extEncZBuf :: Int = 64;
+extIdMask :: Int = 15;
+extFlagMandatory :: Int = 16;
+
+-- The `rmw_zenoh` attachment extension id on a `Put`
+-- (`zenoh::put::ext::Attachment`), encoded as a `ZBuf` (length-prefixed
+-- bytes), non-mandatory, and -- because it is the only extension R0's `Put`
+-- carries -- the last one (`Z` unset).
+attachmentExtId :: Int = 3;
+attachmentExtHeader :: Int = 67;
+
+-- Assembled once, in declaration order, and handed to the renderer. Keeping
+-- this record separate from the `main` effect below mirrors
+-- `fabric-stream/v1/schema.zt`: the pure data a renderer consumes is not
+-- itself an effectful step.
+constants ::= {
+  formatVersion =;
+  protocolVersion =;
+  batchLengthBytes =;
+  maxBatchBytes =;
+  whatAmIRouter =;
+  whatAmIPeer =;
+  whatAmIClient =;
+  zenohIdBytes =;
+  resolutionBits8 =;
+  resolutionBits16 =;
+  resolutionBits32 =;
+  resolutionBits64 =;
+  maxCookieBytes =;
+  maxKeyexprBytes =;
+  maxAttachmentBytes =;
+  maxPayloadBytes =;
+  transportIdOam =;
+  transportIdInit =;
+  transportIdOpen =;
+  transportIdClose =;
+  transportIdKeepAlive =;
+  transportIdFrame =;
+  transportIdFragment =;
+  transportIdJoin =;
+  admittedTransportIds =;
+  initFlagA =;
+  initFlagS =;
+  initFlagZ =;
+  initSynHeader =;
+  initAckHeader =;
+  openFlagA =;
+  openFlagT =;
+  openFlagZ =;
+  openSynHeader =;
+  openAckHeader =;
+  closeFlagS =;
+  closeFlagZ =;
+  closeHeader =;
+  reasonGeneric =;
+  reasonUnsupported =;
+  reasonInvalid =;
+  reasonMaxSessions =;
+  reasonMaxLinks =;
+  reasonExpired =;
+  reasonUnresponsive =;
+  reasonConnectionToSelf =;
+  frameFlagR =;
+  frameFlagZ =;
+  frameHeader =;
+  networkIdInterest =;
+  networkIdResponseFinal =;
+  networkIdResponse =;
+  networkIdRequest =;
+  networkIdPush =;
+  networkIdDeclare =;
+  networkIdOam =;
+  admittedNetworkIds =;
+  declareFlagI =;
+  declareFlagZ =;
+  declareHeader =;
+  declareBodyIdKeyexpr =;
+  declareBodyIdUndeclareKeyexpr =;
+  declareBodyIdSubscriber =;
+  declareBodyIdUndeclareSubscriber =;
+  declareBodyIdQueryable =;
+  declareBodyIdUndeclareQueryable =;
+  declareBodyIdToken =;
+  declareBodyIdUndeclareToken =;
+  declareBodyIdFinal =;
+  admittedDeclareBodyIds =;
+  declareSubFlagN =;
+  declareSubFlagM =;
+  declareSubFlagZ =;
+  pushFlagN =;
+  pushFlagM =;
+  pushFlagZ =;
+  zenohBodyIdOam =;
+  zenohBodyIdPut =;
+  zenohBodyIdDel =;
+  zenohBodyIdQuery =;
+  zenohBodyIdReply =;
+  zenohBodyIdErr =;
+  admittedZenohBodyIds =;
+  putFlagT =;
+  putFlagE =;
+  putFlagZ =;
+  putHeader =;
+  extFlagZ =;
+  extEncUnit =;
+  extEncZ64 =;
+  extEncZBuf =;
+  extIdMask =;
+  extFlagMandatory =;
+  attachmentExtId =;
+  attachmentExtHeader =;
+};
+
+main :: { write : FsWrite; env : Env; } -> Unit ! { * fs.WholeWriteEffects; * env.GetEffects; }
+  = caps => [
+    root := env.get caps.env "SLIME_ZENOH_TRANSPORT_BINDINGS_ROOT" ?? ".";
+    bindings := gen.render constants;
+    path := t.join "" { root; "/components/proto/src/zenoh_transport.rs"; };
+    fs.writeAll caps.write path bindings.rust
+  ];
+
+main

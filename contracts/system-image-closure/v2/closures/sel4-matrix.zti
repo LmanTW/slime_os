@@ -183,7 +183,7 @@
       artifact = {
         path = "components/proto";
         kind = "tree";
-        identity = "babaf698b3cc9d4420cbb7f0096b189fe63bd2cb95e4b87d3d0a0ec89d57bd0b";
+        identity = "29c5455e7c4289f178ae826303bc042cc5a19584275867fc42af309a9468d5e2";
       };
     };
     {
