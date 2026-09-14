@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-loan";
-  imageClosureIdentity = "9a6fba60a0172324dbaadac87f4b5b023dd00b1d07b6c03a24539e8de0a4faba";
+  imageClosureIdentity = "5a53e687941631282b7890981833dae40ecc39eac2299c4143d06c6370bc018b";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

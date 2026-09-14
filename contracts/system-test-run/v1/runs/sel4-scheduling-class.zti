@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-scheduling-class";
-  imageClosureIdentity = "ca88c009b82cee02dbdfe4b1176304ed5e6475186c24894d410923480619576f";
+  imageClosureIdentity = "b2e05b9b69ec3f9c3619d779f9047c4c93e28a124f1e212bc63f9030859e7895";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

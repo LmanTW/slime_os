@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-private-memory-fail-large-map";
-  imageClosureIdentity = "126d012ae0f1274df41e7b9ca2617c552c3fbdeb3c6c146a09b91e5c93f0bd78";
+  imageClosureIdentity = "da645015de1e5c80af140966e9893e4377341ab118be7bea047d7e90b893d816";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

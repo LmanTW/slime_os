@@ -449,3 +449,4 @@ The `Keys` column carries the human aliases the entries are searched by, so "whi
 | 2026-09-13 | [P6.6: Slime OS boots on the Framework, and the boot leaves checkable evidence](2026-09-13-p6-6-framework-cpu-boot/index.md) | Change | Monitoring | P6.6 |
 | 2026-09-14 | [RP4 split: separate the QEMU-only leg from the physical-board leg blocked on RP3](2026-09-14-rp4-qemu-split/index.md) | Decision | Proposed | RP4, RP4-QEMU, RP3, R0, RP5 |
 | 2026-09-14 | [System-image closures were stale after upstream history rewrite: rust-sel4 commit mismatch](2026-09-14-stale-closures-after-history-rewrite/index.md) | Defect | Fixed | none |
+| 2026-09-14 | [generate-system-test-runs.py could not run at all: check-sel4-x86-64-image.py boots no image](2026-09-14-system-test-run-x86-64-image-exclusion/index.md) | Defect | Fixed | none |
