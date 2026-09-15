@@ -452,3 +452,11 @@ The `Keys` column carries the human aliases the entries are searched by, so "whi
 | 2026-09-14 | [generate-system-test-runs.py could not run at all: check-sel4-x86-64-image.py boots no image](2026-09-14-system-test-run-x86-64-image-exclusion/index.md) | Defect | Fixed | none |
 | 2026-09-14 | [RP4-QEMU's evidence is CP5's existing out-of-tree gate, run and observed directly](2026-09-14-rp4-qemu-evidence-from-cp5/index.md) | Audit | Verified | RP4-QEMU, CP5, RP4 |
 | 2026-09-14 | [RP5's dependency edges named RP4 and IO4 where its own text needs RP4-QEMU and IO11](2026-09-14-rp5-dependency-corrections/index.md) | Decision | Proposed | RP5, RP4-QEMU, RP4, IO4, IO11, IO10 |
+| 2026-09-15 | [IO11 TCP: `RxSlots::take_ready` picked the lowest slot index, not delivery order](2026-09-15-io11-rxslots-delivery-order/index.md) | Defect | Verified | IO11 |
+| 2026-09-15 | [IO11 TCP: the QEMU test peer sent every TCP segment with IPv4 identification=0](2026-09-15-io11-peer-ip-identification/index.md) | Defect | Verified | IO11 |
+| 2026-09-15 | [IO11 TCP: `network-service` loaned the exact payload byte count instead of a page-rounded length](2026-09-15-io11-shared-buffer-loan-page-alignment/index.md) | Defect | Verified | IO11 |
+| 2026-09-15 | [IO11 TCP: `network-service`'s side of the client endpoint grant carried no slot, so it could never be resolved as a delegation receiver](2026-09-15-io11-tcp-probe-service-grant-slot/index.md) | Defect | Verified | IO11 |
+| 2026-09-15 | [IO11 TCP: the real data transfer completes too fast for the peer's own ICMP echo schedule to finish before shutdown](2026-09-15-io11-tcp-probe-icmp-timing-hold/index.md) | Defect | Verified | IO11 |
+| 2026-09-15 | [IO11 TCP: real-transfer dispatch regressed IO4's authority-only OP_SEND/OP_RECV accounting](2026-09-15-io11-authority-only-send-recv-regression/index.md) | Defect | Verified | IO11 |
+| 2026-09-15 | [IO11 TCP: the second declared destination was admitted and closed by the guest, not refused by the peer as the exit condition requires](2026-09-15-io11-second-destination-peer-refusal/index.md) | Defect | Verified | IO11 |
+| 2026-09-15 | [IO11 — QEMU TCP client byte stream over virtio-net: real data plane behind network-service](2026-09-15-io11-tcp-data-plane/index.md) | Change | Verified | IO11 |
