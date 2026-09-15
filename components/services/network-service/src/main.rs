@@ -9,13 +9,17 @@ use boot_contracts::network_destination::{
 };
 use boot_contracts::network_interface::{self, Interface as DeclaredInterface, NetworkInterfaces};
 use slime_components::tick_clock::TickClock;
-use slime_proto::network_service::{self, WireNetworkCompletion, WireNetworkRequest};
-use slime_proto::valid_network_request;
-use slime_rt::{
-    ERR_SUCCESS, ERR_WOULDBLOCK, MAX_CAPS_PER_MSG, MAX_MSG, debug_write, exit, monotonic_frequency,
-    monotonic_read, network_destinations_read, network_interface_read, resolve_binding, yield_now,
+use slime_proto::network_service::{
+    self, WireDataDescriptor, WireNetworkCompletion, WireNetworkRequest,
 };
-use smoltcp::iface::{Config, Interface, PollResult, SocketSet, SocketStorage};
+use slime_proto::{valid_data_descriptor, valid_network_request};
+use slime_rt::{
+    CapabilityDisposition, ERR_SUCCESS, ERR_WOULDBLOCK, MAX_CAPS_PER_MSG, MAX_MSG, debug_write,
+    exit, monotonic_frequency, monotonic_read, network_destinations_read, network_interface_read,
+    resolve_binding, yield_now,
+};
+use smoltcp::iface::{Config, Interface, PollResult, SocketHandle, SocketSet, SocketStorage};
+use smoltcp::socket::tcp;
 use smoltcp::time::Instant;
 use smoltcp::wire::{EthernetAddress, HardwareAddress, IpAddress, IpCidr, Ipv4Address};
 
@@ -37,6 +41,18 @@ const MAX_CAPABILITIES: usize = 8;
 /// TCP sockets the stack can hold at once. The contract's `maxSockets` is a
 /// ceiling on declarations; this is the storage one service instance carries.
 const TCP_SOCKETS: usize = 4;
+/// Bytes each TCP socket's receive and transmit ring holds. IO11's admitted
+/// payload is bounded at 4096 bytes each way (the declared `byteBudget`), so
+/// one buffer this size is sufficient for one bounded transfer without
+/// fragmenting it across multiple `OP_RECV`/`OP_SEND` rounds in the common
+/// case; a transfer larger than this still works, just in more rounds.
+const TCP_BUFFER_BYTES: usize = 4096;
+/// Where an `OP_SEND`/`OP_RECV` transfer's shared-buffer loan is mapped for
+/// the short window this task reads or writes it. Distinct from `link.rs`'s
+/// ring/frame bases (`0x0000_0019_...` and up) so the two mappings can never
+/// collide even transiently.
+const TRANSFER_BASE: u64 = 0x0000_001a_0000_0000;
+const TRANSFER_PAGE: u64 = 4096;
 /// The clients a generation may bind to this service, by the grant name each
 /// resolves and the instance name its holder identity derives from. A grant
 /// the generation does not declare simply resolves to no client.
@@ -65,6 +81,10 @@ struct Capability {
     rights: u16,
     kind: u8,
     epoch: u64,
+    /// The smoltcp socket this capability owns, for `CAPABILITY_TCP_CONNECTION`.
+    /// `None` for every other kind (UDP endpoint, listener, DNS record), none
+    /// of which this milestone drives at the smoltcp level yet.
+    socket: Option<smoltcp::iface::SocketHandle>,
 }
 
 /// Everything that exists only when the generation binds this service to a
@@ -153,6 +173,29 @@ fn main(_: u32) {
     let mut stack = attach_stack();
     let mut socket_storage: [SocketStorage; TCP_SOCKETS] = [SocketStorage::EMPTY; TCP_SOCKETS];
     let mut sockets = SocketSet::new(&mut socket_storage[..]);
+    // Every TCP socket's rx/tx rings are fixed static storage, added once as
+    // `Closed` sockets before any client is served. `OP_CONNECT` claims one by
+    // handle (`tcp_socket_handles[n]`) and calls `connect()` on it rather than
+    // constructing a fresh `tcp::Socket` per connection: `RingBuffer`'s
+    // `SocketBuffer` borrows `&'a mut [u8]`, so a buffer created inside
+    // `dispatch()` would need to outlive the call that made it, which a
+    // `no_std` component with no heap cannot arrange. `close()` returns a
+    // socket to `Closed` without removing it from the set, so the same handle
+    // and buffers serve every connection that reuses this slot.
+    let mut tcp_rx_storage = [[0u8; TCP_BUFFER_BYTES]; TCP_SOCKETS];
+    let mut tcp_tx_storage = [[0u8; TCP_BUFFER_BYTES]; TCP_SOCKETS];
+    let mut tcp_socket_handles = [const { None::<SocketHandle> }; TCP_SOCKETS];
+    for ((handle, rx), tx) in tcp_socket_handles
+        .iter_mut()
+        .zip(tcp_rx_storage.iter_mut())
+        .zip(tcp_tx_storage.iter_mut())
+    {
+        let socket = tcp::Socket::new(
+            tcp::SocketBuffer::new(&mut rx[..]),
+            tcp::SocketBuffer::new(&mut tx[..]),
+        );
+        *handle = Some(sockets.add(socket));
+    }
 
     while clients.iter().flatten().any(|client| !client.closed) {
         let mut progress = false;
@@ -182,11 +225,15 @@ fn main(_: u32) {
                         Some(request) if valid_network_request(&request) => dispatch(
                             &destinations,
                             client.holder,
+                            client.slot,
                             request,
                             &mut capabilities,
                             &mut next_capability,
                             epoch,
                             &mut observed,
+                            stack.as_mut(),
+                            &mut sockets,
+                            &tcp_socket_handles,
                         ),
                         _ => (STATUS_MALFORMED, network_service::CAPABILITY_NONE, 0),
                     };
@@ -372,14 +419,25 @@ fn write_mac(mac: [u8; 6]) {
     }
 }
 
+/// Every argument names a distinct piece of state `OP_SEND`/`OP_RECV`'s real
+/// transfer path needs alongside the authority bookkeeping the earlier,
+/// authority-only `dispatch` already threaded through -- `stack`, `sockets`,
+/// and `tcp_handles` are IO11's data-plane addition and do not collapse into
+/// the existing parameters without inventing a struct purely to satisfy this
+/// lint.
+#[allow(clippy::too_many_arguments)]
 fn dispatch(
     destinations: &NetworkDestinations<'_>,
     holder: [u8; 32],
+    client_slot: u32,
     request: WireNetworkRequest,
     capabilities: &mut [Option<Capability>; MAX_CAPABILITIES],
     next: &mut u64,
     epoch: u64,
     observed: &mut Observed,
+    stack: Option<&mut Stack>,
+    sockets: &mut SocketSet<'_>,
+    tcp_handles: &[Option<SocketHandle>; TCP_SOCKETS],
 ) -> (i32, u8, u64) {
     if request.address_kind == network_service::ADDRESS_IPV6 {
         return (STATUS_UNSUPPORTED, network_service::CAPABILITY_NONE, 0);
@@ -412,6 +470,7 @@ fn dispatch(
                 destination.rights,
                 network_service::CAPABILITY_DNS_RECORD,
                 epoch,
+                None,
             )
         }
         network_service::OP_CONNECT | network_service::OP_LISTEN => {
@@ -436,7 +495,7 @@ fn dispatch(
             ) else {
                 return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
             };
-            let sockets = capabilities
+            let charged_sockets = capabilities
                 .iter()
                 .flatten()
                 .filter(|cap| {
@@ -445,7 +504,7 @@ fn dispatch(
                         && cap.kind != network_service::CAPABILITY_DNS_RECORD
                 })
                 .count() as u32;
-            if sockets >= destination.socket_limit {
+            if charged_sockets >= destination.socket_limit {
                 observed.socket_refusals += 1;
                 return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
             }
@@ -469,6 +528,54 @@ fn dispatch(
             } else {
                 network_service::CAPABILITY_UDP_ENDPOINT
             };
+            // A real smoltcp socket is driven only for an outbound TCP
+            // connect to a literal IPv4 destination: `OP_LISTEN`, UDP, and a
+            // DNS-resolved TCP destination all still mint authority-only
+            // capabilities, exactly as before this milestone -- IO11 adds a
+            // real data plane behind `io-tcp-probe`'s literal address alone,
+            // and every existing DNS-destination denial in
+            // `io-network-intruder` keeps exercising the authority-only path
+            // it always has, unchanged.
+            let socket = if kind == network_service::CAPABILITY_TCP_CONNECTION
+                && matches!(address, Address::Ipv4(_))
+            {
+                let Some(stack) = stack else {
+                    observed.socket_refusals += 1;
+                    return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
+                };
+                let Some(handle) = tcp_handles.iter().flatten().find(|handle| {
+                    matches!(
+                        sockets.get_mut::<tcp::Socket>(**handle).state(),
+                        tcp::State::Closed
+                    )
+                }) else {
+                    observed.socket_refusals += 1;
+                    return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
+                };
+                let remote = match address {
+                    Address::Ipv4(octets) => IpAddress::Ipv4(Ipv4Address::from(octets)),
+                    _ => {
+                        return (STATUS_UNSUPPORTED, network_service::CAPABILITY_NONE, 0);
+                    }
+                };
+                // No ambient randomness: the ephemeral port is derived
+                // deterministically from the capability id about to be
+                // minted, bounded to the RFC 6335 ephemeral range, so a
+                // repeated boot picks the same port for the same sequence of
+                // connects rather than drawing on a PRNG this `no_std`
+                // component does not carry.
+                let ephemeral = 49152 + (*next % 16384) as u16;
+                let socket = sockets.get_mut::<tcp::Socket>(*handle);
+                if socket
+                    .connect(stack.iface.context(), (remote, request.port), ephemeral)
+                    .is_err()
+                {
+                    return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
+                }
+                Some(*handle)
+            } else {
+                None
+            };
             observed.packets += 1;
             mint(
                 capabilities,
@@ -478,9 +585,10 @@ fn dispatch(
                 destination.rights,
                 kind,
                 epoch,
+                socket,
             )
         }
-        network_service::OP_SEND | network_service::OP_RECV | network_service::OP_CLOSE => {
+        network_service::OP_SEND | network_service::OP_RECV => {
             let Some(index) = capabilities
                 .iter()
                 .position(|entry| entry.is_some_and(|cap| cap.id == request.capability))
@@ -495,34 +603,230 @@ fn dispatch(
             if cap.epoch != epoch {
                 return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
             }
-            if cap.kind == network_service::CAPABILITY_TCP_LISTENER
-                && matches!(
-                    request.op,
-                    network_service::OP_SEND | network_service::OP_RECV
-                )
-            {
-                return (STATUS_UNSUPPORTED, network_service::CAPABILITY_NONE, 0);
-            }
             let required = if request.op == network_service::OP_SEND {
                 RIGHT_SEND
-            } else if request.op == network_service::OP_RECV {
-                RIGHT_RECV
             } else {
-                0
+                RIGHT_RECV
             };
-            if required != 0 && cap.rights & required == 0 {
+            if cap.rights & required == 0 {
                 return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
             }
-            if request.op == network_service::OP_CLOSE {
-                capabilities[index] = None;
-            } else {
-                observed.packets += 1;
+            if cap.kind == network_service::CAPABILITY_TCP_LISTENER {
+                return (STATUS_UNSUPPORTED, network_service::CAPABILITY_NONE, 0);
             }
+            let Some(handle) = cap.socket else {
+                // A UDP endpoint or DNS record carries no smoltcp socket to
+                // move bytes through; authority over the destination is what
+                // IO4 proves here, so the accounting-only round succeeds.
+                observed.packets += 1;
+                return (0, network_service::CAPABILITY_NONE, 0);
+            };
+            let Some(stack) = stack else {
+                return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
+            };
+            let status = if request.op == network_service::OP_SEND {
+                transfer_send(stack, sockets, handle, client_slot, cap.id)
+            } else {
+                transfer_recv(stack, sockets, handle, client_slot, cap.id)
+            };
+            match status {
+                Ok(()) => {
+                    observed.packets += 1;
+                    (0, network_service::CAPABILITY_NONE, 0)
+                }
+                Err(status) => (status, network_service::CAPABILITY_NONE, 0),
+            }
+        }
+        network_service::OP_CLOSE => {
+            let Some(index) = capabilities
+                .iter()
+                .position(|entry| entry.is_some_and(|cap| cap.id == request.capability))
+            else {
+                return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
+            };
+            let cap = capabilities[index].unwrap();
+            if cap.holder != holder {
+                observed.cross_holder_refusals += 1;
+                return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
+            }
+            if cap.epoch != epoch {
+                return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
+            }
+            if let Some(handle) = cap.socket {
+                sockets.get_mut::<tcp::Socket>(handle).close();
+            }
+            capabilities[index] = None;
             (0, network_service::CAPABILITY_NONE, 0)
         }
         network_service::OP_ACCEPT => (STATUS_UNSUPPORTED, network_service::CAPABILITY_NONE, 0),
         _ => (STATUS_MALFORMED, network_service::CAPABILITY_NONE, 0),
     }
+}
+
+/// Move bytes the client loaned into the socket's transmit ring. `send_slice`
+/// admits every loaned byte or none of it against these fixed-size rings, so
+/// there is nothing partial to report back: success means the whole loan
+/// went into the ring, and `STATUS_DENIED` means none of it did.
+///
+/// `expected_capability` -- read from the `DataDescriptor`, not merely
+/// assumed -- binds this transfer to the exact TCP capability the client's
+/// `NetworkRequest` already named, so a client cannot direct one
+/// connection's loan into a different connection's socket by racing two
+/// requests.
+fn transfer_send(
+    stack: &mut Stack,
+    sockets: &mut SocketSet<'_>,
+    handle: SocketHandle,
+    client_slot: u32,
+    expected_capability: u64,
+) -> Result<(), i32> {
+    let descriptor = receive_data_descriptor(client_slot, expected_capability)?;
+    let loan_slot = slime_rt::capability_import().map_err(|_| STATUS_MALFORMED)?;
+    let base = TRANSFER_BASE;
+    if slime_rt::shared_buffer_loan_map(loan_slot, base, descriptor.offset, descriptor.length)
+        != ERR_SUCCESS
+    {
+        let _ = slime_rt::shared_buffer_return(loan_slot);
+        return Err(STATUS_MALFORMED);
+    }
+    // SAFETY: the loan just mapped exactly `descriptor.length` read-only bytes
+    // at `base`, and nothing else in this task maps `TRANSFER_BASE`.
+    let payload =
+        unsafe { core::slice::from_raw_parts(base as *const u8, descriptor.length as usize) };
+    let socket = sockets.get_mut::<tcp::Socket>(handle);
+    let sent = if socket.can_send() {
+        socket.send_slice(payload).unwrap_or(0)
+    } else {
+        0
+    };
+    let _ = slime_rt::shared_buffer_unmap(loan_slot, base);
+    let _ = slime_rt::shared_buffer_return(loan_slot);
+    stack.iface.poll(stack.now(), &mut stack.link, sockets);
+    if sent == 0 && !payload.is_empty() {
+        return Err(STATUS_DENIED);
+    }
+    Ok(())
+}
+
+/// Move bytes out of the socket's receive ring into a shared buffer this
+/// service seals and loans back to the client, naming it with a
+/// `DataDescriptor` the client is already waiting to receive.
+fn transfer_recv(
+    stack: &mut Stack,
+    sockets: &mut SocketSet<'_>,
+    handle: SocketHandle,
+    client_slot: u32,
+    capability: u64,
+) -> Result<(), i32> {
+    let socket = sockets.get_mut::<tcp::Socket>(handle);
+    let mut scratch = [0u8; TCP_BUFFER_BYTES];
+    let received = if socket.can_recv() {
+        socket.recv_slice(&mut scratch).unwrap_or(0)
+    } else {
+        0
+    };
+    if received == 0 {
+        return Err(STATUS_DENIED);
+    }
+    send_data_descriptor(client_slot, capability, &scratch[..received])?;
+    stack.iface.poll(stack.now(), &mut stack.link, sockets);
+    Ok(())
+}
+
+/// Block for exactly one `DataDescriptor` on the client's own control
+/// endpoint, immediately following the `OP_SEND` request that named it.
+/// `OP_SEND`'s reply has not been sent yet, so the client is already
+/// blocked waiting for it and cannot be doing anything else on this
+/// endpoint -- the descriptor is the very next message.
+fn receive_data_descriptor(
+    client_slot: u32,
+    expected_capability: u64,
+) -> Result<WireDataDescriptor, i32> {
+    let mut bytes = [0u8; MAX_MSG];
+    let mut caps = [0u64; MAX_CAPS_PER_MSG];
+    loop {
+        match slime_rt::recv(client_slot, &mut bytes, &mut caps) {
+            ERR_WOULDBLOCK => yield_now(),
+            n if n < 0 => return Err(STATUS_MALFORMED),
+            n => {
+                let Some(descriptor) = WireDataDescriptor::decode(&bytes[..n as usize]) else {
+                    return Err(STATUS_MALFORMED);
+                };
+                if !valid_data_descriptor(&descriptor, expected_capability) {
+                    return Err(STATUS_MALFORMED);
+                }
+                return Ok(descriptor);
+            }
+        }
+    }
+}
+
+/// Seal `payload` into a fresh shared buffer, loan it to the client naming
+/// its own control endpoint as receiver (a declared native endpoint names
+/// its peer exactly as a supervision handle names its subject), and send
+/// the `DataDescriptor` naming that loan -- the client's `OP_RECV` call is
+/// already blocked waiting for exactly this message.
+///
+/// This buffer is never released: the `NetworkCompletion` that follows the
+/// descriptor is sent as soon as `dispatch` returns, before the client has
+/// even mapped the loan, so there is no round trip here (unlike C7.6's
+/// `sample-lender`, which waits for an explicit "done" message) at which
+/// releasing would be safe. Every round of `OP_RECV` this connection ever
+/// completes therefore charges one more buffer against the generation's
+/// declared `bufferCount` for the lifetime of the task -- acceptable only
+/// because IO11's admitted payload is bounded (4096 bytes each way, a
+/// handful of rounds), not an unbounded stream.
+fn send_data_descriptor(client_slot: u32, capability: u64, payload: &[u8]) -> Result<(), i32> {
+    let pages = payload.len().div_ceil(TRANSFER_PAGE as usize);
+    let buffer = slime_rt::shared_buffer_create(FACTORY_SLOT, pages.max(1), true)
+        .map_err(|_| STATUS_DENIED)?;
+    let base = TRANSFER_BASE;
+    let length = payload.len() as u64;
+    if slime_rt::shared_buffer_map(buffer.slot, base, 0, length.max(TRANSFER_PAGE), true)
+        != ERR_SUCCESS
+    {
+        return Err(STATUS_DENIED);
+    }
+    // SAFETY: the map above installed exactly `length.max(TRANSFER_PAGE)`
+    // writable bytes at `base`, at least `payload.len()` of which this copy
+    // uses.
+    unsafe {
+        core::ptr::copy_nonoverlapping(payload.as_ptr(), base as *mut u8, payload.len());
+    }
+    if slime_rt::shared_buffer_seal(buffer.slot) != ERR_SUCCESS {
+        return Err(STATUS_DENIED);
+    }
+    // The loan's own length must be page-aligned (the buffer table validates
+    // every loan range the same way it validates a mapping range): loan the
+    // buffer's full page-rounded size, and let the descriptor's own `length`
+    // field -- the exact byte count -- tell the receiver how much of the
+    // mapped page is real payload.
+    let loan_length = (pages.max(1) as u64) * TRANSFER_PAGE;
+    let loan = slime_rt::shared_buffer_loan(buffer.slot, client_slot, 0, loan_length, false)
+        .map_err(|_| STATUS_DENIED)?;
+    let descriptor = WireDataDescriptor {
+        magic: network_service::DATA_MAGIC,
+        version: network_service::FORMAT_VERSION as u32,
+        flags: network_service::DATA_FLAG_LAST,
+        capability_kind: network_service::DESCRIPTOR_KIND_LOAN,
+        capability,
+        loan_id: loan.id,
+        offset: 0,
+        length,
+        reserved: [0; 16],
+    };
+    if slime_rt::capability_delegate(
+        client_slot,
+        loan.slot,
+        CapabilityDisposition::Move,
+        slime_proto::capability_transfer::OBJECT_KIND_SHARED_BUFFER_LOAN,
+        1 << 9,
+        &descriptor.encode(),
+    ) != ERR_SUCCESS
+    {
+        return Err(STATUS_DENIED);
+    }
+    Ok(())
 }
 
 fn mint(
@@ -533,6 +837,7 @@ fn mint(
     rights: u16,
     kind: u8,
     epoch: u64,
+    socket: Option<smoltcp::iface::SocketHandle>,
 ) -> (i32, u8, u64) {
     let Some(slot) = capabilities.iter_mut().find(|entry| entry.is_none()) else {
         return (STATUS_DENIED, network_service::CAPABILITY_NONE, 0);
@@ -546,6 +851,7 @@ fn mint(
         rights,
         kind,
         epoch,
+        socket,
     });
     (0, kind, id)
 }
