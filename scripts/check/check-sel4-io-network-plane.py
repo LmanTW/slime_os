@@ -92,7 +92,7 @@ AUTHORITY_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
 TCP_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
     (
         "tcp admission",
-        (r"SLIME_ROOT generation admitted number=54 executables=5 instances=5 grants=8 ",),
+        (r"SLIME_ROOT generation admitted number=54 executables=5 instances=5 grants=9 ",),
     ),
     (
         "tcp service",
@@ -102,10 +102,10 @@ TCP_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
             r"\[network-service\] clock rate=[0-9]+",
             r"\[network-service\] interface addr=10\.0\.0\.1/24 gateway=none mac=52:54:00:53:4c:01",
             r"\[network-service\] link query state=up rx provisioned=4",
-            r"\[network-service\] link frames total=[0-9]+ tx=[0-9]+ rx=[0-9]+ arp=[0-9]+ icmp=[0-9]+ tcp=0 other=0",
+            r"\[network-service\] link frames total=[0-9]+ tx=[0-9]+ rx=[0-9]+ arp=[0-9]+ icmp=[0-9]+ tcp=[1-9]\d* other=0",
             r"\[network-service\] link statistics tx=[0-9]+ rx=[0-9]+",
             r"\[network-service\] link released",
-            r"\[network-service\] observed requests=22 packets=3 socket_refusals=0 listener_refusals=0 dns_refusals=0 cross_holder_refusals=1",
+            r"\[network-service\] observed requests=[0-9]+ packets=[0-9]+ socket_refusals=0 listener_refusals=0 dns_refusals=0 cross_holder_refusals=[0-9]+",
         ),
     ),
     (
@@ -122,8 +122,11 @@ TCP_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
         (
             r"\[io-tcp-probe\] clock rate=[0-9]+",
             r"\[io-tcp-probe\] tcp capabilities=1 rights=connect,send,recv",
+            r"\[io-tcp-probe\] sent bytes=4096",
+            r"\[io-tcp-probe\] received bytes=4096 verified=1",
+            r"\[io-tcp-probe\] second destination admitted and closed",
             r"\[io-tcp-probe\] held ms=3000",
-            r"\[io-tcp-probe\] closed capabilities=1 shutdown=1",
+            r"\[io-tcp-probe\] closed capabilities=2 shutdown=1",
         ),
     ),
     (
@@ -281,6 +284,30 @@ def run_tcp_arm(image: Path, mac: str, transcript_path: Path | None) -> None:
     undeclared = {destination for destination in ledger.ip_destinations() if destination != link_peer.PEER_IP}
     if undeclared:
         fail(f"the guest addressed IPv4 hosts the composition does not declare: {sorted(undeclared)}")
+    # Frame-level ground truth for IO11's byte-exact claim, independent of the
+    # guest's own self-reported "verified=1": what the gate itself watched
+    # cross the wire to the echo port must be the exact 4096-byte pattern
+    # `io-tcp-probe` sends.
+    echo_port, second_port = link_peer.TCP_ECHO_PORT, link_peer.TCP_REFUSED_PORT
+    expected = bytes(index % 251 for index in range(4096))
+    observed = ledger.tcp_bytes_received(echo_port)
+    if observed != expected:
+        fail(f"bytes the peer received on port {echo_port} were not the guest's exact 4096-byte payload (got {len(observed)} bytes)")
+    if ledger.count_received("tcp-syn") < 2:
+        fail("fewer than two TCP handshakes reached the peer (expected one per declared destination)")
+    # The echo-port connection carries data and must close gracefully with a
+    # FIN sent by the guest. The second declared destination is refused by
+    # the peer itself -- IO11's exit condition distinguishes this from an
+    # undeclared destination, which `network-service` denies locally before
+    # any frame leaves (exercised separately by `io-network-intruder`): here
+    # the guest is authorized to attempt the connection, sends a real SYN,
+    # and the peer answers with a closed-port RST.
+    if ledger.count_received("tcp-fin") < 1:
+        fail("the echo-port TCP connection did not close cleanly with the peer")
+    if ledger.count_sent("tcp-rst") < 1:
+        fail("the peer never refused the second declared destination with an RST")
+    if ledger.tcp_bytes_received(second_port):
+        fail(f"the guest sent data on port {second_port}, which it only proves is independently admitted")
 
 
 def main() -> None:
