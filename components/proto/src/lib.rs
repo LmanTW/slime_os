@@ -1393,6 +1393,28 @@ pub fn valid_network_completion(completion: &network_service::WireNetworkComplet
     }
 }
 
+/// Structural validity of the out-of-band payload envelope `OP_SEND`/`OP_RECV`
+/// carry alongside a `NetworkRequest`/`NetworkCompletion` (IO11).
+///
+/// `expected_capability` binds the descriptor to the exact minted TCP/UDP
+/// capability the surrounding request/completion already named, so a loan
+/// cannot be substituted for a different connection's transfer by a peer
+/// that controls only the descriptor's bytes and not the request that
+/// preceded it.
+pub fn valid_data_descriptor(
+    descriptor: &network_service::WireDataDescriptor,
+    expected_capability: u64,
+) -> bool {
+    descriptor.magic == network_service::DATA_MAGIC
+        && descriptor.version == network_service::FORMAT_VERSION as u32
+        && descriptor.flags & !network_service::KNOWN_DATA_FLAGS == 0
+        && descriptor.capability_kind == network_service::DESCRIPTOR_KIND_LOAN
+        && descriptor.capability != 0
+        && descriptor.capability == expected_capability
+        && descriptor.length != 0
+        && descriptor.reserved.iter().all(|byte| *byte == 0)
+}
+
 /// Validate one BlockDevice v2 request payload before any DMA mapping or
 /// descriptor allocation. The IO0 envelope separately validates identity,
 /// epoch, lease, slice bounds, and direction.

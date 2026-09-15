@@ -4,8 +4,10 @@
 pub const FORMAT_VERSION: u16 = 1;
 pub const REQUEST_BYTES: usize = 56;
 pub const COMPLETION_BYTES: usize = 24;
+pub const DATA_DESCRIPTOR_BYTES: usize = 64;
 pub const MAX_NAME_BYTES: usize = 24;
 pub const NETWORK_MAGIC: u32 = 1414745678;
+pub const DATA_MAGIC: u32 = 1413827918;
 pub const OP_CONNECT: u8 = 1;
 pub const OP_SEND: u8 = 2;
 pub const OP_RECV: u8 = 3;
@@ -29,6 +31,9 @@ pub const FLAG_NONBLOCKING: u32 = 1;
 pub const KNOWN_REQUEST_FLAGS: u32 = 1;
 pub const FLAG_END_OF_STREAM: u32 = 1;
 pub const KNOWN_COMPLETION_FLAGS: u32 = 1;
+pub const DESCRIPTOR_KIND_LOAN: u32 = 1;
+pub const DATA_FLAG_LAST: u32 = 1;
+pub const KNOWN_DATA_FLAGS: u32 = 1;
 
 pub const OFF_REQUEST_MAGIC: usize = 0;
 pub const OFF_REQUEST_VERSION: usize = 4;
@@ -194,6 +199,98 @@ impl WireNetworkCompletion {
             .copy_from_slice(&self.flags.to_le_bytes());
         buf[OFF_COMPLETION_CAPABILITY..OFF_COMPLETION_CAPABILITY + 8]
             .copy_from_slice(&self.capability.to_le_bytes());
+        buf
+    }
+}
+
+pub const OFF_DATA_MAGIC: usize = 0;
+pub const OFF_DATA_VERSION: usize = 4;
+pub const OFF_DATA_FLAGS: usize = 8;
+pub const OFF_DATA_CAPABILITY_KIND: usize = 12;
+pub const OFF_DATA_CAPABILITY: usize = 16;
+pub const OFF_DATA_LOAN_ID: usize = 24;
+pub const OFF_DATA_OFFSET: usize = 32;
+pub const OFF_DATA_LENGTH: usize = 40;
+pub const OFF_DATA_RESERVED: usize = 48;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WireDataDescriptor {
+    pub magic: u32,
+    pub version: u32,
+    pub flags: u32,
+    pub capability_kind: u32,
+    pub capability: u64,
+    pub loan_id: u64,
+    pub offset: u64,
+    pub length: u64,
+    pub reserved: [u8; 16],
+}
+
+impl WireDataDescriptor {
+    pub fn decode(buf: &[u8]) -> Option<Self> {
+        if buf.len() < DATA_DESCRIPTOR_BYTES {
+            return None;
+        }
+        Some(Self {
+            magic: u32::from_le_bytes(
+                buf[OFF_DATA_MAGIC..OFF_DATA_MAGIC + 4]
+                    .try_into()
+                    .expect("generated network-service layout"),
+            ),
+            version: u32::from_le_bytes(
+                buf[OFF_DATA_VERSION..OFF_DATA_VERSION + 4]
+                    .try_into()
+                    .expect("generated network-service layout"),
+            ),
+            flags: u32::from_le_bytes(
+                buf[OFF_DATA_FLAGS..OFF_DATA_FLAGS + 4]
+                    .try_into()
+                    .expect("generated network-service layout"),
+            ),
+            capability_kind: u32::from_le_bytes(
+                buf[OFF_DATA_CAPABILITY_KIND..OFF_DATA_CAPABILITY_KIND + 4]
+                    .try_into()
+                    .expect("generated network-service layout"),
+            ),
+            capability: u64::from_le_bytes(
+                buf[OFF_DATA_CAPABILITY..OFF_DATA_CAPABILITY + 8]
+                    .try_into()
+                    .expect("generated network-service layout"),
+            ),
+            loan_id: u64::from_le_bytes(
+                buf[OFF_DATA_LOAN_ID..OFF_DATA_LOAN_ID + 8]
+                    .try_into()
+                    .expect("generated network-service layout"),
+            ),
+            offset: u64::from_le_bytes(
+                buf[OFF_DATA_OFFSET..OFF_DATA_OFFSET + 8]
+                    .try_into()
+                    .expect("generated network-service layout"),
+            ),
+            length: u64::from_le_bytes(
+                buf[OFF_DATA_LENGTH..OFF_DATA_LENGTH + 8]
+                    .try_into()
+                    .expect("generated network-service layout"),
+            ),
+            reserved: buf[OFF_DATA_RESERVED..OFF_DATA_RESERVED + 16]
+                .try_into()
+                .expect("generated network-service layout"),
+        })
+    }
+
+    pub fn encode(self) -> [u8; DATA_DESCRIPTOR_BYTES] {
+        let mut buf = [0u8; DATA_DESCRIPTOR_BYTES];
+        buf[OFF_DATA_MAGIC..OFF_DATA_MAGIC + 4].copy_from_slice(&self.magic.to_le_bytes());
+        buf[OFF_DATA_VERSION..OFF_DATA_VERSION + 4].copy_from_slice(&self.version.to_le_bytes());
+        buf[OFF_DATA_FLAGS..OFF_DATA_FLAGS + 4].copy_from_slice(&self.flags.to_le_bytes());
+        buf[OFF_DATA_CAPABILITY_KIND..OFF_DATA_CAPABILITY_KIND + 4]
+            .copy_from_slice(&self.capability_kind.to_le_bytes());
+        buf[OFF_DATA_CAPABILITY..OFF_DATA_CAPABILITY + 8]
+            .copy_from_slice(&self.capability.to_le_bytes());
+        buf[OFF_DATA_LOAN_ID..OFF_DATA_LOAN_ID + 8].copy_from_slice(&self.loan_id.to_le_bytes());
+        buf[OFF_DATA_OFFSET..OFF_DATA_OFFSET + 8].copy_from_slice(&self.offset.to_le_bytes());
+        buf[OFF_DATA_LENGTH..OFF_DATA_LENGTH + 8].copy_from_slice(&self.length.to_le_bytes());
+        buf[OFF_DATA_RESERVED..OFF_DATA_RESERVED + 16].copy_from_slice(&self.reserved);
         buf
     }
 }

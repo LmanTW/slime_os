@@ -1,9 +1,21 @@
--- Slime OS network service control protocol, version 1 (IO4).
+-- Slime OS network service control protocol, version 1 (IO4/IO11).
 --
 -- This is the application-facing protocol. It names exact destinations and
 -- typed service capabilities; it deliberately contains no NIC identity, raw
 -- frame operation, ambient socket operation, or resolver-wide authority.
--- Send and receive data travel in the IO0 buffer slice beside these payloads.
+--
+-- `OP_SEND`/`OP_RECV` carry no payload bytes in `NetworkRequest`/
+-- `NetworkCompletion` themselves -- both are fixed control envelopes with no
+-- room for a variable-length TCP/UDP payload. Data travels the same way a
+-- C7.6 sample larger than one channel message does: the client seals a
+-- shared buffer holding the bytes to send (or a buffer to receive into),
+-- loans it to the service, and names the loan in a `DataDescriptor` --
+-- `capability_delegate`d for `OP_SEND` (client to service, carrying bytes
+-- the client wrote), or received back for `OP_RECV` (service to client,
+-- carrying bytes the service wrote from the socket). Every descriptor still
+-- also carries the same `capability` id `NetworkRequest`/`NetworkCompletion`
+-- use, so the service can tell which minted TCP/UDP capability the transfer
+-- belongs to without trusting the client's own claim about it.
 
 env ::= import stdlib.env;
 fs ::= import stdlib.fs;
@@ -13,8 +25,14 @@ t ::= import stdlib.text;
 formatVersion :: Int = 1;
 requestBytes :: Int = 56;
 completionBytes :: Int = 24;
+dataDescriptorBytes :: Int = 64;
 maxNameBytes :: Int = 24;
 networkMagic :: Int = 1414745678;
+-- Little-endian "NDAT". Distinct from `networkMagic` so a `DataDescriptor`
+-- crossing the same control endpoint as a `NetworkCompletion` (both ride an
+-- ordinary channel message, discriminated by their own leading magic exactly
+-- as C8.4's stream records are) is never misread as the other.
+dataMagic :: Int = 1413827918;
 
 opConnect :: Int = 1;
 opSend :: Int = 2;
@@ -44,6 +62,14 @@ knownRequestFlags :: Int = 1;
 flagEndOfStream :: Int = 1;
 knownCompletionFlags :: Int = 1;
 
+-- `DataDescriptor.capability_kind`. A C7.6 `SampleDescriptor` names its
+-- object kind the same way; this schema does not import that one because the
+-- two protocols' kind vocabularies are independent and a shared enum would
+-- couple them for no reason beyond saving one constant.
+descriptorKindLoan :: Int = 1;
+dataFlagLast :: Int = 1;
+knownDataFlags :: Int = 1;
+
 WireField :: type { name : Text; width : Int; signed : Bool; byteArray : Bool; };
 
 NetworkRequest :: type {
@@ -70,8 +96,30 @@ NetworkCompletion :: type {
   capability : Int;
 };
 
+-- The out-of-band payload envelope `OP_SEND`/`OP_RECV` carry alongside a
+-- `NetworkRequest`/`NetworkCompletion`. `capability` names which minted
+-- TCP/UDP capability this transfer belongs to -- the same id the ordinary
+-- request/completion pair already carries, repeated here so the descriptor
+-- is self-describing without trusting message ordering. `capability_kind` is
+-- always `descriptorKindLoan` today; the field exists for the same reason
+-- `SampleDescriptor.capability_kind` does, so a future non-loan transport
+-- does not need a new envelope shape. `offset`/`length` bound the sealed
+-- region's payload exactly as C7.6's descriptor does.
+DataDescriptor :: type {
+  magic : Int;
+  version : Int;
+  flags : Int;
+  capability_kind : Int;
+  capability : Int;
+  loan_id : Int;
+  offset : Int;
+  length : Int;
+  reserved : Int;
+};
+
 requestSchema ::= schema NetworkRequest;
 completionSchema ::= schema NetworkCompletion;
+dataDescriptorSchema ::= schema DataDescriptor;
 
 requestLayout :: List WireField = {
   { name = "magic"; width = 4; signed = false; byteArray = false; };
@@ -97,22 +145,39 @@ completionLayout :: List WireField = {
   { name = "capability"; width = 8; signed = false; byteArray = false; };
 };
 
+dataDescriptorLayout :: List WireField = {
+  { name = "magic"; width = 4; signed = false; byteArray = false; };
+  { name = "version"; width = 4; signed = false; byteArray = false; };
+  { name = "flags"; width = 4; signed = false; byteArray = false; };
+  { name = "capability_kind"; width = 4; signed = false; byteArray = false; };
+  { name = "capability"; width = 8; signed = false; byteArray = false; };
+  { name = "loan_id"; width = 8; signed = false; byteArray = false; };
+  { name = "offset"; width = 8; signed = false; byteArray = false; };
+  { name = "length"; width = 8; signed = false; byteArray = false; };
+  { name = "reserved"; width = 16; signed = false; byteArray = true; };
+};
+
 protocol ::= {
   formatVersion =;
   requestBytes =;
   completionBytes =;
+  dataDescriptorBytes =;
   maxNameBytes =;
   networkMagic =;
+  dataMagic =;
   opConnect =; opSend =; opRecv =; opClose =; opListen =; opAccept =; opResolve =;
   transportNone =; transportTcp =; transportUdp =;
   addressNone =; addressIpv4 =; addressIpv6 =; addressDns =;
   capabilityNone =; capabilityTcpConnection =; capabilityUdpEndpoint =;
   capabilityTcpListener =; capabilityDnsRecord =;
   flagNonblocking =; knownRequestFlags =; flagEndOfStream =; knownCompletionFlags =;
+  descriptorKindLoan =; dataFlagLast =; knownDataFlags =;
   requestFields = requestSchema.fields ?? {;};
   completionFields = completionSchema.fields ?? {;};
+  dataDescriptorFields = dataDescriptorSchema.fields ?? {;};
   requestLayout =;
   completionLayout =;
+  dataDescriptorLayout =;
 };
 
 main :: { write : FsWrite; env : Env; } -> Unit ! { * fs.WholeWriteEffects; * env.GetEffects; }
