@@ -12,8 +12,22 @@
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RxSlot {
     Free,
-    Provisioned { request_id: u64 },
-    Ready { len: usize },
+    Provisioned {
+        request_id: u64,
+    },
+    /// `order` is this delivery's position in a strictly increasing
+    /// sequence assigned as frames are marked ready, independent of which
+    /// physical slot holds them: with `N` slots reused cyclically, the
+    /// device can deliver into a higher-index slot before an
+    /// already-provisioned lower-index one completes, and picking "ready"
+    /// by array position rather than by this order would hand frames to
+    /// the interface out of arrival order -- fatal for a TCP receiver,
+    /// which reads a stale, already-superseded ACK on a delayed segment as
+    /// a duplicate and silently discards it and its payload.
+    Ready {
+        len: usize,
+        order: u64,
+    },
 }
 
 /// One transmit slot: its page is either free or retained by the device until
@@ -35,6 +49,7 @@ pub enum SlotError {
 #[derive(Clone, Copy, Debug)]
 pub struct RxSlots<const N: usize> {
     slots: [RxSlot; N],
+    next_order: u64,
 }
 
 impl<const N: usize> Default for RxSlots<N> {
@@ -47,6 +62,7 @@ impl<const N: usize> RxSlots<N> {
     pub const fn new() -> Self {
         Self {
             slots: [RxSlot::Free; N],
+            next_order: 0,
         }
     }
     /// Lend the first free slot to the device under `request_id`.
@@ -58,7 +74,9 @@ impl<const N: usize> RxSlots<N> {
     /// The device delivered `len` bytes into the slot lent under `request_id`.
     pub fn delivered(&mut self, request_id: u64, len: usize) -> Result<usize, SlotError> {
         let slot = self.provisioned(request_id)?;
-        self.slots[slot] = RxSlot::Ready { len };
+        let order = self.next_order;
+        self.next_order += 1;
+        self.slots[slot] = RxSlot::Ready { len, order };
         Ok(slot)
     }
     /// The device gave the slot back without a frame (reset, error).
@@ -67,14 +85,24 @@ impl<const N: usize> RxSlots<N> {
         self.slots[slot] = RxSlot::Free;
         Ok(slot)
     }
-    /// The first delivered frame, in delivery order of the slots, and the
-    /// slot goes back to free: the caller reads the page and lends it again.
+    /// The delivered frame with the lowest delivery order among every slot
+    /// currently `Ready`, and the slot goes back to free: the caller reads
+    /// the page and lends it again. `provide`'s slot reuse can place a later
+    /// delivery in an earlier-numbered slot than one still outstanding, so
+    /// array position cannot stand in for arrival order the way it can for
+    /// `TxSlots`, where nothing downstream reassembles a byte stream.
     pub fn take_ready(&mut self) -> Option<(usize, usize)> {
         let slot = self
             .slots
             .iter()
-            .position(|slot| matches!(slot, RxSlot::Ready { .. }))?;
-        let RxSlot::Ready { len } = self.slots[slot] else {
+            .enumerate()
+            .filter_map(|(index, slot)| match slot {
+                RxSlot::Ready { order, .. } => Some((index, *order)),
+                _ => None,
+            })
+            .min_by_key(|(_, order)| *order)
+            .map(|(index, _)| index)?;
+        let RxSlot::Ready { len, .. } = self.slots[slot] else {
             unreachable!()
         };
         self.slots[slot] = RxSlot::Free;
@@ -176,6 +204,27 @@ mod tests {
         assert_eq!(rx.returned(10), Ok(0));
         assert_eq!(rx.returned(99), Err(SlotError::Unknown));
         assert_eq!(rx.free_count(), 1);
+    }
+
+    #[test]
+    fn take_ready_returns_delivery_order_not_slot_index() {
+        // The device can complete a higher-index slot's request before an
+        // already-outstanding lower-index one: slot 1 (request 11) is
+        // provisioned first but delivered second here, matching a burst
+        // where a later frame's completion reaches the driver first. A
+        // byte-stream reassembler downstream (TCP) needs frames back in the
+        // order they were delivered, not by which physical slot holds them.
+        let mut rx = RxSlots::<3>::new();
+        assert_eq!(rx.provide(10), Some(0));
+        assert_eq!(rx.provide(11), Some(1));
+        assert_eq!(rx.provide(12), Some(2));
+        assert_eq!(rx.delivered(12, 30), Ok(2));
+        assert_eq!(rx.delivered(10, 10), Ok(0));
+        assert_eq!(rx.delivered(11, 20), Ok(1));
+        assert_eq!(rx.take_ready(), Some((2, 30)));
+        assert_eq!(rx.take_ready(), Some((0, 10)));
+        assert_eq!(rx.take_ready(), Some((1, 20)));
+        assert_eq!(rx.take_ready(), None);
     }
 
     #[test]
