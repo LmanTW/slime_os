@@ -42,6 +42,16 @@
   generation = 54;
   grants = [
     {
+      name = "io-tcp-probe-buffer-factory";
+      capabilityKind = "sharedBufferFactory";
+      rights = [
+        "bufferCreate";
+      ];
+      source = "init";
+      target = "io-tcp-probe";
+      transferable = false;
+    };
+    {
       name = "network-intruder-service";
       capabilityKind = "endpoint";
       rights = [
@@ -82,7 +92,7 @@
       ];
       source = "io-tcp-probe";
       target = "network-service";
-      transferable = false;
+      transferable = true;
     };
     {
       name = "virtio-net-device";
@@ -165,6 +175,11 @@
       autostart = true;
       bindings = [
         {
+          grant = "io-tcp-probe-buffer-factory";
+          slot = 1;
+          slotReason = "componentAbi";
+        };
+        {
           grant = "network-tcp-probe-service";
           slot = 0;
           slotReason = "componentAbi";
@@ -194,6 +209,8 @@
         };
         {
           grant = "network-tcp-probe-service";
+          slot = 30;
+          slotReason = "encodedLayout";
         };
       ];
       dependencies = [
@@ -307,11 +324,18 @@
   privateMemoryBudget = [];
   sharedBufferBudget = [
     {
-      bufferCount = 10;
-      bytePages = 10;
+      bufferCount = 1;
+      bytePages = 2;
+      holder = "io-tcp-probe";
+      loanCount = 2;
+      mappingCount = 2;
+    };
+    {
+      bufferCount = 15;
+      bytePages = 15;
       holder = "network-service";
-      loanCount = 10;
-      mappingCount = 12;
+      loanCount = 15;
+      mappingCount = 18;
     };
     {
       bufferCount = 0;

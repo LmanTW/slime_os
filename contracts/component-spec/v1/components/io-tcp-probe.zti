@@ -4,7 +4,7 @@
   componentType = "application";
   version = "1.0.0";
   owner = "root";
-  purpose = "Opens its one declared TCP destination through the network service, holds the service on its link for the peer, and closes what it opened.";
+  purpose = "Opens its declared TCP destination, exchanges a bounded payload byte-for-byte, proves a second destination is independently admitted, and closes.";
   implementation =  {
     provider = "workspace";
     binary = "io-tcp-probe";
@@ -39,10 +39,10 @@
       stackBytes = 16384;
       spawnBudget = 0;
       extraThreads = 0;
-      bufferBytePages = 0;
-      bufferCount = 0;
-      mappingCount = 0;
-      loanCount = 0;
+      bufferBytePages = 2;
+      bufferCount = 1;
+      mappingCount = 2;
+      loanCount = 2;
       privatePageQuota = 0;
     };
     devices = [
@@ -59,8 +59,8 @@
   };
   test =  {
     testCondition = "io_tcp_check boots sel4-io-tcp";
-    expectedResult = "the granted client opens exactly its declared destination, the service answers the peer's ARP and ICMP on the declared interface meanwhile, and the client closes what it opened";
-    passFailCriteria = "[io-tcp-probe] closed capabilities=1 shutdown=1";
+    expectedResult = "the granted client opens its declared destination, sends and receives a bounded payload byte-for-byte, proves a second declared destination is independently admitted, and closes everything it opened";
+    passFailCriteria = "[io-tcp-probe] closed capabilities=2 shutdown=1";
     requiredTestEnvironment = "io_tcp_check";
   };
 }

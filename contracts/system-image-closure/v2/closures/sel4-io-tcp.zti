@@ -4,9 +4,9 @@
   systemSpec = {
     path = "contracts/system-spec/v1/systems/sel4-io-tcp.zti";
     kind = "file";
-    identity = "b9bfdb49c7ef1a9e1934fda9cef3d67db6d89d74353703e7da6f405e80923f29";
+    identity = "091740ad44c3a36b4103bd846d6362f7b48ce9a84585bb2882121e943b72113b";
   };
-  systemIdentity = "763ee776b6958fa38d89b2e4da0e990e475043bc3839e0efcce1e255415c5ba2";
+  systemIdentity = "a4c85405b6e8a667f51cdc9347446ce74ded17bfeca0f7311e8fe82adb20964e";
   implementations = [
     {
       component = "init";
@@ -36,9 +36,9 @@
       artifact = {
         path = "components/testkit/io-tcp-probe";
         kind = "tree";
-        identity = "9a780f39bcda47c07e03159dcc0b35a84aa9a43671cbf73b924164f4e717ebf5";
+        identity = "505d64296452aef9fbf07b0cd3d01d5343309947703aae6fd46fbcf1b16797df";
       };
-      identity = "0f8d07ec5dcbc75e14232d347982d00672d3c62e5970750e375b872bbe7762d5";
+      identity = "44b582057472a9f3966a7e1ab9f3c5340134698a5dc729dc995a3c1a3babe25b";
       buildProfile = "default";
     };
     {
@@ -47,7 +47,7 @@
       artifact = {
         path = "components/services/network-service";
         kind = "tree";
-        identity = "56ece00059924882f4d0df0e05a8f40b00a752dc7f4665e50438bec9b96e476f";
+        identity = "caeec0f0227faf0ed195bdd236a567e37e29168eb1bba870b32dc60fffa602bd";
       };
       identity = "b2bcd147283dbfbd19110d3aaf651163e55eeb0091ec708d3512d81b26df7f66";
       buildProfile = "default";
@@ -131,7 +131,7 @@
       artifact = {
         path = "components/lib";
         kind = "tree";
-        identity = "926df1bf8653a28a53a7f88dfdf3c54280a9173c1e4396b634d2bff85dc30564";
+        identity = "619aa108852574be31c16b2cb11e045b078514f574e65f532a06a51ee3cfa523";
       };
     };
     {
@@ -139,7 +139,7 @@
       artifact = {
         path = "components/proto";
         kind = "tree";
-        identity = "29c5455e7c4289f178ae826303bc042cc5a19584275867fc42af309a9468d5e2";
+        identity = "7a09ad7133baef533b88b23cb16225d6cdce0c9351ddaa739b309a886661cfd3";
       };
     };
     {
@@ -155,7 +155,7 @@
       artifact = {
         path = "contracts/component-spec/v1";
         kind = "tree";
-        identity = "a08e527fa20670d6033135fd76a881c4e129efa7f3b71528d234093849edbf11";
+        identity = "0515add3b2faa15efec4e9a49f9bc31c34582dc8c1910bbac7079c488ae346f6";
       };
     };
     {
