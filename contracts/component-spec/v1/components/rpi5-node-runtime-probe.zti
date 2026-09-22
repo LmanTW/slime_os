@@ -1,0 +1,66 @@
+{
+  formatVersion = 1;
+  name = "rpi5-node-runtime-probe";
+  componentType = "application";
+  version = "1.0.0";
+  owner = "root";
+  purpose = "RP5's node envelope: private heap, wait-set timer spin, TCP session, one length-prefixed batch round-trip, bounded log, and stale-capability refusal.";
+  implementation =  {
+    provider = "workspace";
+    binary = "rpi5-node-runtime-probe";
+    contentHash = "";
+  };
+  provides = [
+  ];
+  requires = [
+    "endpoint";
+  ];
+  interfaces = [
+  ];
+  dependencies = [
+    "network-service";
+  ];
+  communication =  {
+    semantic = "none";
+    qos = [
+    ];
+  };
+  configuration = [
+  ];
+  lifecycle = [
+    "Initialize";
+    "Start";
+    "Running";
+    "Error";
+  ];
+  runtime =  {
+    executionEnvironment = "aarch64-sel4-qemu-virt";
+    resource = {
+      stackBytes = 16384;
+      spawnBudget = 0;
+      extraThreads = 0;
+      bufferBytePages = 2;
+      bufferCount = 2;
+      mappingCount = 3;
+      loanCount = 3;
+      privatePageQuota = 4;
+    };
+    devices = [
+    ];
+  };
+  health = "required";
+  compatibility =  {
+    platform = "aarch64-sel4-qemu-virt";
+    interface = "contracts/interface-schema/v1";
+    dependency = "exact";
+    resource = "atMost";
+    runtime = "exact";
+    qos = "none";
+  };
+  test =  {
+    testCondition = "rpi5_node_runtime_check boots sel4-rpi5-node-runtime";
+    expectedResult = "the granted node allocates its private heap, blocks on a wait-set timer, opens its TCP session, exchanges one batch byte-for-byte, logs, proves over-budget/over-ceiling log writes refuse distinctly, proves its closed id refused again, and shuts down";
+    passFailCriteria = "[rpi5-node-a] closed capabilities=2 shutdown=1";
+    requiredTestEnvironment = "rpi5_node_runtime_check";
+  };
+}

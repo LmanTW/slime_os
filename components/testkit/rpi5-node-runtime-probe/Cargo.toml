@@ -1,0 +1,27 @@
+[package]
+name = "slime-component-rpi5-node-runtime-probe"
+version = "0.1.0"
+edition = "2024"
+publish = false
+rust-version = "1.96"
+build = "build.rs"
+
+[[bin]]
+name = "rpi5-node-runtime-probe"
+path = "src/main.rs"
+test = false
+
+[dependencies]
+# RP5's private-heap half of the envelope: the same bounded free-list
+# allocator C10.3 proved, opted into here rather than the default bump
+# allocator.
+slime-rt = { path = "../../runtime", features = ["private-heap"] }
+slime-components = { path = "../../lib" }
+slime-proto = { path = "../../proto" }
+boot-contracts = { path = "../../../boot-contracts" }
+
+[build-dependencies]
+slime-build-support = { path = "../../build-support" }
+
+[lints]
+workspace = true

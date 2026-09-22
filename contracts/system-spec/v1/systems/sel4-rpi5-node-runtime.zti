@@ -1,0 +1,524 @@
+{
+  formatVersion = 1;
+  name = "sel4-rpi5-node-runtime";
+  generation = 56;
+  targetRequirement = "aarch64-sel4-qemu-virt";
+  bootAction = "wait-set";
+  bootstrapInstance = "init";
+  bootAttempts = 3;
+  components = [
+    "init";
+    "network-service";
+    "rpi5-node-runtime-intruder";
+    "rpi5-node-runtime-probe";
+    "rpi5-node-runtime-probe-b";
+    "virtio-net-driver";
+  ];
+  placements = [
+    {
+      component = "init";
+      spawnBudget = 0;
+    };
+    {
+      component = "rpi5-node-runtime-probe";
+      dependencies = [
+        "virtio-net-driver";
+      ];
+      bufferBytePages = 2;
+      bufferCount = 1;
+      mappingCount = 2;
+      loanCount = 2;
+      privatePageQuota = 4;
+    };
+    {
+      component = "rpi5-node-runtime-probe-b";
+      dependencies = [
+        "virtio-net-driver";
+      ];
+      bufferBytePages = 2;
+      bufferCount = 1;
+      mappingCount = 2;
+      loanCount = 2;
+      privatePageQuota = 4;
+    };
+    {
+      component = "rpi5-node-runtime-intruder";
+      dependencies = [];
+    };
+    {
+      component = "network-service";
+      dependencies = [
+        "virtio-net-driver";
+      ];
+      bufferBytePages = 10;
+      bufferCount = 10;
+      mappingCount = 12;
+      loanCount = 10;
+    };
+    {
+      component = "virtio-net-driver";
+      mappingCount = 10;
+      loanCount = 10;
+    };
+  ];
+  instances = [];
+  grants = [
+    {
+      name = "rpi5-node-a-service";
+      capabilityKind = "endpoint";
+      source = "rpi5-node-runtime-probe";
+      target = "network-service";
+      rights = [
+        "send";
+        "recv";
+      ];
+      transferable = true;
+    };
+    {
+      name = "rpi5-node-b-service";
+      capabilityKind = "endpoint";
+      source = "rpi5-node-runtime-probe-b";
+      target = "network-service";
+      rights = [
+        "send";
+        "recv";
+      ];
+      transferable = true;
+    };
+    {
+      name = "rpi5-node-intruder-service";
+      capabilityKind = "endpoint";
+      source = "rpi5-node-runtime-intruder";
+      target = "network-service";
+      rights = [
+        "send";
+        "recv";
+      ];
+      transferable = false;
+    };
+    {
+      name = "network-service-link-peer";
+      capabilityKind = "endpoint";
+      source = "network-service";
+      target = "virtio-net-driver";
+      rights = [
+        "send";
+        "recv";
+      ];
+      transferable = true;
+    };
+    {
+      name = "network-service-buffer-factory";
+      capabilityKind = "sharedBufferFactory";
+      source = "init";
+      target = "network-service";
+      rights = [
+        "bufferCreate";
+      ];
+      transferable = false;
+    };
+    {
+      name = "rpi5-node-a-buffer-factory";
+      capabilityKind = "sharedBufferFactory";
+      source = "init";
+      target = "rpi5-node-runtime-probe";
+      rights = [
+        "bufferCreate";
+      ];
+      transferable = false;
+    };
+    {
+      name = "rpi5-node-b-buffer-factory";
+      capabilityKind = "sharedBufferFactory";
+      source = "init";
+      target = "rpi5-node-runtime-probe-b";
+      rights = [
+        "bufferCreate";
+      ];
+      transferable = false;
+    };
+    {
+      name = "virtio-net-device";
+      capabilityKind = "device";
+      source = "virtio-net-driver";
+      target = "virtio-net-driver";
+      rights = [
+        "mapMmio";
+      ];
+      transferable = false;
+    };
+    {
+      name = "virtio-net-mmio";
+      capabilityKind = "mmioRegion";
+      source = "virtio-net-driver";
+      target = "virtio-net-driver";
+      rights = [
+        "mapMmio";
+      ];
+      transferable = false;
+    };
+    {
+      name = "virtio-net-interrupt";
+      capabilityKind = "interruptSource";
+      source = "virtio-net-driver";
+      target = "virtio-net-driver";
+      rights = [
+        "irqAck";
+      ];
+      transferable = false;
+    };
+    {
+      name = "virtio-net-dma";
+      capabilityKind = "dmaAccount";
+      source = "virtio-net-driver";
+      target = "virtio-net-driver";
+      rights = [
+        "dmaPin";
+        "dmaRelease";
+      ];
+      transferable = false;
+    };
+  ];
+  slotPins = [
+    {
+      holder = "network-service";
+      grant = "network-service-link-peer";
+      slot = 0;
+      reason = "componentAbi";
+    };
+    {
+      holder = "network-service";
+      grant = "network-service-buffer-factory";
+      slot = 1;
+      reason = "componentAbi";
+    };
+    {
+      holder = "network-service";
+      grant = "rpi5-node-a-service";
+      slot = 30;
+      reason = "allocatorOrder";
+    };
+    {
+      holder = "network-service";
+      grant = "rpi5-node-b-service";
+      slot = 29;
+      reason = "allocatorOrder";
+    };
+    {
+      holder = "rpi5-node-runtime-probe";
+      grant = "rpi5-node-a-service";
+      slot = 0;
+      reason = "componentAbi";
+    };
+    {
+      holder = "rpi5-node-runtime-probe";
+      grant = "rpi5-node-a-buffer-factory";
+      slot = 1;
+      reason = "componentAbi";
+    };
+    {
+      holder = "rpi5-node-runtime-probe-b";
+      grant = "rpi5-node-b-service";
+      slot = 0;
+      reason = "componentAbi";
+    };
+    {
+      holder = "rpi5-node-runtime-probe-b";
+      grant = "rpi5-node-b-buffer-factory";
+      slot = 1;
+      reason = "componentAbi";
+    };
+    {
+      holder = "rpi5-node-runtime-intruder";
+      grant = "rpi5-node-intruder-service";
+      slot = 0;
+      reason = "componentAbi";
+    };
+    {
+      holder = "virtio-net-driver";
+      grant = "network-service-link-peer";
+      slot = 0;
+      reason = "componentAbi";
+    };
+    {
+      holder = "virtio-net-driver";
+      grant = "virtio-net-device";
+      slot = 1;
+      reason = "componentAbi";
+    };
+    {
+      holder = "virtio-net-driver";
+      grant = "virtio-net-mmio";
+      slot = 2;
+      reason = "componentAbi";
+    };
+    {
+      holder = "virtio-net-driver";
+      grant = "virtio-net-interrupt";
+      slot = 3;
+      reason = "componentAbi";
+    };
+    {
+      holder = "virtio-net-driver";
+      grant = "virtio-net-dma";
+      slot = 4;
+      reason = "componentAbi";
+    };
+  ];
+  extraBindings = [];
+  mintedBindings = [];
+  commandBindings = [];
+  defaultImageBytes = 65536;
+  imageSizes = [
+    {
+      component = "network-service";
+      bytes = 262144;
+    };
+  ];
+  sharedBufferBudgetObject = true;
+  bootLayoutObject = true;
+  interfaceSchemas = [];
+  state = [];
+  notifications = [
+    {
+      name = "io-link-tx-request-ready";
+      source = "network-service";
+      target = "virtio-net-driver";
+    };
+    {
+      name = "io-link-rx-request-ready";
+      source = "network-service";
+      target = "virtio-net-driver";
+    };
+    {
+      name = "io-link-tx-completion-ready";
+      source = "virtio-net-driver";
+      target = "network-service";
+    };
+    {
+      name = "io-link-rx-completion-ready";
+      source = "virtio-net-driver";
+      target = "network-service";
+    };
+    {
+      name = "io-link-state-changed";
+      source = "virtio-net-driver";
+      target = "network-service";
+    };
+    {
+      name = "rpi5-node-a-wake";
+      source = "init";
+      target = "rpi5-node-runtime-probe";
+    };
+    {
+      name = "rpi5-node-b-wake";
+      source = "init";
+      target = "rpi5-node-runtime-probe-b";
+    };
+  ];
+  notificationBindings = [
+    {
+      grant = "io-link-tx-request-ready";
+      holder = "network-service";
+      role = "signal";
+      slot = 0;
+    };
+    {
+      grant = "io-link-tx-request-ready";
+      holder = "virtio-net-driver";
+      role = "wait";
+      slot = 0;
+    };
+    {
+      grant = "io-link-rx-request-ready";
+      holder = "network-service";
+      role = "signal";
+      slot = 1;
+    };
+    {
+      grant = "io-link-rx-request-ready";
+      holder = "virtio-net-driver";
+      role = "wait";
+      slot = 1;
+    };
+    {
+      grant = "io-link-tx-completion-ready";
+      holder = "virtio-net-driver";
+      role = "signal";
+      slot = 2;
+    };
+    {
+      grant = "io-link-tx-completion-ready";
+      holder = "network-service";
+      role = "wait";
+      slot = 2;
+    };
+    {
+      grant = "io-link-rx-completion-ready";
+      holder = "virtio-net-driver";
+      role = "signal";
+      slot = 3;
+    };
+    {
+      grant = "io-link-rx-completion-ready";
+      holder = "network-service";
+      role = "wait";
+      slot = 3;
+    };
+    {
+      grant = "io-link-state-changed";
+      holder = "virtio-net-driver";
+      role = "signal";
+      slot = 4;
+    };
+    {
+      grant = "io-link-state-changed";
+      holder = "network-service";
+      role = "wait";
+      slot = 4;
+    };
+    {
+      grant = "rpi5-node-a-wake";
+      holder = "init";
+      role = "signal";
+      slot = 0;
+    };
+    {
+      grant = "rpi5-node-a-wake";
+      holder = "rpi5-node-runtime-probe";
+      role = "wait";
+      slot = 2;
+    };
+    {
+      grant = "rpi5-node-b-wake";
+      holder = "init";
+      role = "signal";
+      slot = 1;
+    };
+    {
+      grant = "rpi5-node-b-wake";
+      holder = "rpi5-node-runtime-probe-b";
+      role = "wait";
+      slot = 2;
+    };
+  ];
+  bootProfiles = [];
+  clockAuthority = [
+    {
+      holder = "network-service";
+      monotonicRead = true;
+      simulatedAdvance = false;
+      simulatedRead = false;
+      timerQuota = 0;
+      timerUse = false;
+    };
+    {
+      holder = "rpi5-node-runtime-probe";
+      monotonicRead = true;
+      simulatedAdvance = false;
+      simulatedRead = false;
+      timerBadgeBit = 9;
+      timerNotification = "rpi5-node-a-wake";
+      timerQuota = 1;
+      timerUse = true;
+    };
+    {
+      holder = "rpi5-node-runtime-probe-b";
+      monotonicRead = true;
+      simulatedAdvance = false;
+      simulatedRead = false;
+      timerBadgeBit = 9;
+      timerNotification = "rpi5-node-b-wake";
+      timerQuota = 1;
+      timerUse = true;
+    };
+  ];
+  clockAuthorityObject = true;
+  ioResourceBudget = [
+    {
+      bufferLoans = 16;
+      dmaMappings = 18;
+      dmaPages = 20;
+      holder = "virtio-net-driver";
+      irqSources = 1;
+      mmioBytes = 4096;
+      mmioMappings = 1;
+      outstandingRequests = 16;
+    };
+  ];
+  ioResourceBudgetObject = true;
+  networkDestinations = [
+    {
+      address = "10.0.0.2";
+      addressKind = "ipv4";
+      byteBudget = 512;
+      dnsRecordLimit = 0;
+      holder = "rpi5-node-runtime-probe";
+      listenerLimit = 0;
+      port = 5100;
+      queueDepth = 4;
+      reconnectLimit = 0;
+      retryLimit = 2;
+      rights = [
+        "connect";
+        "send";
+        "recv";
+      ];
+      socketLimit = 1;
+      timerBudget = 4;
+      transport = "tcp";
+    };
+    {
+      address = "10.0.0.2";
+      addressKind = "ipv4";
+      byteBudget = 512;
+      dnsRecordLimit = 0;
+      holder = "rpi5-node-runtime-probe-b";
+      listenerLimit = 0;
+      port = 5101;
+      queueDepth = 4;
+      reconnectLimit = 0;
+      retryLimit = 2;
+      rights = [
+        "connect";
+        "send";
+        "recv";
+      ];
+      socketLimit = 1;
+      timerBudget = 4;
+      transport = "tcp";
+    };
+  ];
+  networkDestinationsObject = true;
+  networkInterfaces = [
+    {
+      holder = "network-service";
+      address = "10.0.0.1";
+      prefixLen = 24;
+      gateway = "0.0.0.0";
+      mac = "52:54:00:53:4c:03";
+    };
+  ];
+  networkInterfacesObject = true;
+  blockRingAuthority = [];
+  blockRingAuthorityObject = false;
+  waitSet = [
+    {
+      badgeBit = 9;
+      kind = "timer";
+      notification = "rpi5-node-a-wake";
+      waiter = "rpi5-node-runtime-probe";
+    };
+    {
+      badgeBit = 9;
+      kind = "timer";
+      notification = "rpi5-node-b-wake";
+      waiter = "rpi5-node-runtime-probe-b";
+    };
+  ];
+  waitSetObject = true;
+  recording = [];
+  recordingObject = false;
+  deploymentConstraint = "Boots under aarch64-sel4-qemu-virt and is exercised by its owning seL4 QEMU plane gate.";
+  acceptanceCriteria = "the composition's owning plane checker observes its declared marker sequence to completion.";
+}

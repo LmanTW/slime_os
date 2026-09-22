@@ -1,0 +1,237 @@
+{
+  formatVersion = 2;
+  name = "sel4-rpi5-node-runtime";
+  systemSpec = {
+    path = "contracts/system-spec/v1/systems/sel4-rpi5-node-runtime.zti";
+    kind = "file";
+    identity = "b83dce76fa9122361b5f6eb8ed182bc3664eadefcb17c2ab78b8b15d7a373362";
+  };
+  systemIdentity = "dcf4bbd279b99562acdb4dbf09ede70ec1349e23033437ba2e6047d36c70b348";
+  implementations = [
+    {
+      component = "init";
+      provider = "workspace";
+      artifact = {
+        path = "components/system/init";
+        kind = "tree";
+        identity = "26df6c1c6c67c96f49b979a0453073285320dfcf6e28810ea7532a5a9b74aa6d";
+      };
+      identity = "94a8c99fd9a7fe6f19d92cff7191602fe78cb6404b313d5c623cd191529a5a8e";
+      buildProfile = "default";
+    };
+    {
+      component = "network-service";
+      provider = "workspace";
+      artifact = {
+        path = "components/services/network-service";
+        kind = "tree";
+        identity = "3be324efc1fbf5fdba7e864434a6c0511a0239dc6a50711f1d817cfcef7f4627";
+      };
+      identity = "b2bcd147283dbfbd19110d3aaf651163e55eeb0091ec708d3512d81b26df7f66";
+      buildProfile = "default";
+    };
+    {
+      component = "rpi5-node-runtime-intruder";
+      provider = "workspace";
+      artifact = {
+        path = "components/testkit/rpi5-node-runtime-intruder";
+        kind = "tree";
+        identity = "f48e7f61106106d869cf43842080efd107164b55dbc8e0449a3c5741d3b1926a";
+      };
+      identity = "0352f1d0bcc32bdc57955b98ad1cd3f4d7ac5bedbde3de5294b3535c1cb76e22";
+      buildProfile = "default";
+    };
+    {
+      component = "rpi5-node-runtime-probe";
+      provider = "workspace";
+      artifact = {
+        path = "components/testkit/rpi5-node-runtime-probe";
+        kind = "tree";
+        identity = "34d75cefd93780430a012cf2dcbae833fd0087b4afdf123b7f962e9fd4ec10f4";
+      };
+      identity = "a29878e97cc872d4ee6ec0dc052af0b5b4ac2ee3b53ddf8d857fd1579a7d8300";
+      buildProfile = "default";
+    };
+    {
+      component = "rpi5-node-runtime-probe-b";
+      provider = "workspace";
+      artifact = {
+        path = "components/testkit/rpi5-node-runtime-probe-b";
+        kind = "tree";
+        identity = "3c95f69fd02c97c4208a416e22383b4980630c7ea8fc97c7b4378e4c69f9ee86";
+      };
+      identity = "912e9a44a420f13b9b9ed6292c902b855f7021cc7a13e3e39f71c5884cabb4fd";
+      buildProfile = "default";
+    };
+    {
+      component = "virtio-net-driver";
+      provider = "workspace";
+      artifact = {
+        path = "components/services/virtio-net-driver";
+        kind = "tree";
+        identity = "61bb6b3d43110476e9fc90cd88590f19242f98810117c26250d1abf4c53911b9";
+      };
+      identity = "06086530990f12d52119842a6cf9fa915fded772aab934042e6812af36548e96";
+      buildProfile = "default";
+    };
+  ];
+  target = {
+    profile = "aarch64-sel4-qemu-virt";
+    platform = "qemu-arm-virt";
+    prefix = {
+      path = "contracts/system-image-closure/v2/inputs/sel4-prefix";
+      kind = "tree";
+      identity = "4ea959e857a157116b94153c45b5916baaa13ba7aa6cd50a8b6ec13ed4a2bad2";
+    };
+    toolchain = "nightly-2026-04-04";
+    rustSel4Commit = "14d98403c1dd95fd97109919e13466f0ecb37c01";
+  };
+  root = {
+    role = "embedded-generation";
+    implementation = {
+      path = "slime-root";
+      kind = "tree";
+      identity = "e4cba9463ce1d1478cb889bb8f3caeec3af80f7b46e3b49e148abfdc1b90fed8";
+    };
+    parameters = [];
+  };
+  loader = {
+    role = "kernel-loader";
+    implementation = {
+      path = "deps/rust-sel4";
+      kind = "tree";
+      identity = "e0afd3db4fbd868e4361a38f0612fe0e8b889897a0d0ad51c4db9ee98cf81a57";
+    };
+    parameters = [];
+  };
+  releaseInputs = [
+    {
+      name = "boot-contracts";
+      artifact = {
+        path = "boot-contracts";
+        kind = "tree";
+        identity = "98e8eac92dd3993289d781a9d424d131f39e3a2a4a47bb87054be202285802e3";
+      };
+    };
+    {
+      name = "cargo-lock";
+      artifact = {
+        path = "Cargo.lock";
+        kind = "file";
+        identity = "1fad46f0ab0d226be35c4d6141aedad624822359b1ee01696635b91b761917ae";
+      };
+    };
+    {
+      name = "component-build-support";
+      artifact = {
+        path = "components/build-support";
+        kind = "tree";
+        identity = "ade1add7f95734e26ea9e7250c31c795f940e9876b587e023c23a76f11ba75fb";
+      };
+    };
+    {
+      name = "component-cargo-config";
+      artifact = {
+        path = "components/.cargo/config.toml";
+        kind = "file";
+        identity = "72d96fb55bcebb410801048015a47bbbc5993267819b9d6ebc9eccfdfd1dd34e";
+      };
+    };
+    {
+      name = "component-library";
+      artifact = {
+        path = "components/lib";
+        kind = "tree";
+        identity = "4d3f4d0667e82692ecdcaf897afa240ba70ea4f56ebe0d52fa760364fcadf334";
+      };
+    };
+    {
+      name = "component-proto";
+      artifact = {
+        path = "components/proto";
+        kind = "tree";
+        identity = "7a09ad7133baef533b88b23cb16225d6cdce0c9351ddaa739b309a886661cfd3";
+      };
+    };
+    {
+      name = "component-runtime";
+      artifact = {
+        path = "components/runtime";
+        kind = "tree";
+        identity = "5b4b50cf61cac0dd293a57e21e7ed1012530b1a0cf24aa1e0f731010460945c6";
+      };
+    };
+    {
+      name = "component-spec-contract";
+      artifact = {
+        path = "contracts/component-spec/v1";
+        kind = "tree";
+        identity = "e4914ab53859557d873b31e193e422bcdc93a40ecba97b0987c115d089eaa56a";
+      };
+    };
+    {
+      name = "interface-schema-contract";
+      artifact = {
+        path = "contracts/interface-schema/v1";
+        kind = "tree";
+        identity = "d46bc39a3520c42be851354de67cc7e8551a15ac140bd4ee27632d72fad48324";
+      };
+    };
+    {
+      name = "just-recipes";
+      artifact = {
+        path = "just";
+        kind = "tree";
+        identity = "e4eed0634d57eda93477336d47c8cb966485404b2ce0b3d165b34edb2714f487";
+      };
+    };
+    {
+      name = "justfile";
+      artifact = {
+        path = "Justfile";
+        kind = "file";
+        identity = "901c66d9e205a1a61eeb2fccdd36ef3fa50f0c9e2ebc9b6e3f7d10e6049f20e2";
+      };
+    };
+    {
+      name = "root-child";
+      artifact = {
+        path = "slime-root/child";
+        kind = "tree";
+        identity = "09275336c6927a14cfd0d423340109373dc6685e0998367c2415a3595ba0a421";
+      };
+    };
+    {
+      name = "root-target";
+      artifact = {
+        path = "deps/rust-sel4/support/targets/aarch64-sel4-roottask-minimal.json";
+        kind = "file";
+        identity = "84fcb8cd021b032041f1e2b0c4996cafc8d7aa0f7ba2ae56d5868a313c53956e";
+      };
+    };
+    {
+      name = "target-spec";
+      artifact = {
+        path = "deps/rust-sel4/support/targets/aarch64-sel4-minimal.json";
+        kind = "file";
+        identity = "0762fbeca23afb9f148f622f3f40f3a01b093630b905cab760592141f72d7015";
+      };
+    };
+    {
+      name = "workspace-manifest";
+      artifact = {
+        path = "Cargo.toml";
+        kind = "file";
+        identity = "92274f7db8a87bc17e1a9373e073c46ac108ce4f8c4e3deb65c62e81d5bee72b";
+      };
+    };
+  ];
+  buildParameters = [];
+  expectedOutputs = [
+    "generation";
+    "root";
+    "loader";
+    "image";
+    "identity-manifest";
+  ];
+}

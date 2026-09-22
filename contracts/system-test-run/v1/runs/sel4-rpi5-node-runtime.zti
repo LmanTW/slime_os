@@ -1,0 +1,21 @@
+{
+  formatVersion = 1;
+  name = "sel4-rpi5-node-runtime";
+  imageClosureIdentity = "9b687a4b663973a000074dff42a03a4e5e6fba245e938fa15679e72725b1b56c";
+  executionKind = "emulator";
+  executionProfile = "qemu-arm-virt";
+  disks = [];
+  networks = [];
+  devices = [
+    {
+      name = "virtio-net-device";
+      path = "";
+      identity = "";
+      writable = false;
+    };
+  ];
+  faultControls = [];
+  timeoutSeconds = 240;
+  markerContractIdentity = "f03ce9b40628dcb82e3ec97154b2f5ec549a41bfbb9cfcf13a632e40113fd42e";
+  forbiddenOutcomes = [];
+}
