@@ -2,6 +2,7 @@
 
 #[cfg(feature = "component-runtime")]
 pub mod block_io;
+pub mod bounded_log;
 #[cfg(feature = "component-runtime")]
 pub mod fabric_boot;
 #[cfg(feature = "component-runtime")]

@@ -1273,6 +1273,37 @@ dependencies = [
 ]
 
 [[package]]
+name = "slime-component-rpi5-node-runtime-intruder"
+version = "0.1.0"
+dependencies = [
+ "slime-build-support",
+ "slime-proto",
+ "slime-rt",
+]
+
+[[package]]
+name = "slime-component-rpi5-node-runtime-probe"
+version = "0.1.0"
+dependencies = [
+ "boot-contracts",
+ "slime-build-support",
+ "slime-components",
+ "slime-proto",
+ "slime-rt",
+]
+
+[[package]]
+name = "slime-component-rpi5-node-runtime-probe-b"
+version = "0.1.0"
+dependencies = [
+ "boot-contracts",
+ "slime-build-support",
+ "slime-components",
+ "slime-proto",
+ "slime-rt",
+]
+
+[[package]]
 name = "slime-component-sample-lender"
 version = "0.1.0"
 dependencies = [

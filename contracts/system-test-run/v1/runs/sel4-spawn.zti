@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-spawn";
-  imageClosureIdentity = "c53566ad8bba04733e5c7c88fd83b60bda6baa2886aef9c3908f6ed642094902";
+  imageClosureIdentity = "2d21c5a8acfa3b1b252a3377afc11777e50a8aa87bea2ce6e410712086fc6aa5";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

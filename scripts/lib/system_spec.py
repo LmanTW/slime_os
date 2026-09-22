@@ -102,6 +102,7 @@ DERIVED_GENERATION_FIXTURES = {
     "sel4-replay": "sel4-replay.zti",
     "sel4-robot-runtime": "sel4-robot-runtime.zti",
     "sel4-rollback": "sel4-rollback.zti",
+    "sel4-rpi5-node-runtime": "sel4-rpi5-node-runtime.zti",
     "sel4-sample": "sel4-sample.zti",
     "sel4-scheduling-class": "sel4-scheduling-class.zti",
     "sel4-slisp": "sel4-slisp.zti",

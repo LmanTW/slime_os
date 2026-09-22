@@ -308,10 +308,17 @@ class TcpConnection:
 class Peer:
     """The pure half: given a frame from the guest, what the peer answers."""
 
-    def __init__(self, mac: bytes = PEER_MAC, ip: bytes = PEER_IP, guest_ip: bytes = GUEST_IP) -> None:
+    def __init__(
+        self,
+        mac: bytes = PEER_MAC,
+        ip: bytes = PEER_IP,
+        guest_ip: bytes = GUEST_IP,
+        listen_ports: tuple[int, ...] = TCP_LISTEN_PORTS,
+    ) -> None:
         self.mac = mac
         self.ip = ip
         self.guest_ip = guest_ip
+        self.listen_ports = listen_ports
         self.ledger = Ledger()
         self.tcp_connections: dict[int, TcpConnection] = {}
         self._isn = 0x1000
@@ -365,7 +372,7 @@ class Peer:
         if connection is None:
             if not (flags & TCP_SYN) or flags & TCP_ACK:
                 return replies
-            if frame.tcp_dest_port not in TCP_LISTEN_PORTS:
+            if frame.tcp_dest_port not in self.listen_ports:
                 # RFC 793's closed-port answer: <SEQ=0><ACK=SEG.SEQ+1><RST,ACK>.
                 # This peer has nothing listening on the port; whether the
                 # guest's own composition declares it as a destination is a

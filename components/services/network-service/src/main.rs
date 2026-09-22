@@ -56,10 +56,13 @@ const TRANSFER_PAGE: u64 = 4096;
 /// The clients a generation may bind to this service, by the grant name each
 /// resolves and the instance name its holder identity derives from. A grant
 /// the generation does not declare simply resolves to no client.
-const CLIENTS: [(&[u8], &str); 3] = [
+const CLIENTS: [(&[u8], &str); 6] = [
     (b"network-probe-service", "io-network-probe"),
     (b"network-intruder-service", "io-network-intruder"),
     (b"network-tcp-probe-service", "io-tcp-probe"),
+    (b"rpi5-node-a-service", "rpi5-node-runtime-probe"),
+    (b"rpi5-node-b-service", "rpi5-node-runtime-probe-b"),
+    (b"rpi5-node-intruder-service", "rpi5-node-runtime-intruder"),
 ];
 const SHUTDOWN_CAPABILITY: u64 = u64::MAX;
 const STATUS_DENIED: i32 = -1;

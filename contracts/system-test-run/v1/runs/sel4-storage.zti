@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-storage";
-  imageClosureIdentity = "476eedd0a43011f3d1a901cb47a5c17b42982f3103110d10cc5312e6a0568620";
+  imageClosureIdentity = "7083b5c4885c316f68674da2468467c9d928f535843d5360e7c21c6907aa4c30";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [

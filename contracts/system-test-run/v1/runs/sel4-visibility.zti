@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-visibility";
-  imageClosureIdentity = "a376fc594912af2638e3fefcbe1f5bdcf535b8fc7211a85783f78319e105b41d";
+  imageClosureIdentity = "48d8641936bc2ded114499d75b80c6bde884b56a32bf32b92545f206559935bb";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

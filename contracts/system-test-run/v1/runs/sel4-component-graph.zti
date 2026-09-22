@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-component-graph";
-  imageClosureIdentity = "09bbfd2756ed8d5c24408c4c6547ae9c1f08033aa76546d34319bf69bedcfe0a";
+  imageClosureIdentity = "18d9e97939090282fc512b2a81e5ded669e128a2059374c38f5b52e39afff241";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

@@ -249,6 +249,14 @@
       systemSpec = "contracts/system-spec/v1/systems/sel4-rollback.zti";
     };
     {
+      baseline = "contracts/system-spec/v1/baselines/sel4-rpi5-node-runtime.zti";
+      composition = "sel4-rpi5-node-runtime";
+      deferralReason = "";
+      owningGate = "rpi5_node_runtime_check";
+      state = "derived";
+      systemSpec = "contracts/system-spec/v1/systems/sel4-rpi5-node-runtime.zti";
+    };
+    {
       baseline = "contracts/system-spec/v1/baselines/sel4-sample.zti";
       composition = "sel4-sample";
       deferralReason = "";

@@ -37,6 +37,10 @@ robot_runtime_check: sel4_pin_check
     python3 scripts/check/check-sel4-robot-runtime-plane.py
 
 [group('planes / runtime')]
+rpi5_node_runtime_check: sel4_pin_check
+    python3 scripts/check/check-sel4-rpi5-node-runtime-plane.py
+
+[group('planes / runtime')]
 sel4_c_runtime_check: sel4_pin_check
     python3 scripts/check/check-sel4-c-runtime.py
 

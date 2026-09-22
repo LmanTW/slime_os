@@ -118,7 +118,7 @@
       artifact = {
         path = "Cargo.lock";
         kind = "file";
-        identity = "fc098db1c52b1f2cf55fdd6a6bdd9841f53263d5dec36feaef124fe0fa7bd3ec";
+        identity = "1fad46f0ab0d226be35c4d6141aedad624822359b1ee01696635b91b761917ae";
       };
     };
     {
@@ -142,7 +142,7 @@
       artifact = {
         path = "components/lib";
         kind = "tree";
-        identity = "619aa108852574be31c16b2cb11e045b078514f574e65f532a06a51ee3cfa523";
+        identity = "4d3f4d0667e82692ecdcaf897afa240ba70ea4f56ebe0d52fa760364fcadf334";
       };
     };
     {
@@ -166,7 +166,7 @@
       artifact = {
         path = "contracts/component-spec/v1";
         kind = "tree";
-        identity = "0515add3b2faa15efec4e9a49f9bc31c34582dc8c1910bbac7079c488ae346f6";
+        identity = "e4914ab53859557d873b31e193e422bcdc93a40ecba97b0987c115d089eaa56a";
       };
     };
     {
@@ -182,7 +182,7 @@
       artifact = {
         path = "just";
         kind = "tree";
-        identity = "c4563d8cfb4e5bf258b682f73e323ef0c963e75c86c7a47f7bcafbcab0e7ec47";
+        identity = "e4eed0634d57eda93477336d47c8cb966485404b2ce0b3d165b34edb2714f487";
       };
     };
     {
@@ -222,7 +222,7 @@
       artifact = {
         path = "Cargo.toml";
         kind = "file";
-        identity = "66ef737a5eb97e761701c6b25d2f5f7e730e77e76f8603eb89244a319da5863c";
+        identity = "92274f7db8a87bc17e1a9373e073c46ac108ce4f8c4e3deb65c62e81d5bee72b";
       };
     };
   ];

@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-robot-runtime";
-  imageClosureIdentity = "7a38c0d36fe8778b6cc75fc748fd587038f322bf302cfb6aee240388a27355f3";
+  imageClosureIdentity = "cdedfc57bbf9dcfa2c6cbcd17b5d0abf6d92ee40798cfdc73927c6a41f7cd9a1";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];
