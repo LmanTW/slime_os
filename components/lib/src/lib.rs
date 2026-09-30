@@ -28,3 +28,4 @@ pub mod shared_buffer_probe;
 pub mod tick_clock;
 pub mod uart16550;
 pub mod virtio_mmio;
+pub mod zenoh_profile0;
