@@ -131,7 +131,7 @@
       artifact = {
         path = "components/lib";
         kind = "tree";
-        identity = "0e9f1f7e433ff1359589b6fa5909bdc873cbafd1ab7a2a1a40232a6944fd9b1a";
+        identity = "b280c186588c0e48b98eb12a0e4f982b0329e53474ef59e4a4860adfbede6aeb";
       };
     };
     {
@@ -139,7 +139,7 @@
       artifact = {
         path = "components/proto";
         kind = "tree";
-        identity = "f3eb5f052fba9c9e3af57f593bc9a13d688f1c8f71db2ea04bd3a68406be7c73";
+        identity = "35b96178ed790e4720fa369bfb7d5c3bb6f30a62e1ddd43aaf200a8a408336fb";
       };
     };
     {
@@ -195,7 +195,7 @@
       artifact = {
         path = "just";
         kind = "tree";
-        identity = "e666847d816faf774f42032a9d55d768c861d3fb3f5c1fdbf00be0320c089a96";
+        identity = "1bfe5e5836d71b94c69b093a0305720dbcafa1112eb50003893ab779edd88500";
       };
     };
     {

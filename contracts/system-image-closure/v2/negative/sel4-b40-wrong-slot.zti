@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-b40-wrong-slot";
-  baseClosureIdentity = "fe4a518cfc5c803b24cf9acee7f8b5f0d1121f052a359cba2e6432076add08bb";
+  baseClosureIdentity = "d3bf6414c8290572024327d1bf2d6ae99100dffef492d34ebed55748d04839a8";
   mutation = "wrong_slot";
   expectedRefusal = "CSpaceMismatch";
 }
