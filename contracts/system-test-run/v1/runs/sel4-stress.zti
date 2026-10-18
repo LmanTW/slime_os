@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-stress";
-  imageClosureIdentity = "3f3ae9b03635ce8704bd87a3bef94a0a6f1d0be0ca47dd6905a466b29feb37b0";
+  imageClosureIdentity = "a0eae1603fd71279256e9bfe4a5d51ca50275bf4e737b81b1832e75131b98afa";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

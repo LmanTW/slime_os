@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-mavlink";
-  imageClosureIdentity = "4492419425f8e0b40f73c138c6af89254f9e8a9a66d0275da3c1c08c9d60b9fc";
+  imageClosureIdentity = "3a2b810e052657eb0198f452d60fe8616c1f505308fd46d2ebd22d345bccb146";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

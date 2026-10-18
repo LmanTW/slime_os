@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-replay";
-  imageClosureIdentity = "ecece1de97b9d1ed7a7ab4380d8d006de7c9230bb447da9cabcdc080cb58b3bd";
+  imageClosureIdentity = "83522b55bcca7f90a0a80af75932ba837d46ff3b755ac80c48627fc33d0f01c3";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [

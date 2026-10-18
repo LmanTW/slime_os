@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-recovery";
-  imageClosureIdentity = "6846b76212966f377c2838afa87a620ff0318e692b0eee8c03ab541f34447ac1";
+  imageClosureIdentity = "7053c1011226b06185648bb3fd05940c2585f30d62aeed59e78377e6dcbf8165";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [

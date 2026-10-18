@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-crossing";
-  imageClosureIdentity = "8ce860d3684b892b6bb64cace7c6ae4f4529674d3c6c59f5fbf5be13e05a3ad1";
+  imageClosureIdentity = "35a9cbd9e61fd3e014cc6e3ae6432926296afa696a23647743c47f9e4f32d3ba";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

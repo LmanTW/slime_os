@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-clock-authority";
-  imageClosureIdentity = "5be3044783570ee1f2ce868f016ca07efa4162ee2be6fd2e1de5474574d7ecc1";
+  imageClosureIdentity = "f5be1bd3032694c4931d2308868f3b02c230863c66ecd738ea169e4a9961ce4a";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-io-queue";
-  imageClosureIdentity = "806581a9ace9b0f524fb493485413f25ded9a2a34dfdf0e4695f8c771a40ea30";
+  imageClosureIdentity = "187b4e6275b88b234e66439dffe6d4b6a384afcc10072ce5891293e33b1c2a2e";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];
