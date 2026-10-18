@@ -1,0 +1,250 @@
+{
+  formatVersion = 2;
+  name = "sel4-zenoh-external";
+  systemSpec = {
+    path = "contracts/system-spec/v1/systems/sel4-zenoh-external.zti";
+    kind = "file";
+    identity = "df6ee87ee52ceb75eb33332fc5fc4b8d761c87855669c94f3ef5192daf634a58";
+  };
+  systemIdentity = "7117ebdaf938f24f3d0037ed0c6590a0e3fdebb6eaadd6d62c3dd6aab265fe0b";
+  implementations = [
+    {
+      component = "init";
+      provider = "workspace";
+      artifact = {
+        path = "components/system/init";
+        kind = "tree";
+        identity = "6f11475f9a337d7bbca72f998ad9c3ef737ebc6e8b35aa7866f5faac31b8928c";
+      };
+      identity = "b9119059a642b740144a960178ed29d58c0818154476afb1494a861ba0478f03";
+      buildProfile = "default";
+    };
+    {
+      component = "network-service";
+      provider = "workspace";
+      artifact = {
+        path = "components/services/network-service";
+        kind = "tree";
+        identity = "bef2e0a9eda8d9c99557b8998f9fe77398e26a3f5dcf84fb927921bf27116b1b";
+      };
+      identity = "5d153f3b15a1bcfa48ae1038c9751d4fdedb6f34b91f3d900b570332635e5b61";
+      buildProfile = "default";
+    };
+    {
+      component = "ros2-demo-publisher-external";
+      provider = "workspace";
+      artifact = {
+        path = "components/applications/ros2-demo-publisher-external";
+        kind = "tree";
+        identity = "38b2d569fbb81333f7b73606c1eda7e9e70a8b00f47c4ebb012b4b78fe73f667";
+      };
+      identity = "c22ac0bfcc2cfc407992bb8b1f5e2c00b5c5c12d3ba6cd0172d1222b3afe6631";
+      buildProfile = "default";
+    };
+    {
+      component = "ros2-demo-subscriber-external";
+      provider = "workspace";
+      artifact = {
+        path = "components/applications/ros2-demo-subscriber-external";
+        kind = "tree";
+        identity = "2b05ce09d1ea67cfae9c4bdeae35d3293c72084c3c6e28c4ff0ae7271728678e";
+      };
+      identity = "1335f561750dbfcef1de757954be958120771ad1ffe9f70952e6201737e57332";
+      buildProfile = "default";
+    };
+    {
+      component = "virtio-net-driver";
+      provider = "workspace";
+      artifact = {
+        path = "components/services/virtio-net-driver";
+        kind = "tree";
+        identity = "cf775ffbef3ac024e5ce72a98ce6231392e92fdba394c7da84f6cab90c44ac0e";
+      };
+      identity = "35e9c7f018a3a1e0ac1276fc042a643c006a040ebc30c88ab2a79fa913a50b91";
+      buildProfile = "default";
+    };
+  ];
+  target = {
+    profile = "aarch64-sel4-qemu-virt";
+    platform = "qemu-arm-virt";
+    prefix = {
+      path = "contracts/system-image-closure/v2/inputs/sel4-prefix";
+      kind = "tree";
+      identity = "4ea959e857a157116b94153c45b5916baaa13ba7aa6cd50a8b6ec13ed4a2bad2";
+    };
+    toolchain = "nightly-2026-04-04";
+    rustSel4Commit = "14d98403c1dd95fd97109919e13466f0ecb37c01";
+  };
+  root = {
+    role = "embedded-generation";
+    implementation = {
+      path = "slime-root";
+      kind = "tree";
+      identity = "94c0da9491a726c75fcb039236beb7269689ef2edb373afd18a54bb031593188";
+    };
+    parameters = [];
+  };
+  loader = {
+    role = "kernel-loader";
+    implementation = {
+      path = "deps/rust-sel4";
+      kind = "tree";
+      identity = "e0afd3db4fbd868e4361a38f0612fe0e8b889897a0d0ad51c4db9ee98cf81a57";
+    };
+    parameters = [];
+  };
+  releaseInputs = [
+    {
+      name = "boot-contracts";
+      artifact = {
+        path = "boot-contracts";
+        kind = "tree";
+        identity = "2c6b6b2adfd3a0bdbe7497171efa51d62827f088a17206a184cce8ef7491cc63";
+      };
+    };
+    {
+      name = "cargo-lock";
+      artifact = {
+        path = "Cargo.lock";
+        kind = "file";
+        identity = "7225484901efd7f269ea5485916e5d0b900f1e893bbd2ce180dfb567e4c733cf";
+      };
+    };
+    {
+      name = "component-build-support";
+      artifact = {
+        path = "components/build-support";
+        kind = "tree";
+        identity = "c81e86dbf6ccc45bbd3df4a9afee23b31c02b870914d1b86eb6e2d0ba40aa760";
+      };
+    };
+    {
+      name = "component-cargo-config";
+      artifact = {
+        path = "components/.cargo/config.toml";
+        kind = "file";
+        identity = "72d96fb55bcebb410801048015a47bbbc5993267819b9d6ebc9eccfdfd1dd34e";
+      };
+    };
+    {
+      name = "component-library";
+      artifact = {
+        path = "components/lib";
+        kind = "tree";
+        identity = "434459af891040224811f5f3d72e69d4d51663b27d0757d6a8f58e9d0f0a6388";
+      };
+    };
+    {
+      name = "component-proto";
+      artifact = {
+        path = "components/proto";
+        kind = "tree";
+        identity = "35b96178ed790e4720fa369bfb7d5c3bb6f30a62e1ddd43aaf200a8a408336fb";
+      };
+    };
+    {
+      name = "component-runtime";
+      artifact = {
+        path = "components/runtime";
+        kind = "tree";
+        identity = "2127a4e891697a1f86f7437dfc86ecbb3cb2c5aa64989dc89b605eafc7d73e5d";
+      };
+    };
+    {
+      name = "component-spec-contract";
+      artifact = {
+        path = "contracts/component-spec/v1";
+        kind = "tree";
+        identity = "188827028a0f0c3102e68ead2ee182d3e4cc3e953a58c46071ef093ba752d72b";
+      };
+    };
+    {
+      name = "elf-delivery";
+      artifact = {
+        path = "scripts/lib/elf_delivery.py";
+        kind = "file";
+        identity = "643f701cea23c2b2e38e6b7edade7363d715d60f31268de46fca79da46e50d11";
+      };
+    };
+    {
+      name = "generation-builder";
+      artifact = {
+        path = "scripts/build/build-generation.py";
+        kind = "file";
+        identity = "5ba653f7b23beba5456c167b7f50abb8e0df1c1ebc63356a8180b5e62462114d";
+      };
+    };
+    {
+      name = "image-builder";
+      artifact = {
+        path = "scripts/build/build-sel4.py";
+        kind = "file";
+        identity = "c4faa6e12c12474232e4b053c0fb7c38de52535de1749efbb490cfd69a126b7d";
+      };
+    };
+    {
+      name = "interface-schema-contract";
+      artifact = {
+        path = "contracts/interface-schema/v1";
+        kind = "tree";
+        identity = "d46bc39a3520c42be851354de67cc7e8551a15ac140bd4ee27632d72fad48324";
+      };
+    };
+    {
+      name = "just-recipes";
+      artifact = {
+        path = "just";
+        kind = "tree";
+        identity = "1593b76c74e2877dd949d5425152c1a74d347810879492fddf6e76e1f5afb877";
+      };
+    };
+    {
+      name = "justfile";
+      artifact = {
+        path = "Justfile";
+        kind = "file";
+        identity = "901c66d9e205a1a61eeb2fccdd36ef3fa50f0c9e2ebc9b6e3f7d10e6049f20e2";
+      };
+    };
+    {
+      name = "root-child";
+      artifact = {
+        path = "slime-root/child";
+        kind = "tree";
+        identity = "09275336c6927a14cfd0d423340109373dc6685e0998367c2415a3595ba0a421";
+      };
+    };
+    {
+      name = "root-target";
+      artifact = {
+        path = "deps/rust-sel4/support/targets/aarch64-sel4-roottask-minimal.json";
+        kind = "file";
+        identity = "84fcb8cd021b032041f1e2b0c4996cafc8d7aa0f7ba2ae56d5868a313c53956e";
+      };
+    };
+    {
+      name = "target-spec";
+      artifact = {
+        path = "deps/rust-sel4/support/targets/aarch64-sel4-minimal.json";
+        kind = "file";
+        identity = "0762fbeca23afb9f148f622f3f40f3a01b093630b905cab760592141f72d7015";
+      };
+    };
+    {
+      name = "workspace-manifest";
+      artifact = {
+        path = "Cargo.toml";
+        kind = "file";
+        identity = "3f5cf0029b2e2cc47c804a224928f4b051e7e96419a46332a033f4555a4d29a6";
+      };
+    };
+  ];
+  buildParameters = [];
+  expectedOutputs = [
+    "generation";
+    "root";
+    "loader";
+    "image";
+    "identity-manifest";
+  ];
+}
