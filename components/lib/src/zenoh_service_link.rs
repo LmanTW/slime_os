@@ -14,7 +14,7 @@ use crate::zenoh_profile0::session::{Params, Role};
 use crate::zenoh_service::exam::{Exam, GID, HOLDERS, KEYS, ROWS, hex, params, rows};
 use crate::zenoh_service::over_link::Settled;
 use crate::zenoh_service::{Item, Peer, ServiceError};
-use pair::{FailAfterSend, Far, Io, Pipe, Svc, cfg, pair};
+use pair::{FailAfterSend, Far, Io, Pipe, Stalling, Svc, cfg, pair};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::string::String;
@@ -224,7 +224,62 @@ fn the_exam() {
     held("after-the-burst", &core, 0);
     line("ok a-burst-waits-in-the-stream-and-the-ring-counts-the-loss");
 
+    keep_alive_slot();
     failing_stream();
+}
+
+/// A keep-alive that the link queued holds the send slot while the core has nothing pending. The core refuses a
+/// declaration and a publication as busy and changes nothing, and works once the stream takes the keep-alive.
+fn keep_alive_slot() {
+    type Stalled = Link<Stalling>;
+    let ab = Rc::new(RefCell::new(Pipe::default()));
+    let ba = Rc::new(RefCell::new(Pipe::default()));
+    let stall = Rc::new(RefCell::new(false));
+    let peer_params = Params { local: 2, per_side: 3, ..params() };
+    let mut svc = Stalled::with_params(
+        Stalling { inner: Io { rx: ab.clone(), tx: ba.clone() }, stall: stall.clone() },
+        Role::Listener,
+        &cfg(&[0xb2; 8], &[0xc0; 32], 7000),
+        params(),
+        1,
+    )
+    .expect("service");
+    let mut far = Far::with_params(Io { rx: ba, tx: ab }, Role::Connector, &cfg(&[0xa1; 8], b"", 9000), peer_params, 1).expect("peer");
+    let (hs, hf) = (svc.handle(), far.handle());
+    far.open(hf, 0).expect("open");
+    let mut now = 0u64;
+    for _ in 0..12 {
+        step(&mut svc, &mut far, hs, hf, &mut now);
+        if svc.is_open() && far.is_open() {
+            break;
+        }
+    }
+    assert!(svc.is_open() && far.is_open());
+    let mut core = Exam::new(&rows(), GID, &params()).expect("the honest grants");
+    declare_all(&mut core, &mut svc, &mut far, hs, hf, &mut now, false);
+    far.declare_subscriber(hf, 1, KEYS[0]).expect("the peer declares");
+    for _ in 0..3 {
+        step(&mut svc, &mut far, hs, hf, &mut now);
+    }
+    while svc.next_notice().is_some() {}
+    assert!(!svc.send_pending());
+    *stall.borrow_mut() = true;
+    now += 3_000;
+    svc.pump(hs, now).expect("pump the service at the keep-alive deadline");
+    assert!(svc.send_pending(), "the link queued a keep-alive that the stream did not take");
+    line("keep-alive queued");
+    let held_before = (core.held(0).unwrap(), core.held(1).unwrap(), core.held(2).unwrap());
+    refused("publish-while-a-keep-alive-waits", core.publish_over(&mut svc, hs, 0, KEYS[0], 8, 1008, &payload(8)));
+    refused("declare-while-a-keep-alive-waits", core.declare_next_over(&mut svc, hs));
+    assert_eq!(held_before, (core.held(0).unwrap(), core.held(1).unwrap(), core.held(2).unwrap()));
+    assert_eq!(core.settle(&svc).expect("settle"), Settled::Idle);
+    *stall.borrow_mut() = false;
+    now += 1;
+    svc.pump(hs, now).expect("pump after the stream takes the keep-alive");
+    assert!(!svc.send_pending());
+    assert!(core.publish_over(&mut svc, hs, 0, KEYS[0], 9, 1009, &payload(9)).expect("granted").is_none());
+    line("published a k1 queued-after-the-keep-alive");
+    line("ok a-keep-alive-holds-the-send-slot-and-the-core-says-busy");
 }
 
 /// A stream that accepts the frame and then resets: the local rings never took a copy, and the peer did.

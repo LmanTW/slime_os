@@ -94,3 +94,26 @@ impl ByteLink for FailAfterSend {
         false
     }
 }
+
+/// A stream that takes no byte while `stall` is set, so a batch the link queued stays in its send slot.
+pub struct Stalling {
+    pub inner: Io,
+    pub stall: Rc<RefCell<bool>>,
+}
+
+impl ByteLink for Stalling {
+    fn send(&mut self, buf: &[u8]) -> Result<usize, LinkError> {
+        if *self.stall.borrow() {
+            return Ok(0);
+        }
+        self.inner.send(buf)
+    }
+
+    fn recv(&mut self, buf: &mut [u8]) -> Result<usize, LinkError> {
+        self.inner.recv(buf)
+    }
+
+    fn eof(&self) -> bool {
+        false
+    }
+}
