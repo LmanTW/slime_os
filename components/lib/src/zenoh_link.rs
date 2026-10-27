@@ -20,6 +20,8 @@ use crate::zenoh_profile0::{
 #[cfg(test)]
 #[path = "zenoh_link/tests.rs"]
 mod tests;
+#[cfg(test)]
+mod probe;
 
 /// Consecutive stalled sends tolerated before the link gives up; the demo contract's `maxRetries`.
 pub const MAX_RETRIES: u32 = 3;
