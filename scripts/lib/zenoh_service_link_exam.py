@@ -11,7 +11,7 @@ those lines must be, and nothing here reads the Rust:
 * the frames the link wrote, which the host reference `zenoh_wire` writes from the same keys, sequence
   numbers and payloads;
 * what each holder is delivered, with the id of the subscription that matched;
-* a burst the service does not drain, which stops at the notice queue and is counted as loss;
+* a burst the service does not drain, which fills the notice queue and waits in the stream, and whose overflow the ring counts as loss;
 * a byte stream that accepts a frame and then resets, which leaves no copy in a local ring.
 
 The last case documents a limit and does not hide it. A frame handed to the byte stream just before the stream
@@ -40,8 +40,9 @@ SIZE_NAMES = ("slot", "row", "holder", "fixed")
 # for the flush, so the fixed part is larger than the session-facing core's. Each stays within the matching
 # overhead in the grants contract.
 SIZES = {"slot": 28, "row": 40, "holder": 8, "fixed": 168}
-# The burst: twenty Puts from a peer that the service does not drain. The link holds `NOTICES` of them, and
-# the ring keeps the newest four of what the service then drains and counts the rest as lost.
+# The burst: twenty Puts from a peer that the service does not drain. The notice queue holds `NOTICES` of them
+# and the stream holds the rest. The service then drains all twenty, and the ring keeps the newest four and
+# counts the other sixteen as lost.
 BURST_SENT = 20
 BURST_RING = 4
 BURST_LOST = 16
@@ -127,7 +128,7 @@ def good_lines() -> list[str]:
     out += [
         f"servicelink burst {BURST_SENT} {NOTICES}",
         f"servicelink held after-the-burst a {BURST_RING} {BURST_LOST}",
-        "servicelink ok a-burst-is-bounded-by-the-notice-queue-and-counted-as-loss",
+        "servicelink ok a-burst-waits-in-the-stream-and-the-ring-counts-the-loss",
     ]
     # Seven: a stream that accepts the frame and then resets.
     out += [

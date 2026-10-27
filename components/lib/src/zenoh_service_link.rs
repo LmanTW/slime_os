@@ -196,7 +196,7 @@ fn the_exam() {
     }
     line("ok a-sample-from-the-peer-is-routed-by-its-subscription");
 
-    // Six: a burst the service does not drain stops at the notice queue, and the ring keeps the newest.
+    // Six: a burst the service does not drain waits in the notice queue and the stream, and the ring keeps the newest.
     let mut queued = 0;
     for sequence in 100..120i64 {
         let attachment = encode::attachment(sequence, 1000 + sequence, &GID).expect("attachment");
@@ -214,7 +214,7 @@ fn the_exam() {
         core.drain_notices(&mut svc);
     }
     held("after-the-burst", &core, 0);
-    line("ok a-burst-is-bounded-by-the-notice-queue-and-counted-as-loss");
+    line("ok a-burst-waits-in-the-stream-and-the-ring-counts-the-loss");
 
     failing_stream();
 }
