@@ -322,8 +322,8 @@ def all_controls() -> int:
 # What the admitted item fixes, held here as well so the gate stays correct after the item is completed
 # and retired to .tasks/terminal. While the item is active its stored body is compared with these; once
 # it is gone these still bind. Both counts are exact.
-PINNED_CASES = 0
-PINNED_CONTROLS = 0
+PINNED_CASES = 52
+PINNED_CONTROLS = 129
 ADMISSION = "slime-zenoh-service-link-"
 
 
