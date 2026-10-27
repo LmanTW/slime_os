@@ -21,10 +21,8 @@
 #[cfg(test)]
 mod behaviour;
 #[cfg(test)]
-mod exam;
-mod over_link;
-#[cfg(test)]
-mod link_probe;
+pub(crate) mod exam;
+pub(crate) mod over_link;
 
 /// Every section, in the order the exam lists them. The checker looks for this test by its path.
 #[cfg(test)]
