@@ -93,6 +93,9 @@ fn declare_all<A: ByteLink, B: ByteLink>(
             refused("declare-while-one-waits", core.declare_next_over(svc, hs));
         }
         step(svc, far, hs, hf, now);
+        if show {
+            refused("declare-after-the-flush-before-settle", core.declare_next_over(svc, hs));
+        }
         let settled = core.settle(svc).expect("settle");
         assert_eq!(settled, Settled::Declared { id });
         if show {
@@ -158,6 +161,7 @@ fn the_exam() {
     refused("publish-while-one-waits", core.publish_over(&mut svc, hs, 1, KEYS[2], 101, 1101, &payload(101)));
     assert_eq!(core.settle(&svc).expect("settle"), Settled::Waiting);
     step(&mut svc, &mut far, hs, hf, &mut now);
+    refused("publish-after-the-flush-before-settle", core.publish_over(&mut svc, hs, 1, KEYS[2], 101, 1101, &payload(101)));
     let Settled::Published { reached } = core.settle(&svc).expect("settle") else { panic!("the frame left") };
     line(&format!("settled publish-a {reached}"));
     line(&format!("frame publish-a {}", hex(&frame_a)));
