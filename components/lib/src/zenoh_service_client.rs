@@ -1553,7 +1553,7 @@ mod tests {
             std::vec::Vec<std::vec::Vec<u8>>,
             std::vec::Vec<std::vec::Vec<u8>>,
             ClientError,
-        ); 8] = [
+        ); 9] = [
             (
                 "data-before-ring",
                 std::vec![loan(wire::LOAN_ROLE_DATA, 12, 22, DATA_BYTES)],
@@ -1593,6 +1593,12 @@ mod tests {
             (
                 "no-attach-answer",
                 provisioning((11, 21), (12, 22)),
+                std::vec::Vec::new(),
+                ClientError::Lost,
+            ),
+            (
+                "the-data-loan-never-arrives",
+                std::vec![loan(wire::LOAN_ROLE_RING, 11, 21, RING_BYTES)],
                 std::vec::Vec::new(),
                 ClientError::Lost,
             ),
