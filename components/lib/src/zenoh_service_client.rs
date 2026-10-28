@@ -944,9 +944,10 @@ mod tests {
         slime_rt::test_script(std::vec::Vec::new(), std::vec::Vec::new());
         let result = io.publish(0, 1, &[1]);
         line(&std::format!(
-            "lost publish {:?} {}",
+            "lost publish {:?} {} {}",
             result.unwrap_err(),
-            io.queue.is_none()
+            io.queue.is_none(),
+            slime_rt::test_returns()
         ));
         assert_eq!(result, Err(ClientError::Lost));
         assert!(io.queue.is_none() && io.data.is_none());
@@ -1054,9 +1055,10 @@ mod tests {
             complete(&mut io, 1, reply, transferred);
             let result = io.publish(0, 1, &[1]);
             line(&std::format!(
-                "malformed {name} {:?} {}",
+                "malformed {name} {:?} {} {}",
                 result.unwrap_err(),
-                io.queue.is_none()
+                io.queue.is_none(),
+                slime_rt::test_returns()
             ));
             assert_eq!(result, Err(ClientError::Malformed), "{name}");
             assert!(io.queue.is_none(), "{name}");
@@ -1140,9 +1142,10 @@ mod tests {
             let mut out = [0u8; 4];
             let result = io.take(&mut out);
             line(&std::format!(
-                "malformed {name} {:?} {}",
+                "malformed {name} {:?} {} {}",
                 result.unwrap_err(),
-                io.queue.is_none()
+                io.queue.is_none(),
+                slime_rt::test_returns()
             ));
             assert_eq!(result, Err(ClientError::Malformed), "{name}");
             assert!(io.queue.is_none(), "{name}");
