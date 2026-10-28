@@ -96,7 +96,8 @@ PUBLISH_MALFORMED = (
     "a-status-below-the-set", "a-nonzero-reserved", "a-failure-carrying-a-count",
 )
 TAKE_MALFORMED = (
-    "a-sample-from-a-row-the-holder-lacks", "a-sample-longer-than-the-buffer", "a-sample-whose-transfer-does-not-match",
+    "a-sample-from-a-row-the-holder-lacks", "a-sample-longer-than-the-buffer",
+    "a-consistent-sample-longer-than-the-buffer", "a-sample-whose-transfer-does-not-match",
     "a-loss-of-zero", "a-loss-that-moved-bytes", "an-empty-ring-with-a-row", "a-take-failure-carrying-a-count",
     "a-flag-on-a-take",
 )

@@ -1117,6 +1117,11 @@ mod tests {
         let cases = [
             ("a-sample-from-a-row-the-holder-lacks", sample(3, 4), 20u64),
             ("a-sample-longer-than-the-buffer", sample(0, 5), 21),
+            (
+                "a-consistent-sample-longer-than-the-buffer",
+                sample(0, 5),
+                (HEADER_BYTES + 5) as u64,
+            ),
             ("a-sample-whose-transfer-does-not-match", sample(0, 4), 19),
             (
                 "a-loss-of-zero",
