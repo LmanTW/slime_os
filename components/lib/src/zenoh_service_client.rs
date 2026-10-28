@@ -775,10 +775,12 @@ mod tests {
         let request = WireServiceRequest::decode(&body).unwrap();
         line(&std::format!("publish request {}", hex(&request.encode())));
         line(&std::format!(
-            "publish slice {} {} {} {}",
+            "publish slice {} {} {} {} {} {}",
             submission.slice.offset,
             submission.slice.length,
             submission.slice.direction,
+            submission.slice.buffer,
+            submission.slice.lease,
             hex(&data_prefix(&io, 3))
         ));
         assert_eq!(request.op, wire::OP_PUBLISH as u8);
@@ -787,6 +789,7 @@ mod tests {
         assert_eq!(submission.slice.direction, io_queue::DIRECTION_DEVICE_READ);
         assert_eq!(submission.slice.length, 3);
         assert_eq!(submission.slice.lease, 4);
+        assert_eq!(submission.slice.buffer, 3);
     }
 
     fn data_prefix(io: &ClientIo<'_>, count: usize) -> std::vec::Vec<u8> {
@@ -860,10 +863,12 @@ mod tests {
         let (request, slice) = take_request(&mut io);
         line(&std::format!("take request {}", hex(&request.encode())));
         line(&std::format!(
-            "take slice {} {} {}",
+            "take slice {} {} {} {} {}",
             slice.offset,
             slice.length,
-            slice.direction
+            slice.direction,
+            slice.buffer,
+            slice.lease
         ));
         assert_eq!(request.op, wire::OP_TAKE as u8);
         assert_eq!(slice.direction, io_queue::DIRECTION_DEVICE_WRITE);
@@ -1057,6 +1062,36 @@ mod tests {
                 0,
             ),
             (
+                "a-wrong-magic",
+                WireServiceCompletion {
+                    magic: MAGIC ^ 1,
+                    ..answer(
+                        wire::OP_PUBLISH,
+                        wire::STATUS_SUCCESS,
+                        wire::ITEM_NONE,
+                        0,
+                        1,
+                        0,
+                    )
+                },
+                1,
+            ),
+            (
+                "a-wrong-version",
+                WireServiceCompletion {
+                    version: VERSION + 1,
+                    ..answer(
+                        wire::OP_PUBLISH,
+                        wire::STATUS_SUCCESS,
+                        wire::ITEM_NONE,
+                        0,
+                        1,
+                        0,
+                    )
+                },
+                1,
+            ),
+            (
                 "a-nonzero-reserved",
                 WireServiceCompletion {
                     reserved: [1, 0],
@@ -1164,6 +1199,36 @@ mod tests {
             (
                 "a-take-failure-carrying-a-count",
                 answer(wire::OP_TAKE, wire::STATUS_DENIED, wire::ITEM_NONE, 0, 3, 0),
+                0,
+            ),
+            (
+                "a-take-with-a-wrong-magic",
+                WireServiceCompletion {
+                    magic: MAGIC ^ 1,
+                    ..answer(
+                        wire::OP_TAKE,
+                        wire::STATUS_SUCCESS,
+                        wire::ITEM_NONE,
+                        0,
+                        0,
+                        0,
+                    )
+                },
+                0,
+            ),
+            (
+                "a-take-with-a-wrong-version",
+                WireServiceCompletion {
+                    version: VERSION + 1,
+                    ..answer(
+                        wire::OP_TAKE,
+                        wire::STATUS_SUCCESS,
+                        wire::ITEM_NONE,
+                        0,
+                        0,
+                        0,
+                    )
+                },
                 0,
             ),
             (
