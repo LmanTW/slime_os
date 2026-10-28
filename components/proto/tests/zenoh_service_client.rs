@@ -26,7 +26,7 @@ pub struct UnexpectedSyscall;
 std::thread_local! {
     static CONTROL: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
     static PROVISION: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
-    static SENT: RefCell<Vec<Vec<u8>>> = const { RefCell::new(Vec::new()) };
+    static SENT: RefCell<Vec<(Vec<u8>, usize)>> = const { RefCell::new(Vec::new()) };
     static RETURNS: Cell<usize> = const { Cell::new(0) };
     static IMPORTS: Cell<u32> = const { Cell::new(0) };
 }
@@ -41,7 +41,25 @@ pub fn test_script(control: Vec<Vec<u8>>, provision: Vec<Vec<u8>>) {
 }
 /// The control requests the adapter sent, as bytes.
 pub fn test_sent() -> Vec<Vec<u8>> {
-    SENT.with(|sent| sent.borrow().clone())
+    SENT.with(|sent| {
+        sent.borrow()
+            .iter()
+            .map(|(bytes, _)| bytes.clone())
+            .collect()
+    })
+}
+/// How many loans had been returned when each control request was sent.
+pub fn test_returns_at_send() -> Vec<usize> {
+    SENT.with(|sent| {
+        sent.borrow()
+            .iter()
+            .map(|(_, returned)| *returned)
+            .collect()
+    })
+}
+/// How many scripted control answers the adapter left unread.
+pub fn test_control_pending() -> usize {
+    CONTROL.with(|queue| queue.borrow().len())
 }
 pub fn test_returns() -> usize {
     RETURNS.with(Cell::get)
@@ -71,7 +89,8 @@ pub fn send(slot: u32, bytes: &[u8], _: &[u64]) -> i64 {
         slot, CONTROL_SLOT,
         "a control request goes to the control endpoint"
     );
-    SENT.with(|sent| sent.borrow_mut().push(bytes.to_vec()));
+    let returned = RETURNS.with(Cell::get);
+    SENT.with(|sent| sent.borrow_mut().push((bytes.to_vec(), returned)));
     ERR_SUCCESS
 }
 pub fn yield_now() {}

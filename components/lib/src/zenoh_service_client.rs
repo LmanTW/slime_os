@@ -119,7 +119,8 @@ impl Region {
                 count if count == LOAN_BYTES as i64 => {
                     let descriptor =
                         WireServiceLoan::decode(&bytes).ok_or(ClientError::Malformed)?;
-                    if !valid_loan(&descriptor, role) || descriptor.length != length as u64 {
+                    // `valid_loan` fixes the length from the role, and `length` is the length of that role.
+                    if !valid_loan(&descriptor, role) {
                         return Err(ClientError::Malformed);
                     }
                     let slot = slime_rt::capability_import().map_err(|_| ClientError::Setup)?;
@@ -931,8 +932,27 @@ mod tests {
             result.unwrap_err()
         ));
         assert_eq!(result, Err(ClientError::BadRequest));
-        // Nothing was published: the ring holds no request, and the session still works.
-        assert_eq!(io.queue.as_ref().unwrap().submitted(), 0);
+        // A buffer of exactly the largest payload is accepted by the adapter: it publishes the request, and only
+        // then does the ring's own bound apply. The refusal above is therefore the adapter's, not the ring's.
+        let mut exact = [0u8; MAX_PAYLOAD_BYTES];
+        complete(
+            &mut io,
+            1,
+            answer(
+                wire::OP_TAKE,
+                wire::STATUS_SUCCESS,
+                wire::ITEM_NONE,
+                0,
+                0,
+                0,
+            ),
+            0,
+        );
+        let accepted = io.take(&mut exact).unwrap();
+        line(&std::format!("take largest-buffer {}", accepted.status));
+        assert_eq!(accepted.item, Item::None);
+        // Nothing was published by the refusals: only the one request for the largest buffer is in the ring.
+        assert_eq!(io.queue.as_ref().unwrap().submitted(), 1);
         assert!(io.queue.is_some());
     }
 
@@ -1035,6 +1055,21 @@ mod tests {
                 0,
             ),
             (
+                "a-nonzero-reserved",
+                WireServiceCompletion {
+                    reserved: [1, 0],
+                    ..answer(
+                        wire::OP_PUBLISH,
+                        wire::STATUS_SUCCESS,
+                        wire::ITEM_NONE,
+                        0,
+                        1,
+                        0,
+                    )
+                },
+                1,
+            ),
+            (
                 "a-failure-carrying-a-count",
                 answer(
                     wire::OP_PUBLISH,
@@ -1117,6 +1152,11 @@ mod tests {
                     0,
                     0,
                 ),
+                0,
+            ),
+            (
+                "a-take-failure-carrying-a-count",
+                answer(wire::OP_TAKE, wire::STATUS_DENIED, wire::ITEM_NONE, 0, 3, 0),
                 0,
             ),
             (
@@ -1287,20 +1327,52 @@ mod tests {
             slime_rt::test_script(control_answers(op, 0), std::vec::Vec::new());
             let result = if abort { io.abort() } else { io.finish() };
             let sent = slime_rt::test_sent();
+            // Both loans are back before the request goes out, and the acknowledgement was read.
+            let before_send = slime_rt::test_returns_at_send();
             line(&std::format!(
-                "teardown {} {} returns {} sent {}",
+                "teardown {} {} returns {} before-send {:?} sent {} unread {}",
                 if abort { "abort" } else { "detach" },
                 if result.is_ok() { "ok" } else { "failed" },
                 slime_rt::test_returns(),
-                sent.len()
+                before_send,
+                sent.len(),
+                slime_rt::test_control_pending()
             ));
             assert_eq!(result, Ok(()));
             assert_eq!(slime_rt::test_returns(), 2);
+            assert_eq!(before_send, std::vec![2]);
+            assert_eq!(slime_rt::test_control_pending(), 0);
             assert_eq!(sent.len(), 1);
             let request = WireServiceRequest::decode(&sent[0]).unwrap();
             line(&std::format!("teardown request {}", hex(&request.encode())));
             assert_eq!(request.op, op as u8);
         }
+    }
+
+    fn a_teardown_the_service_does_not_acknowledge_is_lost() {
+        slime_rt::test_script(std::vec::Vec::new(), std::vec::Vec::new());
+        let mut ring = [0u8; RING_BYTES];
+        let mut data = [0u8; DATA_BYTES];
+        let io = session(&mut ring, &mut data, 3);
+        let result = io.finish();
+        line(&std::format!(
+            "teardown unacknowledged {:?} returns {}",
+            result.unwrap_err(),
+            slime_rt::test_returns()
+        ));
+        assert_eq!(result, Err(ClientError::Lost));
+        assert_eq!(slime_rt::test_returns(), 2);
+        // An acknowledgement for another operation is not this teardown's.
+        let mut ring = [0u8; RING_BYTES];
+        let mut data = [0u8; DATA_BYTES];
+        let io = session(&mut ring, &mut data, 3);
+        slime_rt::test_script(control_answers(wire::OP_ABORT, 0), std::vec::Vec::new());
+        let result = io.finish();
+        line(&std::format!(
+            "teardown wrong-acknowledgement {:?}",
+            result.unwrap_err()
+        ));
+        assert_eq!(result, Err(ClientError::Malformed));
     }
 
     fn a_poisoned_session_finishes_with_an_error_and_aborts_cleanly() {
@@ -1316,8 +1388,10 @@ mod tests {
         let mut data2 = [0u8; DATA_BYTES];
         let mut again = session(&mut ring2, &mut data2, 3);
         again.poison();
-        slime_rt::test_script(std::vec::Vec::new(), std::vec::Vec::new());
+        slime_rt::test_script(control_answers(wire::OP_DETACH, 0), std::vec::Vec::new());
         assert_eq!(again.finish(), Err(ClientError::Lost));
+        // The poisoned session sent no detach: its loans were already back, and finish does not claim success.
+        assert!(slime_rt::test_sent().is_empty());
         line("poisoned finish Lost");
         slime_rt::test_script(control_answers(wire::OP_ABORT, 0), std::vec::Vec::new());
         assert_eq!(io.abort(), Ok(()));
@@ -1511,6 +1585,7 @@ mod tests {
         a_take_answer_outside_the_protocol_poisons_the_session();
         a_missing_completion_poisons_the_session_and_returns_both_loans();
         teardown_returns_both_loans_then_waits_for_the_services_acknowledgement();
+        a_teardown_the_service_does_not_acknowledge_is_lost();
         a_poisoned_session_finishes_with_an_error_and_aborts_cleanly();
         line("ok every-request-is-bounded-and-every-answer-is-checked");
     }

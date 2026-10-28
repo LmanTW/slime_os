@@ -93,11 +93,12 @@ ATTACH_FAILURES = (
 )
 PUBLISH_MALFORMED = (
     "wrong-row", "wrong-operation", "an-item-on-a-publish", "short-transfer", "an-unknown-flag",
-    "a-status-below-the-set", "a-failure-carrying-a-count",
+    "a-status-below-the-set", "a-nonzero-reserved", "a-failure-carrying-a-count",
 )
 TAKE_MALFORMED = (
     "a-sample-from-a-row-the-holder-lacks", "a-sample-longer-than-the-buffer", "a-sample-whose-transfer-does-not-match",
-    "a-loss-of-zero", "a-loss-that-moved-bytes", "an-empty-ring-with-a-row", "a-flag-on-a-take",
+    "a-loss-of-zero", "a-loss-that-moved-bytes", "an-empty-ring-with-a-row", "a-take-failure-carrying-a-count",
+    "a-flag-on-a-take",
 )
 REFUSED_BEFORE_PUBLISH = (
     ("row-past-the-holders-rows", "BadRequest"),
@@ -131,6 +132,7 @@ def good_lines(text: str | None = None) -> list[str]:
     # Refused before publishing: nothing is queued.
     for name, error in REFUSED_BEFORE_PUBLISH:
         out.append(f"clientio refused {name} {error}")
+    out.append(f"clientio take largest-buffer {STATUS_SUCCESS}")
     # A service refusal is a status. The session stays usable.
     out.append(f"clientio status {STATUS_DENIED} {STATUS_LINK_CLOSED} {STATUS_SUCCESS}")
     # An answer outside the protocol poisons the session and returns both loans.
@@ -141,10 +143,12 @@ def good_lines(text: str | None = None) -> list[str]:
     out.append("clientio lost publish Lost true 2")
     out.append("clientio lost later-requests Lost")
     # Teardown.
-    out.append("clientio teardown detach ok returns 2 sent 1")
+    out.append("clientio teardown detach ok returns 2 before-send [2] sent 1 unread 0")
     out.append(f"clientio teardown request {request_bytes(OP['detach'], text=text).hex()}")
-    out.append("clientio teardown abort ok returns 2 sent 1")
+    out.append("clientio teardown abort ok returns 2 before-send [2] sent 1 unread 0")
     out.append(f"clientio teardown request {request_bytes(OP['abort'], text=text).hex()}")
+    out.append("clientio teardown unacknowledged Lost returns 2")
+    out.append("clientio teardown wrong-acknowledgement Malformed")
     out.append("clientio poisoned finish Lost")
     out.append("clientio poisoned abort ok")
     out.append("clientio ok every-request-is-bounded-and-every-answer-is-checked")
