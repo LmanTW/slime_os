@@ -265,8 +265,8 @@ def all_controls() -> int:
 
 # What the admitted item fixes, held here as well so the gate stays correct after the item is completed and
 # retired to .tasks/terminal. Both counts are exact.
-PINNED_CASES = 68
-PINNED_CONTROLS = 146
+PINNED_CASES = 72
+PINNED_CONTROLS = 154
 ADMISSION = "slime-zenoh-service-client-io-"
 
 
