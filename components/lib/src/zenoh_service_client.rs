@@ -321,6 +321,8 @@ impl<'a> ClientIo<'a> {
                         count: reply.length,
                     }
                 }
+                // `transact` already refuses a completion that moved more than the request's capacity, so a length
+                // over `out` cannot get here. The check stays so this match does not depend on that.
                 wire::ITEM_SAMPLE
                     if reply.length as usize <= out.len()
                         && usize::from(reply.row) < self.rows
