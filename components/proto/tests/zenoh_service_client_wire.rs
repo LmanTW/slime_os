@@ -5,8 +5,8 @@
 //! requires these lines to equal them. The values below are the judge's: every field holds a distinct nonzero pattern.
 
 use slime_proto::zenoh_service_client_wire::{
-    COMPLETION_LEN, LOAN_LEN, REQUEST_LEN, SAMPLE_HEADER_LEN, WireSampleHeader, WireServiceCompletion,
-    WireServiceLoan, WireServiceRequest,
+    COMPLETION_LEN, LOAN_LEN, REQUEST_LEN, SAMPLE_HEADER_LEN, WireSampleHeader,
+    WireServiceCompletion, WireServiceLoan, WireServiceRequest,
 };
 
 const MAGIC: u32 = 0x4356_535a;
@@ -20,7 +20,9 @@ fn line(text: &str) {
 }
 
 fn bytes(from: u8, count: usize) -> Vec<u8> {
-    (0..count).map(|index| from.wrapping_add(index as u8)).collect()
+    (0..count)
+        .map(|index| from.wrapping_add(index as u8))
+        .collect()
 }
 
 #[test]
@@ -74,13 +76,21 @@ fn every_record_encodes_to_the_layout_and_decodes_back() {
         line(&format!("encode {name} {}", hex(bytes)));
     }
     assert_eq!(
-        [encoded[0].1.len(), encoded[1].1.len(), encoded[2].1.len(), encoded[3].1.len()],
+        [
+            encoded[0].1.len(),
+            encoded[1].1.len(),
+            encoded[2].1.len(),
+            encoded[3].1.len()
+        ],
         [REQUEST_LEN, COMPLETION_LEN, SAMPLE_HEADER_LEN, LOAN_LEN]
     );
 
     assert_eq!(WireServiceRequest::decode(&encoded[0].1), Some(request));
     line("roundtrip request ok");
-    assert_eq!(WireServiceCompletion::decode(&encoded[1].1), Some(completion));
+    assert_eq!(
+        WireServiceCompletion::decode(&encoded[1].1),
+        Some(completion)
+    );
     line("roundtrip completion ok");
     assert_eq!(WireSampleHeader::decode(&encoded[2].1), Some(header));
     line("roundtrip header ok");
