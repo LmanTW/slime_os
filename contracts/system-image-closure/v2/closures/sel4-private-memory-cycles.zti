@@ -162,7 +162,7 @@
       artifact = {
         path = "just";
         kind = "tree";
-        identity = "e60cd053944b71f9fbb32d7c7f5fd489fd9896f6aa3b0cd517c23b7c6f8aaee5";
+        identity = "4501efe36d2ec4079f9c88a8326e964355ee874e879b147e6b5d5e2348aa4e30";
       };
     };
     {

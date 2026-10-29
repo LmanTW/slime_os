@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-pwm";
-  imageClosureIdentity = "1a81d66da5b085fde7c3e1a053845c011f4aad815f6ada3b2b8245c3ed783817";
+  imageClosureIdentity = "7d9107ddb7e65cbeb9276f90abb1a597fed424922d1a5952d9ff22aa92291924";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

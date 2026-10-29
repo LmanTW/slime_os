@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-powerbox";
-  imageClosureIdentity = "f6dca834551ad98c313145431033b2840319c651d17d2eddded7528ab09d6df5";
+  imageClosureIdentity = "0b97cdfb96ea156097b241c3bd539822f6931253914269771f79f4416188f843";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

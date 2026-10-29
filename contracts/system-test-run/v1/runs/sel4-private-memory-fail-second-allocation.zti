@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-private-memory-fail-second-allocation";
-  imageClosureIdentity = "06597d17313c7e4ff3ea432c9e3a353900db3a64a59cc9410f4c74246f92708b";
+  imageClosureIdentity = "3e6662282c65606a163fea9defdf614d2f1221795722e2d1c2b326baf988d7fd";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];
