@@ -586,4 +586,158 @@ def transcript_controls() -> int:
 
 def all_controls() -> int:
     distinct_controls()
-    return schema_controls() + input_controls() + table_controls() + alphabet_controls() + encoder_controls() + transcript_controls()
+    return schema_controls() + input_controls() + table_controls() + alphabet_controls() + encoder_controls() + transcript_controls() + generated_controls() + export_controls()
+
+
+# The generated file is the renderer's output, byte for byte, so no offset is written by hand.
+def check_generated_text(text: str, name: str) -> None:
+    expected = render_bindings()
+    if text != expected:
+        seen, wanted = text.splitlines(keepends=True), expected.splitlines(keepends=True)
+        for number in range(max(len(seen), len(wanted))):
+            have = seen[number] if number < len(seen) else ""
+            want = wanted[number] if number < len(wanted) else ""
+            if have != want:
+                raise TableExamError(f"grants table: {name} differs from the renderer's output at line {number + 1}: has {have.rstrip()[:50]!r}, wants {want.rstrip()[:50]!r}")
+        raise TableExamError(f"grants table: {name} differs from the renderer's output")
+
+
+def check_generated() -> None:
+    if not GENERATED.is_file():
+        raise TableExamError(f"{GENERATED.relative_to(ROOT)} does not exist; the grants table has not landed, run `just zenoh_service_grants_table_gen`")
+    try:
+        text = GENERATED.read_bytes().decode("utf-8")
+    except UnicodeDecodeError as error:
+        raise TableExamError(f"{GENERATED.name} is not UTF-8 text: {error.reason}") from error
+    check_generated_text(text, GENERATED.name)
+
+
+def generated_controls() -> int:
+    """A generated file that differs from the renderer's output by one edit is refused."""
+    honest = render_bindings()
+    edits = (
+        ("an offset moved", honest.replace("OFF_ENTRY_KEY: usize = 36", "OFF_ENTRY_KEY: usize = 35", 1)),
+        ("a length changed", honest.replace("ENTRY_LEN: usize = 168", "ENTRY_LEN: usize = 169", 1)),
+        ("the row bound raised", honest.replace("MAX_ROWS: usize = 65535", "MAX_ROWS: usize = 65536", 1)),
+        ("the key bound raised", honest.replace("MAX_KEY_BYTES: usize = 129", "MAX_KEY_BYTES: usize = 130", 1)),
+        ("the magic changed", honest.replace("0x53, 0x4c", "0x54, 0x4c", 1)),
+        ("a field type narrowed", honest.replace("pub key_len: u16", "pub key_len: u8", 1)),
+        ("a decode length check dropped", honest.replace("if buf.len() < ENTRY_LEN {", "if false {", 1)),
+        ("an encode statement dropped", honest.replace("        buf[OFF_ENTRY_RIGHTS] = self.rights;\n", "", 1)),
+        ("the header comment removed", honest.replace("// @generated", "// generated", 1)),
+        ("a trailing newline removed", honest.rstrip("\n")),
+        ("a line added", honest + "// extra\n"),
+        ("an empty file", ""),
+    )
+    refused = 0
+    for label, text in edits:
+        if text == honest:
+            raise TableExamError(f"control: {label} did not change the file")
+        try:
+            check_generated_text(text, "the file")
+        except TableExamError:
+            refused += 1
+            continue
+        raise TableExamError(f"control: the generated-file check accepted {label}")
+    return refused
+
+
+# The product crate exports the decoder and the wire records. The Rust test could compile either by path, which passes
+# without the export, so the exports are read as text, and the test must reach the decoder through the crate.
+PROTO_LIB = ROOT / "components" / "proto" / "src" / "lib.rs"
+TABLE_TEST = ROOT / "components" / "proto" / "tests" / "zenoh_service_grants_table.rs"
+EXPORT_MODS = ("pub mod zenoh_service_grants_table;", "pub mod zenoh_service_grants_table_wire;")
+TEST_IMPORT = "use slime_proto::zenoh_service_grants_table::{Row, Table};"
+
+
+def check_export_text(text: str) -> None:
+    lines = text.splitlines()
+    _need(not wire._block_comment(text), "grants table: lib.rs holds a block comment, which could hide an export")
+    for mod in EXPORT_MODS:
+        at = [index for index, line in enumerate(lines) if line == mod]
+        _need(len(at) == 1, f"grants table: lib.rs holds {len(at)} lines `{mod}`, the export needs exactly one")
+        _need(at[0] >= 1 and not lines[at[0] - 1].lstrip().startswith("#["), f"grants table: an attribute stands directly above `{mod}`")
+    wrappers = [line for line in lines if re.match(r"^(pub(\([a-z]+\))? )?mod \w+ *\{", line)]
+    _need(not wrappers, f"grants table: lib.rs opens an inline module at the top level: {wrappers[:1]}")
+
+
+def check_test_text(text: str) -> None:
+    _need(not wire._block_comment(text), "grants table: the test holds a block comment, which could hide its import")
+    lines = text.splitlines()
+    _need(sum(1 for line in lines if line == TEST_IMPORT) == 1, f"grants table: the test needs exactly one line `{TEST_IMPORT}`")
+    _need(not any(re.match(r"^\s*#\[path\b", line) for line in lines), "grants table: the test includes a source file by path")
+    _need(not any(re.match(r"^\s*(pub )?mod \w+;", line) for line in lines), "grants table: the test declares a module from a file")
+    _need("SLIME_GRANTS_TABLES" in text, "grants table: the test does not read the tables the slice writes")
+
+
+def check_exports() -> None:
+    for path, check in ((PROTO_LIB, check_export_text), (TABLE_TEST, check_test_text)):
+        _need(path.is_file(), f"grants table: {path.relative_to(ROOT)} does not exist")
+        check(path.read_text(encoding="utf-8"))
+
+
+_HONEST_LIB = "\n".join(["#![no_std]", "", "pub mod syscall_abi;", EXPORT_MODS[0], EXPORT_MODS[1], "pub mod zenoh_service_grants;", ""])
+_HONEST_TEST = "\n".join([TEST_IMPORT, "", "fn tables() { let _ = std::env::var(\"SLIME_GRANTS_TABLES\"); }", ""])
+
+
+def export_controls() -> int:
+    check_export_text(_HONEST_LIB)
+    check_test_text(_HONEST_TEST)
+    lib_edits = []
+    for mod in EXPORT_MODS:
+        short = mod.split()[-1].rstrip(";")
+        lib_edits += [
+            (f"{short} removed", _HONEST_LIB.replace(mod + "\n", "")),
+            (f"{short} commented out", _HONEST_LIB.replace(mod, "// " + mod)),
+            (f"{short} in a block comment", _HONEST_LIB.replace(mod, "/* " + mod + " */")),
+            (f"{short} under a cfg attribute", _HONEST_LIB.replace(mod, "#[cfg(test)]\n" + mod)),
+            (f"{short} under a never-true attribute", _HONEST_LIB.replace(mod, "#[cfg(any())]\n" + mod)),
+            (f"{short} indented", _HONEST_LIB.replace(mod, "    " + mod)),
+            (f"{short} in an inline module", _HONEST_LIB.replace(mod, "mod hidden {\n" + mod + "\n}")),
+            (f"{short} made private", _HONEST_LIB.replace(mod, mod.replace("pub ", ""))),
+            (f"{short} renamed", _HONEST_LIB.replace(mod, mod.replace(";", "s;"))),
+            (f"{short} twice", _HONEST_LIB.replace(mod, mod + "\n" + mod)),
+        ]
+    lib_edits.append(("an empty lib.rs", ""))
+    test_edits = [
+        ("the import removed", _HONEST_TEST.replace(TEST_IMPORT, "use std::fmt::{Debug};")),
+        ("the decoder included by path", '#[path = "../src/zenoh_service_grants_table.rs"]\nmod by_path;\n' + _HONEST_TEST),
+        ("a path attribute beside the import", '    #[path = "x.rs"]\n' + _HONEST_TEST),
+        ("a module declared from a file", "mod decoder;\n" + _HONEST_TEST),
+        ("the import in a block comment", _HONEST_TEST.replace(TEST_IMPORT, "/* " + TEST_IMPORT + " */")),
+        ("the import twice", _HONEST_TEST.replace(TEST_IMPORT, TEST_IMPORT + "\n" + TEST_IMPORT)),
+        ("the tables file not read", _HONEST_TEST.replace("SLIME_GRANTS_TABLES", "OTHER")),
+        ("an empty test", ""),
+    ]
+    refused = 0
+    for edits, honest, check in ((lib_edits, _HONEST_LIB, check_export_text), (test_edits, _HONEST_TEST, check_test_text)):
+        for label, text in edits:
+            if text == honest:
+                raise TableExamError(f"control: {label} did not change the file")
+            try:
+                check(text)
+            except TableExamError:
+                refused += 1
+                continue
+            raise TableExamError(f"control: the grants table export check accepted {label}")
+    return refused
+
+
+# What the admitted item fixes, held here as well so the gate stays correct after the item is completed and retired to
+# .tasks/terminal. Both counts are exact.
+PINNED_CASES = 36
+PINNED_CONTROLS = 330
+ADMISSION = "slime-zenoh-service-grants-table-"
+
+
+def item_pins() -> tuple[int, int]:
+    """The case count and the control count the admitted item fixes, read from its stored body, or (0, 0)."""
+    for path in sorted((ROOT / ".tasks" / "items").glob("*.md")):
+        text = path.read_text(encoding="utf-8")
+        if "zenoh_service_grants_table_check" not in text or ADMISSION not in text or re.search(r"^state: cancelled$", text, re.M):
+            continue
+        found = re.search(r'id = "all-cases-observed";.*?intValue = (\d+);', text, re.S)
+        controls = re.search(r'id = "exactly-\d+-controls";.*?observation = "negativeControlsRefused";.*?intValue = (\d+);', text, re.S)
+        if found and controls:
+            return int(found.group(1)), int(controls.group(1))
+    return 0, 0
