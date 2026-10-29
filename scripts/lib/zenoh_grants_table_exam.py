@@ -253,6 +253,21 @@ def _row_at(index: int, field_offset: int) -> int:
     return 32 + index * 168 + field_offset
 
 
+def _header(data: bytes, count: int, total: int) -> bytes:
+    """The honest header with a new row count and total length. The rows that follow are the caller's."""
+    return data[:24] + count.to_bytes(4, "little") + total.to_bytes(4, "little")
+
+
+def _zero_name(data: bytes) -> bytes:
+    """The first row's name made empty: its length is zero and its bytes are zero, so only the length guard refuses it."""
+    return data[: _row_at(0, 0)] + bytes(33) + data[_row_at(0, 33) :]
+
+
+def _zero_key(data: bytes) -> bytes:
+    """The first row's key made empty: its length is zero and its bytes are zero."""
+    return data[: _row_at(0, 34)] + bytes(2) + bytes(129) + data[_row_at(0, 165) :]
+
+
 CORRUPTIONS = (
     ("a table shorter than its header", lambda data: data[:31]),
     ("a table with a byte missing", lambda data: data[:-1]),
@@ -268,6 +283,10 @@ CORRUPTIONS = (
     ("a name length of zero", _flip(_row_at(0, 32), 0)),
     ("a name length of 33", _flip(_row_at(0, 32), 33)),
     ("a nonzero byte after the name", _flip(_row_at(0, 31), 1)),
+    ("a table of no rows with a matching length", lambda data: _header(data, count=0, total=32) + b""),
+    ("a table whose header claims 65536 rows", lambda data: _header(data, count=65536, total=32 + 65536 * 168) + data[32:]),
+    ("a name of length zero whose bytes are all zero", lambda data: _zero_name(data)),
+    ("a key of length zero whose bytes are all zero", lambda data: _zero_key(data)),
     ("a rights field of zero", _flip(_row_at(0, 33), 0)),
     ("a rights field with an unknown bit", _flip(_row_at(0, 33), 5)),
     ("a key length of zero", lambda data: data[: _row_at(0, 34)] + bytes(2) + data[_row_at(0, 36) :]),
@@ -725,8 +744,8 @@ def export_controls() -> int:
 
 # What the admitted item fixes, held here as well so the gate stays correct after the item is completed and retired to
 # .tasks/terminal. Both counts are exact.
-PINNED_CASES = 36
-PINNED_CONTROLS = 330
+PINNED_CASES = 40
+PINNED_CONTROLS = 354
 ADMISSION = "slime-zenoh-service-grants-table-"
 
 
