@@ -1834,7 +1834,7 @@ mod tests {
             assert_eq!(failure, Some(error), "{name}");
             let sent = slime_rt::test_sent();
             abort_line(&std::format!(
-                "failed-attach {name} {:?} sent {} returns-at-send {} unread-at-send {} returns {} slots {} imports {} unread {} abort-request {}",
+                "failed-attach {name} {:?} sent {} returns-at-send {} unread-at-send {} returns {} slots {} imports {} provision-unread {} unread {} abort-request {}",
                 failure.unwrap(),
                 ops(&sent),
                 csv(slime_rt::test_returns_at_send()),
@@ -1842,6 +1842,7 @@ mod tests {
                 slime_rt::test_returns(),
                 slots(slime_rt::test_returned_slots()),
                 slime_rt::test_imports(),
+                slime_rt::test_provision_pending(),
                 slime_rt::test_control_pending(),
                 sent.get(1)
                     .map_or_else(|| "none".into(), |bytes| hex(bytes))

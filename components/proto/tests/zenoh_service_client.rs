@@ -71,6 +71,10 @@ pub fn test_returned_slots() -> Vec<u32> {
 pub fn test_pending_at_send() -> Vec<usize> {
     PENDING_AT_SEND.with(|pending| pending.borrow().clone())
 }
+/// How many scripted provisioning loans the adapter left unread.
+pub fn test_provision_pending() -> usize {
+    PROVISION.with(|queue| queue.borrow().len())
+}
 /// How many scripted control answers the adapter left unread.
 pub fn test_control_pending() -> usize {
     CONTROL.with(|queue| queue.borrow().len())
