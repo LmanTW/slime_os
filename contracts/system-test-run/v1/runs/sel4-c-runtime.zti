@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-c-runtime";
-  imageClosureIdentity = "0ed0bf9c538ed15cbae117e1553563e2b05fc7b86a51144d6846d1080b796026";
+  imageClosureIdentity = "3f6d39767fc104b1949cf1cab1fe80f230eca0988eb48b5e6289d00c623913d2";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

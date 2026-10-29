@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-zenoh";
-  imageClosureIdentity = "0da11c0660eaed02f74cab3a9cff5e4a7cc52f5fcec3d0129cbbc567c3258b7b";
+  imageClosureIdentity = "2a12a75a8f8751918ecd51573cb70c4bc0f61f883c04f624945003d279174391";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

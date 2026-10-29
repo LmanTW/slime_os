@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-entropy";
-  imageClosureIdentity = "ab57433f9b92353be8636520d8edb7d8d4dcbfa5a3646eff7cfbb63b321d8a94";
+  imageClosureIdentity = "e9431f792a2a0547d0e2354daca538f0407eb9588a5e552db96738b7cb55b55a";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

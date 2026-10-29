@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-traffic";
-  imageClosureIdentity = "802c10438ed6691a5439c1df720822abc5d3a5027ecad52e079471563c9ec27a";
+  imageClosureIdentity = "e774a4351087934726cb2c0e35a7ab2dc513e0a89e6cd7c48daca55ed249cd23";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];
