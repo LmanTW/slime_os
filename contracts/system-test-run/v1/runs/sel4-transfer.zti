@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-transfer";
-  imageClosureIdentity = "b0bc65b51c0fd2587bdc9590a68e67e6ec80c71cc53fd4475c292089b79a3f30";
+  imageClosureIdentity = "e622ab8a3efb5449899afff5bf859474291c08efd235ce6a2881db7758b088d0";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [
