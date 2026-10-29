@@ -468,10 +468,10 @@ def tables() -> list[tuple[str, bytes, list[dict[str, object]] | None]]:
     """Every table the Rust test decodes: its name, its bytes and the rows it must decode to, or None to be refused."""
     out: list[tuple[str, bytes, list[dict[str, object]] | None]] = []
     for name, rows in HONEST:
-        out.append((f"honest {name.replace(' ', '-')}", table.encode(rows), table.canonical(rows)))
+        out.append((f"honest-{name.replace(' ', '-')}", table.encode(rows), table.canonical(rows)))
     honest = table.encode(HONEST_TABLE_ROWS)
     for label, corrupt in CORRUPTIONS:
-        out.append((f"corrupt {label.replace(' ', '-')}", corrupt(honest), None))
+        out.append((f"corrupt-{label.replace(' ', '-')}", corrupt(honest), None))
     return out
 
 
@@ -501,7 +501,7 @@ def good_lines() -> list[str]:
 def input_file_text() -> str:
     """What the Rust test reads: one table a line, its name and its bytes in hex. The bytes come from here and not from
     the Rust, so the decoder under test never judges bytes it wrote."""
-    return "".join(f"{name.replace(' ', '-')} {data.hex()}\n" for name, data, _rows in tables())
+    return "".join(f"{name} {data.hex()}\n" for name, data, _rows in tables())
 
 
 def judge(lines: list[str]) -> tuple[int, int]:
@@ -554,8 +554,8 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
             changed = _change_field(line, position)
             out.append((f"line {index + 1} field {position + 1} changed", [*good[:index], changed, *good[index + 1 :]]))
     # A wrong decoder, by name: accepts a corrupted table, refuses an honest one, or reads rows wrongly.
-    corrupt = next(i for i, line in enumerate(good) if " corrupt " in line and line.endswith(" refused"))
-    honest = next(i for i, line in enumerate(good) if " honest " in line)
+    corrupt = next(i for i, line in enumerate(good) if " corrupt-" in line and line.endswith(" refused"))
+    honest = next(i for i, line in enumerate(good) if " honest-" in line)
     out.append(("a corrupted table accepted", [*good[:corrupt], good[corrupt].rsplit(" ", 1)[0] + " rows 1 pub:0/slime_demo/extra/second:p-", *good[corrupt + 1 :]]))
     out.append(("an honest table refused", [*good[:honest], good[honest].split(" rows ")[0] + " refused", *good[honest + 1 :]]))
     out.append(("an honest table read with the rights swapped", [*good[:honest], good[honest].replace(":p-", ":-s"), *good[honest + 1 :]]))
