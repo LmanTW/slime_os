@@ -1760,14 +1760,14 @@ mod tests {
                 ClientError::Malformed,
             ),
             (
-                "abort-never-acknowledged",
+                "abort-not-acknowledged",
                 both(),
                 std::vec![ack(wire::OP_ATTACH)],
                 false,
                 ClientError::Malformed,
             ),
             (
-                "wrong-acknowledgement",
+                "abort-wrongly-acknowledged",
                 both(),
                 std::vec![ack(wire::OP_ATTACH), ack(wire::OP_DETACH)],
                 false,
@@ -1807,7 +1807,6 @@ mod tests {
                 .collect::<std::vec::Vec<_>>()
                 .join(",")
         };
-        let mut abort_request = std::vec::Vec::new();
         for (name, loans, answers, formatted, error) in cases {
             let (ring, data) = (if formatted { formatted_ring() } else { page() }, page());
             slime_rt::test_script(answers, loans);
@@ -1816,22 +1815,20 @@ mod tests {
             let failure = result.err();
             assert_eq!(failure, Some(error), "{name}");
             let sent = slime_rt::test_sent();
-            if let Some(bytes) = sent.get(1) {
-                abort_request = bytes.clone();
-            }
             line(&std::format!(
-                "failed-attach {name} {:?} sent {} returns-at-send {} unread-at-send {} returns {} unread {}",
+                "failed-attach {name} {:?} sent {} returns-at-send {} unread-at-send {} returns {} unread {} abort-request {}",
                 failure.unwrap(),
                 ops(&sent),
                 csv(slime_rt::test_returns_at_send()),
                 csv(slime_rt::test_pending_at_send()),
                 slime_rt::test_returns(),
-                slime_rt::test_control_pending()
+                slime_rt::test_control_pending(),
+                sent.get(1)
+                    .map_or_else(|| "none".into(), |bytes| hex(bytes))
             ));
             release(ring);
             release(data);
         }
-        line(&std::format!("abort-request {}", hex(&abort_request)));
     }
 
     #[test]
