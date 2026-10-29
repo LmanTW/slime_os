@@ -1812,6 +1812,19 @@ mod tests {
                 .collect::<std::vec::Vec<_>>()
                 .join(",")
         };
+        // Sorted, so the print does not fix the order of the two returns. A slot returned twice shows twice.
+        let slots = |mut returned: std::vec::Vec<u32>| {
+            returned.sort_unstable();
+            if returned.is_empty() {
+                "none".into()
+            } else {
+                returned
+                    .iter()
+                    .map(std::string::ToString::to_string)
+                    .collect::<std::vec::Vec<_>>()
+                    .join(",")
+            }
+        };
         for (name, loans, answers, formatted, error) in cases {
             let (ring, data) = (if formatted { formatted_ring() } else { page() }, page());
             slime_rt::test_script(answers, loans);
@@ -1821,12 +1834,13 @@ mod tests {
             assert_eq!(failure, Some(error), "{name}");
             let sent = slime_rt::test_sent();
             abort_line(&std::format!(
-                "failed-attach {name} {:?} sent {} returns-at-send {} unread-at-send {} returns {} unread {} abort-request {}",
+                "failed-attach {name} {:?} sent {} returns-at-send {} unread-at-send {} returns {} slots {} unread {} abort-request {}",
                 failure.unwrap(),
                 ops(&sent),
                 csv(slime_rt::test_returns_at_send()),
                 csv(slime_rt::test_pending_at_send()),
                 slime_rt::test_returns(),
+                slots(slime_rt::test_returned_slots()),
                 slime_rt::test_control_pending(),
                 sent.get(1)
                     .map_or_else(|| "none".into(), |bytes| hex(bytes))
