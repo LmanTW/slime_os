@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-io-tcp-options";
-  imageClosureIdentity = "dc7ea6ed2eacee4053ddf31c4582336e27f7b0dd580d411a254f06c0a5ffb0ac";
+  imageClosureIdentity = "ef375a403ce5bf7305db8188ed817ef98f86328fd7693f8ad7322e082b26b7e3";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

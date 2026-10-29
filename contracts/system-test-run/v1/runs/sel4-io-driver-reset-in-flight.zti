@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-io-driver-reset-in-flight";
-  imageClosureIdentity = "e2c5304380eda56afc59f996a7ace66ad251f846d81cba99ffd26af8109226e2";
+  imageClosureIdentity = "51eaa84927f227990516886d1bc7a500431c04b9430a2320850c436246714c0b";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];
