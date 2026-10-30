@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-io-tcp-impairment";
-  imageClosureIdentity = "a2a901b760fb93d81c1f002440cee6cc38e366b62994d94604fc7e33bd8405ef";
+  imageClosureIdentity = "0766c0d0a8fc668cea32627ef1547fa04b06a2280f277136cce3ae6d6e0a448b";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

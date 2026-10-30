@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-wait-set";
-  imageClosureIdentity = "e7db04526ed061dc73ca2ba07448a28cf8a7f00a2453a7b1769dc82f7401db11";
+  imageClosureIdentity = "91431ceba6e8fd73fd46018b293a7222bd2a7692f251122f48d37cc0dc05330f";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

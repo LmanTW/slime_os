@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-rollback";
-  imageClosureIdentity = "d7f4168f6b0cf75996a4c2b809895d1d176037cc2c2b43ced2537353f95a6898";
+  imageClosureIdentity = "21f32fd415a895bea39705490e9760276e58df8976b4ca5a2c6de7298cf15432";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [

@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-io-lifetime";
-  imageClosureIdentity = "f2aeda00fd44a9bcfb65e01bfcde7f216922680daf0ca075f9886728f5c3e0de";
+  imageClosureIdentity = "22eda499b10c9785e77293f667cf94b4d1691c3a65977155f36eb8e5a5970c6a";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-private-memory-cycles";
-  imageClosureIdentity = "fcb3a00d16354e4d64b70504812b46de26af1c4bbefcf47267b71913f9ed51db";
+  imageClosureIdentity = "c1589d7602dee5bc9230797443248c0a1dea7961ed0769bcf7bf9fdc6dd1fefb";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

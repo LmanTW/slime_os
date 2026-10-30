@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-io-service-fault-in-flight";
-  imageClosureIdentity = "2c7024a97ca2f2c03c002c5c89cc608cab6d15c785c9587c7eaa45638ceff0c2";
+  imageClosureIdentity = "756c9fbc73212549935ddaa18d1c17b4c73353aae915768c17d430d3feb88e05";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];

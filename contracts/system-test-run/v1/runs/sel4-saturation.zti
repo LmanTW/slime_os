@@ -1,7 +1,7 @@
 {
   formatVersion = 1;
   name = "sel4-saturation";
-  imageClosureIdentity = "db457df1e11211315ea41b7bc8ba95a765f3b943afcf9447f2ca5c606bdb4b11";
+  imageClosureIdentity = "d46481778d3601a36ec0f4adad568c7ecbf3ebc08e8fb6bfcf93a329e3866129";
   executionKind = "emulator";
   executionProfile = "qemu-arm-virt";
   disks = [];
