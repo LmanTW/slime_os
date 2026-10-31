@@ -108,8 +108,11 @@ def controls(system=None) -> tuple[int, int]:
     valid.spec["zenohGrants"] = copy.deepcopy(rows)
     valid.spec["zenohGrantsObject"] = True
     valid_names = set(instance_names(valid.spec))
-    validate_authority_sections(valid.spec, valid_names)
-    derived = derive_manifest(valid)
+    try:
+        validate_authority_sections(valid.spec, valid_names)
+        derived = derive_manifest(valid)
+    except SystemSpecError as error:
+        fail(f"the system spec refused a valid spec with grants: {error}")
     if derived.get("zenohGrants") != rows:
         fail("a valid spec's grants did not reach the derived manifest as declared")
     positive += 1
