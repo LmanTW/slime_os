@@ -100,6 +100,26 @@ def controls(system=None) -> tuple[int, int]:
             fail(f"zenoh grants builder accepted {label}")
         refused += 1
 
+    # A valid spec. The reader instance is added to the spec in memory, the grants are set, and the manifest the spec
+    # derives must hold the spec's rows and encode to the table those rows give. Without this a derivation that dropped
+    # every row would pass, because every case below it stops before the builder or hands it an empty list.
+    valid = copy.deepcopy(system)
+    valid.spec["instances"] = [*valid.spec["instances"], {"name": BUILDER.ZENOH_GRANTS_READER_INSTANCE, "executable": "init"}]
+    valid.spec["zenohGrants"] = copy.deepcopy(rows)
+    valid.spec["zenohGrantsObject"] = True
+    valid_names = set(instance_names(valid.spec))
+    validate_authority_sections(valid.spec, valid_names)
+    derived = derive_manifest(valid)
+    if derived.get("zenohGrants") != rows:
+        fail("a valid spec's grants did not reach the derived manifest as declared")
+    positive += 1
+    if BUILDER.build_zenoh_grants_table(derived) != zenoh_grants_table.encode(rows):
+        fail("the table built from a valid spec's derived manifest differs from the encoder's bytes for its rows")
+    positive += 1
+    if not any(entry["id"] == "zenoh-grants" for entry in derived["objects"]):
+        fail("a valid spec's derived manifest has no zenoh-grants object")
+    positive += 1
+
     # Spec admission: the same builder runs on the spec, and the spec's own checks run first.
     names = set(instance_names(system.spec)) | {BUILDER.ZENOH_GRANTS_READER_INSTANCE}
     for label, mutate, reason in (

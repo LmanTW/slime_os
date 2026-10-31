@@ -2143,12 +2143,12 @@ def client_abort_main(controls_only: bool) -> int:
     return 0
 
 
-GRANTS_BUILDER_CASES = 4
+GRANTS_BUILDER_CASES = 7
 GRANTS_BUILDER_CONTROLS = 14
 
 
 def grants_builder_main(controls_only: bool) -> int:
-    """The generation builder's grants table: four checks that it emits the right bytes, and fourteen refusals. The exam
+    """The generation builder's grants table: seven checks that it emits the right bytes, and fourteen refusals. The exam
     exits through `SystemExit` at the first thing that does not hold, so a run that returns has passed every check."""
     try:
         positive, refusals = zenoh_grants_builder_exam.controls()
