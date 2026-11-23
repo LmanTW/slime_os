@@ -256,6 +256,9 @@ fn bounded(frame: &crate::zenoh_profile0::Frame<'_>) {
             | Network::UndeclareSubscriberById { .. }
             | Network::Oam
             | Network::DeclareFinal => {}
+            Network::DeclareToken { .. }
+            | Network::UndeclareToken { .. }
+            | Network::Interest { .. } => unreachable!("a decoder that admits no liveliness never returns one"),
         }
     }
 }

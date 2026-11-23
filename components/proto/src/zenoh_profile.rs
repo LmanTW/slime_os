@@ -31,6 +31,10 @@ pub const ID_DECLARE_KEYEXPR: u32 = 0;
 pub const ID_DECLARE_SUBSCRIBER: u32 = 2;
 pub const ID_UNDECLARE_SUBSCRIBER: u32 = 3;
 pub const ID_DECLARE_FINAL: u32 = 26;
+pub const ID_DECLARE_TOKEN: u32 = 6;
+pub const ID_UNDECLARE_TOKEN: u32 = 7;
+pub const ID_INTEREST: u32 = 25;
+pub const INTEREST_TOKENS: u32 = 8;
 pub const ID_PUT: u32 = 1;
 
 pub const FLAG_BIT5: u32 = 32;
@@ -40,6 +44,7 @@ pub const EXT_WIRE_EXPR: u32 = 95;
 pub const EXT_ATTACHMENT: u32 = 67;
 pub const EXT_QOS_UNIT: u32 = 1;
 pub const EXT_QOS_NETWORK: u32 = 33;
+pub const QOS_NETWORK_DECLARE: u32 = 8;
 
 pub const CLOSE_GENERIC: u32 = 0;
 pub const CLOSE_UNSUPPORTED: u32 = 1;

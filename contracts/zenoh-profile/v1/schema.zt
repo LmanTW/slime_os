@@ -29,8 +29,8 @@ formatVersion :: Int = 1;
 -- proposed version answers CLOSE; there is no downgrade.
 protocolVersion :: Int = 9;
 
--- Peer is the only admitted role: Router and Client are refused, and 0b11 is
--- reserved on the wire.
+-- Peer is the default role. Client is admitted only where a configuration says so (a client's INIT_SYN
+-- to a listener that admits clients). Router is always refused, and 0b11 is reserved on the wire.
 whatamiRouter :: Int = 0;
 whatamiPeer :: Int = 1;
 whatamiClient :: Int = 2;
@@ -76,6 +76,12 @@ idDeclareSubscriber :: Int = 2;
 idUndeclareSubscriber :: Int = 3;
 -- DeclareFinal rides in a DECLARE whose interest flag is set; it is accepted and ignored.
 idDeclareFinal :: Int = 26;
+-- Liveliness: a token is declared and undeclared like a subscriber, and an INTEREST asks the peer for the
+-- tokens it holds. Only an INTEREST whose options are exactly `interestTokens` is admitted.
+idDeclareToken :: Int = 6;
+idUndeclareToken :: Int = 7;
+idInterest :: Int = 25;
+interestTokens :: Int = 8;
 -- The data sub-message inside a PUSH.
 idPut :: Int = 1;
 
@@ -102,6 +108,9 @@ extAttachment :: Int = 67;
 -- wraps a DeclareKeyExpr or DeclareSubscriber. Both are id 1, optional, the last in their chain.
 extQosUnit :: Int = 1;
 extQosNetwork :: Int = 33;
+-- The value upstream writes in the network QoS extension of a DECLARE: control priority, blocking
+-- congestion control, no express flag.
+qosNetworkDeclare :: Int = 8;
 
 -- CLOSE reason codes the profile recognises; any other value is malformed.
 closeGeneric :: Int = 0;
@@ -166,6 +175,10 @@ profile ::= {
   idDeclareSubscriber =;
   idUndeclareSubscriber =;
   idDeclareFinal =;
+  idDeclareToken =;
+  idUndeclareToken =;
+  idInterest =;
+  interestTokens =;
   idPut =;
   flagBit5 =;
   flagBit6 =;
@@ -174,6 +187,7 @@ profile ::= {
   extAttachment =;
   extQosUnit =;
   extQosNetwork =;
+  qosNetworkDeclare =;
   closeGeneric =;
   closeUnsupported =;
   closeInvalid =;

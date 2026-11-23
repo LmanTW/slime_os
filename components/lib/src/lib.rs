@@ -37,6 +37,8 @@ pub mod virtio_mmio;
 pub mod zenoh_link;
 #[cfg(test)]
 mod zenoh_links;
+#[cfg(test)]
+mod zenoh_liveliness;
 pub mod zenoh_node;
 pub mod zenoh_profile0;
 pub mod zenoh_service;

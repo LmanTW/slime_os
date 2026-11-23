@@ -502,6 +502,8 @@ impl<
                 Event::HandshakeComplete => Notice::HandshakeComplete,
                 Event::SubscriberDeclared { id } => Notice::SubscriberDeclared { id },
                 Event::SubscriberUndeclared { id } => Notice::SubscriberUndeclared { id },
+                // Liveliness is read from the session, and the link carries no token notice.
+                Event::TokenDeclared { .. } | Event::TokenUndeclared { .. } => continue,
                 Event::Closed { reason } => Notice::Closed { reason },
                 Event::SampleStored {
                     sequence,

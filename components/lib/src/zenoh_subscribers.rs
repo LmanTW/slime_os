@@ -83,6 +83,7 @@ fn owned(outcome: &Outcome<'_, 4>) -> Vec<Ev> {
         .iter()
         .map(|event| match *event {
             Event::HandshakeComplete => Ev::Handshake,
+            Event::TokenDeclared { .. } | Event::TokenUndeclared { .. } => unreachable!("a session with no token slot raises none"),
             Event::SubscriberDeclared { id } => Ev::Declared(id),
             Event::SampleDelivered { sequence, .. } => Ev::Sample(sequence),
             Event::SubscriberUndeclared { id } => Ev::Undeclared(id),

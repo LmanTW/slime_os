@@ -39,6 +39,12 @@ const ID_OAM: u8 = p::ID_OAM as u8;
 const ID_D_KEYEXPR: u8 = p::ID_DECLARE_KEYEXPR as u8;
 const ID_D_FINAL: u8 = p::ID_DECLARE_FINAL as u8;
 const ID_D_SUBSCRIBER: u8 = p::ID_DECLARE_SUBSCRIBER as u8;
+const ID_D_TOKEN: u8 = p::ID_DECLARE_TOKEN as u8;
+const ID_U_TOKEN: u8 = p::ID_UNDECLARE_TOKEN as u8;
+const ID_INTEREST: u8 = p::ID_INTEREST as u8;
+const INTEREST_TOKENS: u8 = p::INTEREST_TOKENS as u8;
+const INTEREST_MODE_SHIFT: u32 = 5;
+const U_TOKEN_HEADER: u8 = FLAG_Z | ID_U_TOKEN;
 const ID_U_SUBSCRIBER: u8 = p::ID_UNDECLARE_SUBSCRIBER as u8;
 const ID_PUT: u8 = p::ID_PUT as u8;
 const FLAG_BIT5: u8 = p::FLAG_BIT5 as u8;
@@ -83,6 +89,39 @@ pub struct Bounds {
     pub key: usize,
     /// The largest payload of one Put.
     pub payload: usize,
+}
+
+/// What a decoder admits beyond the first release. The default admits neither, so a batch the first
+/// release refused is refused the same way.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Admit {
+    /// An INIT_SYN that names the Client role.
+    pub clients: bool,
+    /// DECLARE_TOKEN, UNDECLARE_TOKEN, an INTEREST for tokens, and the DeclareFinal that closes an answer.
+    pub liveliness: bool,
+}
+
+impl Admit {
+    pub const NONE: Self = Self {
+        clients: false,
+        liveliness: false,
+    };
+}
+
+/// The role a session announces in INIT. Router is never announced and never admitted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WhatAmI {
+    Peer,
+    Client,
+}
+
+/// Which declarations an INTEREST asks for the current ones of, and whether it also asks for later ones.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InterestMode {
+    Final,
+    Current,
+    Future,
+    CurrentFuture,
 }
 
 impl Bounds {
@@ -209,6 +248,17 @@ pub enum Network<'a> {
     Oam,
     /// The end of a declaration sequence; accepted and ignored.
     DeclareFinal,
+    /// A liveliness token. `interest` is the id of the INTEREST it answers, when it answers one.
+    DeclareToken {
+        id: u32,
+        mapping: Mapping,
+        key: &'a str,
+        interest: Option<u32>,
+    },
+    /// A token's undeclaration. `key` is absent in the form that names the token by id alone.
+    UndeclareToken { id: u32, key: Option<&'a str> },
+    /// An INTEREST for tokens, and nothing else.
+    Interest { id: u32, mode: InterestMode },
 }
 
 /// A validated reliable FRAME. Its network messages parse without failing.
@@ -217,6 +267,7 @@ pub struct Frame<'a> {
     pub sn: u32,
     body: &'a [u8],
     bounds: Bounds,
+    admit: Admit,
 }
 
 impl<'a> Frame<'a> {
@@ -224,6 +275,7 @@ impl<'a> Frame<'a> {
         Networks {
             reader: Reader::new(self.body),
             bounds: self.bounds,
+            admit: self.admit,
         }
     }
 }
@@ -232,6 +284,7 @@ impl<'a> Frame<'a> {
 pub struct Networks<'a> {
     reader: Reader<'a>,
     bounds: Bounds,
+    admit: Admit,
 }
 
 impl<'a> Iterator for Networks<'a> {
@@ -243,7 +296,7 @@ impl<'a> Iterator for Networks<'a> {
         }
         // `decode_batch` validated every message, so an error here is unreachable;
         // ending the iteration is the safe answer if it ever were not.
-        match parse_network(&mut self.reader, &self.bounds) {
+        match parse_network(&mut self.reader, &self.bounds, self.admit) {
             Ok(message) => Some(message),
             Err(_) => {
                 self.reader.at = self.reader.data.len();
@@ -257,6 +310,11 @@ impl<'a> Iterator for Networks<'a> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Message<'a> {
     InitSyn {
+        zid: &'a [u8],
+        batch_size: u16,
+    },
+    /// An INIT_SYN that names the Client role. Only a decoder that admits clients returns it.
+    InitSynClient {
         zid: &'a [u8],
         batch_size: u16,
     },
@@ -389,7 +447,7 @@ fn cookie<'a>(reader: &mut Reader<'a>) -> Result<&'a [u8], Refusal> {
     reader.take(length)
 }
 
-fn init<'a>(mut reader: Reader<'a>, header: u8) -> Result<Message<'a>, Refusal> {
+fn init<'a>(mut reader: Reader<'a>, header: u8, admit: Admit) -> Result<Message<'a>, Refusal> {
     // An extension is refused before anything else is read, as it always was, except the QoS unit
     // extension a stock peer puts on an INIT_SYN that states its resolution and batch size.
     if header & FLAG_Z != 0 && (header & FLAG_BIT5 != 0 || header & FLAG_BIT6 == 0) {
@@ -402,8 +460,11 @@ fn init<'a>(mut reader: Reader<'a>, header: u8) -> Result<Message<'a>, Refusal> 
     if packed & PACKED_RESERVED != 0 {
         return Err(Refusal::MalformedMessage);
     }
+    let client = u32::from(packed & 0x03) == p::WHATAMI_CLIENT;
+    // A Client opens a link and never answers one, so only an INIT_SYN may name it, and only where it is admitted.
     match u32::from(packed & 0x03) {
         p::WHATAMI_PEER => {}
+        p::WHATAMI_CLIENT if admit.clients && header & FLAG_BIT5 == 0 => {}
         3 => return Err(Refusal::MalformedMessage),
         _ => return Err(Refusal::UnsupportedWhatami),
     }
@@ -441,7 +502,11 @@ fn init<'a>(mut reader: Reader<'a>, header: u8) -> Result<Message<'a>, Refusal> 
             init_qos_extension(&mut reader)?;
         }
         reader.finish()?;
-        Ok(Message::InitSyn { zid, batch_size })
+        if client {
+            Ok(Message::InitSynClient { zid, batch_size })
+        } else {
+            Ok(Message::InitSyn { zid, batch_size })
+        }
     }
 }
 
@@ -556,11 +621,15 @@ fn declare<'a>(
     reader: &mut Reader<'a>,
     header: u8,
     bounds: &Bounds,
+    admit: Admit,
 ) -> Result<Network<'a>, Refusal> {
     // The interest flag carries an interest id before the declaration. Every declaration with it
     // was refused as an unsupported message; the one a stock peer ends its declarations with, a
     // DeclareFinal, is now accepted and ignored, and anything else with the flag stays that way.
     if header & FLAG_BIT5 != 0 {
+        if admit.liveliness {
+            return declare_answer(reader, header, bounds);
+        }
         return declare_final(reader, header);
     }
     if header & FLAG_BIT6 != 0 {
@@ -649,8 +718,115 @@ fn declare<'a>(
                 key,
             })
         }
+        ID_D_TOKEN if admit.liveliness => declare_token(reader, sub, None, bounds),
+        ID_U_TOKEN if admit.liveliness => undeclare_token(reader, sub, bounds),
         _ => Err(Refusal::UnsupportedMessage),
     }
+}
+
+/// D_TKN: `<id><scope><suffix>` with the sender or receiver mapping. An alias is not a token key.
+fn declare_token<'a>(
+    reader: &mut Reader<'a>,
+    sub: u8,
+    interest: Option<u32>,
+    bounds: &Bounds,
+) -> Result<Network<'a>, Refusal> {
+    if sub & FLAG_Z != 0 {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    let id = reader.leb(p::LEB128_MAX_BITS)?;
+    let mapping = Mapping::from_flag(sub & FLAG_BIT6 != 0);
+    match key_reference(reader, sub & FLAG_BIT5 != 0, bounds)? {
+        KeyRef::Full(key) => Ok(Network::DeclareToken {
+            id,
+            mapping,
+            key,
+            interest,
+        }),
+        KeyRef::Alias(_) => Err(Refusal::UnsupportedMessage),
+    }
+}
+
+/// U_TKN: `<id>` and the wire-expression extension, which upstream writes even when it is null.
+fn undeclare_token<'a>(
+    reader: &mut Reader<'a>,
+    sub: u8,
+    bounds: &Bounds,
+) -> Result<Network<'a>, Refusal> {
+    if sub != U_TOKEN_HEADER {
+        return Err(Refusal::MalformedMessage);
+    }
+    let id = reader.leb(p::LEB128_MAX_BITS)?;
+    if reader.u8()? != EXT_WIRE_EXPR {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    let length = reader.leb(p::LEB128_MAX_BITS)? as usize;
+    if length > WIRE_EXPR_HEADER_BYTES + bounds.key {
+        return Err(Refusal::OverBound);
+    }
+    let mut inner = Reader::new(reader.take(length)?);
+    let flags = inner.u8()?;
+    if flags & !WIRE_EXPR_FLAG_MASK != 0 {
+        return Err(Refusal::MalformedMessage);
+    }
+    if inner.leb(p::LEB128_SHORT_BITS)? != 0 {
+        return Err(Refusal::InvalidKeyexpr);
+    }
+    if flags & WIRE_EXPR_FLAG_NAMED == 0 {
+        if flags != 0 || inner.left() != 0 {
+            return Err(Refusal::InvalidKeyexpr);
+        }
+        return Ok(Network::UndeclareToken { id, key: None });
+    }
+    if inner.left() == 0 {
+        return Err(Refusal::InvalidKeyexpr);
+    }
+    let rest = inner.left();
+    let key = key_expression(inner.take(rest)?)?;
+    Ok(Network::UndeclareToken { id, key: Some(key) })
+}
+
+/// A DECLARE that answers an INTEREST: `<interest id>`, the network QoS extension upstream writes, and
+/// either a DeclareFinal or the declaration of a token.
+fn declare_answer<'a>(
+    reader: &mut Reader<'a>,
+    header: u8,
+    bounds: &Bounds,
+) -> Result<Network<'a>, Refusal> {
+    if header & FLAG_BIT6 != 0 {
+        return Err(Refusal::UnsupportedMessage);
+    }
+    let interest = reader.leb(p::LEB128_MAX_BITS)?;
+    if header & FLAG_Z != 0 {
+        network_qos_extension(reader)?;
+    }
+    let sub = reader.u8()?;
+    match sub & ID_MASK {
+        ID_D_FINAL if sub == ID_D_FINAL => Ok(Network::DeclareFinal),
+        ID_D_FINAL => Err(Refusal::MalformedMessage),
+        ID_D_TOKEN => declare_token(reader, sub, Some(interest), bounds),
+        _ => Err(Refusal::UnsupportedMessage),
+    }
+}
+
+/// An INTEREST for tokens: the mode in bits 5 and 6, the id, and for every mode but Final the one
+/// options byte that asks for tokens and nothing else. A restriction to a key, another kind of
+/// declaration and an extension are not admitted.
+fn interest<'a>(reader: &mut Reader<'a>, header: u8) -> Result<Network<'a>, Refusal> {
+    if header & FLAG_Z != 0 {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    let mode = match (header >> INTEREST_MODE_SHIFT) & 0x03 {
+        0 => InterestMode::Final,
+        1 => InterestMode::Current,
+        2 => InterestMode::Future,
+        _ => InterestMode::CurrentFuture,
+    };
+    let id = reader.leb(p::LEB128_MAX_BITS)?;
+    if mode != InterestMode::Final && reader.u8()? != INTEREST_TOKENS {
+        return Err(Refusal::UnsupportedMessage);
+    }
+    Ok(Network::Interest { id, mode })
 }
 
 /// A DECLARE with the interest flag: `<interest id>` and a DeclareFinal. The DECLARE around a
@@ -745,17 +921,27 @@ fn word(bytes: &[u8], at: usize) -> [u8; 8] {
     out
 }
 
-fn parse_network<'a>(reader: &mut Reader<'a>, bounds: &Bounds) -> Result<Network<'a>, Refusal> {
+fn parse_network<'a>(
+    reader: &mut Reader<'a>,
+    bounds: &Bounds,
+    admit: Admit,
+) -> Result<Network<'a>, Refusal> {
     let header = reader.u8()?;
     match header & ID_MASK {
-        ID_DECLARE => declare(reader, header, bounds),
+        ID_DECLARE => declare(reader, header, bounds, admit),
         ID_PUSH => push(reader, header, bounds),
         ID_OAM => oam(reader, header),
+        ID_INTEREST if admit.liveliness => interest(reader, header),
         _ => Err(Refusal::UnsupportedMessage),
     }
 }
 
-fn frame<'a>(mut reader: Reader<'a>, header: u8, bounds: &Bounds) -> Result<Message<'a>, Refusal> {
+fn frame<'a>(
+    mut reader: Reader<'a>,
+    header: u8,
+    bounds: &Bounds,
+    admit: Admit,
+) -> Result<Message<'a>, Refusal> {
     if header & FLAG_BIT5 == 0 {
         return Err(Refusal::UnsupportedMessage);
     }
@@ -770,12 +956,13 @@ fn frame<'a>(mut reader: Reader<'a>, header: u8, bounds: &Bounds) -> Result<Mess
     let body = Reader::new(&reader.data[reader.at..]);
     let mut check = body;
     while check.left() != 0 {
-        parse_network(&mut check, bounds)?;
+        parse_network(&mut check, bounds, admit)?;
     }
     Ok(Message::Frame(Frame {
         sn,
         body: body.data,
         bounds: *bounds,
+        admit,
     }))
 }
 
@@ -786,6 +973,15 @@ pub fn decode_batch(batch: &[u8]) -> Result<Message<'_>, Refusal> {
 
 /// Decodes one batch body under `bounds`.
 pub fn decode_batch_with<'a>(batch: &'a [u8], bounds: &Bounds) -> Result<Message<'a>, Refusal> {
+    decode_batch_admitting(batch, bounds, Admit::NONE)
+}
+
+/// Decodes one batch body under `bounds`, admitting what `admit` says beyond the first release.
+pub fn decode_batch_admitting<'a>(
+    batch: &'a [u8],
+    bounds: &Bounds,
+    admit: Admit,
+) -> Result<Message<'a>, Refusal> {
     if batch.is_empty() {
         return Err(Refusal::EmptyBatch);
     }
@@ -795,11 +991,11 @@ pub fn decode_batch_with<'a>(batch: &'a [u8], bounds: &Bounds) -> Result<Message
     let mut reader = Reader::new(batch);
     let header = reader.u8()?;
     match header & ID_MASK {
-        ID_INIT => init(reader, header),
+        ID_INIT => init(reader, header, admit),
         ID_OPEN => open(reader, header),
         ID_CLOSE => close(reader, header),
         ID_KEEP_ALIVE => keep_alive(reader, header),
-        ID_FRAME => frame(reader, header, bounds),
+        ID_FRAME => frame(reader, header, bounds, admit),
         _ => Err(Refusal::UnsupportedMessage),
     }
 }

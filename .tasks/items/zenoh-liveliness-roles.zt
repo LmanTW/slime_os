@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a208ef-1ac1-73c3-91bb-2a4315bf72a4" "zenoh-livelines
   "Admit liveliness tokens and the client role in the Zenoh Profile 0 session"
   "The session admits Peer as the only role and has no liveliness. INIT with whatami Router or Client is refused as unsupported-whatami, and DECLARE_TOKEN, UNDECLARE_TOKEN and INTEREST are refused as unsupported-message. rmw_zenoh discovers its graph through liveliness tokens, so no ROS 2 node can see this one, and a node behind a router cannot join as a client. Upstream eclipse-zenoh 1.0.0 defines all three messages in zenoh-protocol (network/declare.rs, network/interest.rs).")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0*";
       "components/lib/src/zenoh_link*";

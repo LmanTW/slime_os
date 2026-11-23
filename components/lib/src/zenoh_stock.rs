@@ -70,6 +70,8 @@ fn class_of(error: SessionError) -> &'static str {
         SessionError::Decode(refusal) => refusal.name(),
         SessionError::SubscriberLimit => "subscriber-limit",
         SessionError::UnknownSubscriber => "unknown-subscriber",
+        SessionError::TokenLimit => "token-limit",
+        SessionError::UnknownToken => "unknown-token",
         SessionError::TooManyMessages => "too-many-messages",
         SessionError::UnexpectedMessage => "unexpected-message",
         SessionError::UndeclaredKey => "undeclared-key",
@@ -116,6 +118,7 @@ fn owned(events: &crate::zenoh_profile0::session::Events<'_>) -> Vec<Ev> {
         .iter()
         .map(|event| match *event {
             Event::HandshakeComplete => Ev::Handshake,
+            Event::TokenDeclared { .. } | Event::TokenUndeclared { .. } => unreachable!("a session with no token slot raises none"),
             Event::SubscriberDeclared { id } => Ev::Declared(id),
             Event::SampleDelivered {
                 sequence,
@@ -928,6 +931,9 @@ fn bounded(frame: &crate::zenoh_profile0::Frame<'_>) {
             | Network::UndeclareSubscriberById { .. }
             | Network::Oam
             | Network::DeclareFinal => {}
+            Network::DeclareToken { .. }
+            | Network::UndeclareToken { .. }
+            | Network::Interest { .. } => unreachable!("a decoder that admits no liveliness never returns one"),
         }
     }
 }

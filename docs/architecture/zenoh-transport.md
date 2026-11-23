@@ -54,6 +54,10 @@ full form still matches on id and key, and the bare form without the QoS extensi
 expressions, other resolutions, unknown extensions and messages. A second alias is
 refused as over-bound and an undeclared one as `invalid-keyexpr`.
 
+Two things are off by default and a session's `Params` turns them on: `Params::admit` and
+`Params::tokens`. `Params::DEMO` and `Params::from_limits` set neither, so the paragraph above holds
+for every configuration that does not say otherwise ([Liveliness and roles](#liveliness-and-roles)).
+
 Bounds are enforced before any byte is taken. The first release's are the demo
 contract's: a 512-byte batch, 129-byte key expression, 33-byte attachment, 12-byte
 payload, 64-byte cookie, one subscriber, four outstanding samples and three retries,
@@ -137,6 +141,36 @@ the 2 s lease. A link whose send slot is occupied runs only the expiry half
 A refused call leaves the session unchanged. The only transitions into
 `Closed` are a received `CLOSE`, a local `close()` and lease expiry; a caller
 that wants the link gone after a refusal says so.
+
+## Liveliness and roles
+
+`SessionOf<K, S, B, E, T>` has a fifth size, `T`, the slots of its liveliness-token table, and
+`Params::tokens * 2 == T` is checked at construction. The first release's `T` is 0.
+
+A token is an exact key held under an id, declared and undeclared like a subscriber. The table holds both
+sides' tokens, this side's tagged `LOCAL`. `Params::tokens` bounds each side. A declaration beyond that, or
+under an id already held, is `token-limit`, and an undeclaration of an id not held, or of a key that
+is not the one held, is `unknown-token`. A frame's token changes are journaled with its subscriber changes, so a
+frame refused after its first token leaves every table as it was.
+
+An `INTEREST` is admitted only for tokens (options byte `0x08`) in mode Current, Future, CurrentFuture or Final.
+The session keeps no state for it. For Current and CurrentFuture it writes one frame at the next sequence number:
+a `DECLARE_TOKEN` for each token this side holds, in id order, each carrying the interest id, then the
+`DeclareFinal` for that id. A frame that does not fit the batch is refused whole and changes nothing. Future
+sends nothing now, and Final sends nothing. A second `INTEREST` in one frame is `too-many-messages`.
+`send_interest` writes an `INTEREST` and leaves the peer's answer to arrive as ordinary token events.
+Interest in subscribers, queryables or key expressions, a restriction to a key, and an extension are refused by
+class. The wire forms are what upstream eclipse-zenoh 1.0.0 writes, including the network QoS extension on
+every `DECLARE`, and `scripts/lib/zenoh_wire.py` reproduces 16 of its batches before it judges the session.
+
+`Params::whatami` is the role INIT announces. A Client can only connect: a Client listener is `invalid-config`. A
+listener takes a Client `INIT_SYN` only when `Admit::clients` is set, and answers as a peer, so the client's
+declarations flow as a peer's do. Otherwise, as for every `INIT_ACK`, Client is `unsupported-whatami`. Router is
+`unsupported-whatami` everywhere, and `0b11` stays `malformed-message`. `Message::InitSynClient` is returned only
+by a decoder that admits clients, so no existing consumer sees it.
+
+The link does not carry a token notice. A caller that wants tokens reads them from the session
+(`SessionOf::tokens`, `peer_token_key`).
 
 ## Service core
 
@@ -307,7 +341,13 @@ recipe is explicit and in no aggregate. See the
 - A Zenoh ID ending in `0x00`, or all zero, is refused: upstream holds it as a
   little-endian integer, drops trailing zero bytes and refuses zero, so the bytes
   would not round-trip.
-- No `rmw_zenoh` interoperability, liveliness, queryables, router, scouting or
+- Liveliness is the token table and the token INTEREST above. There is no liveliness subscriber with a key
+  filter, no wildcard token key, no interest in anything but tokens, and no router. A client session
+  speaks as a peer after its INIT; no client-only behaviour such as an interest-driven subscription
+  exists. `verification/zenoh-xcheck` does not run the decoder or session against the upstream crates for
+  tokens, interests or roles, so the upstream bytes pinned in `scripts/lib/zenoh_wire.py` are the only
+  cross-check of those messages.
+- No `rmw_zenoh` interoperability, queryables, router, scouting or
   transport security, and no Raspberry Pi 5 claim. The ROSIDL importer and RIHS01
   generator are not here: the demo contract's checker derives those values.
 
@@ -330,6 +370,9 @@ recipe is explicit and in no aggregate. See the
   including its `UndeclareSubscriber` that names the subscriber by id alone behind the
   network QoS extension, which the host reference reproduces byte for byte, and ten
   variants of it refused by name and class;
+- `just zenoh_liveliness_check` — 12 scenarios, 6 frames and 6 counts over a listener and a connector, 20
+  refusals by name and class, and the host reference holding 16 batches the upstream 1.0.0 encoder wrote;
+  the links and stock-peer exams run beside it;
 - `just zenoh_xcheck_check` — the codec and session against the real eclipse-zenoh 1.0.0
   crates: the 17 corpus batches as upstream's encoder produces them, a 6000-case sweep
   (5993 compared, 7 refused as a non-canonical Zenoh ID, none differing), our decoder

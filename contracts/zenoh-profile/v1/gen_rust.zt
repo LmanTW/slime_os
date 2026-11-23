@@ -40,6 +40,10 @@ Profile :: type {
   idDeclareSubscriber : Int;
   idUndeclareSubscriber : Int;
   idDeclareFinal : Int;
+  idDeclareToken : Int;
+  idUndeclareToken : Int;
+  idInterest : Int;
+  interestTokens : Int;
   idPut : Int;
   flagBit5 : Int;
   flagBit6 : Int;
@@ -48,6 +52,7 @@ Profile :: type {
   extAttachment : Int;
   extQosUnit : Int;
   extQosNetwork : Int;
+  qosNetworkDeclare : Int;
   closeGeneric : Int;
   closeUnsupported : Int;
   closeInvalid : Int;
@@ -122,6 +127,14 @@ valid :: Profile -> Bool
       && p.idDeclareFinal != p.idDeclareSubscriber
       && p.extQosUnit == 1
       && p.extQosNetwork == 33
+      && p.qosNetworkDeclare == 8
+      && p.idDeclareToken == 6
+      && p.idUndeclareToken == 7
+      && p.idInterest == 25
+      && p.interestTokens == 8
+      && p.idDeclareToken != p.idUndeclareToken
+      && p.idDeclareToken != p.idDeclareSubscriber
+      && p.idInterest != p.idDeclare
       && p.idDeclareSubscriber != p.idUndeclareSubscriber
       && p.flagBit5 == 32
       && p.flagBit6 == 64
@@ -164,6 +177,10 @@ rustBindings :: Profile -> Text
     w.u32Const "ID_DECLARE_SUBSCRIBER" p.idDeclareSubscriber;
     w.u32Const "ID_UNDECLARE_SUBSCRIBER" p.idUndeclareSubscriber;
     w.u32Const "ID_DECLARE_FINAL" p.idDeclareFinal;
+    w.u32Const "ID_DECLARE_TOKEN" p.idDeclareToken;
+    w.u32Const "ID_UNDECLARE_TOKEN" p.idUndeclareToken;
+    w.u32Const "ID_INTEREST" p.idInterest;
+    w.u32Const "INTEREST_TOKENS" p.interestTokens;
     w.u32Const "ID_PUT" p.idPut;
     "\n";
     w.u32Const "FLAG_BIT5" p.flagBit5;
@@ -173,6 +190,7 @@ rustBindings :: Profile -> Text
     w.u32Const "EXT_ATTACHMENT" p.extAttachment;
     w.u32Const "EXT_QOS_UNIT" p.extQosUnit;
     w.u32Const "EXT_QOS_NETWORK" p.extQosNetwork;
+    w.u32Const "QOS_NETWORK_DECLARE" p.qosNetworkDeclare;
     "\n";
     w.u32Const "CLOSE_GENERIC" p.closeGeneric;
     w.u32Const "CLOSE_UNSUPPORTED" p.closeUnsupported;

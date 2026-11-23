@@ -23,8 +23,8 @@ use super::limits::{Limits, Mode};
 use super::reassembly::{Progress, Reassembly};
 use super::tables::{InsertError, Keys, SlotTable};
 use super::{
-    Bounds, Frame, MAX_BATCH_BYTES, MAX_COOKIE_BYTES, MAX_KEY_BYTES, Mapping, Message, Network,
-    Refusal, STREAM_LENGTH_BYTES, decode_batch_with,
+    Admit, Bounds, Frame, InterestMode, MAX_BATCH_BYTES, MAX_COOKIE_BYTES, MAX_KEY_BYTES, Mapping,
+    Message, Network, Refusal, STREAM_LENGTH_BYTES, WhatAmI, decode_batch_admitting,
 };
 use slime_proto::zenoh_profile as p;
 
@@ -61,6 +61,12 @@ pub struct Params {
     pub aliases: usize,
     /// The samples the owner may hold unread; the link queues two notices for each.
     pub samples: usize,
+    /// Liveliness tokens each side may hold. The token table holds `2 * tokens` slots.
+    pub tokens: usize,
+    /// What the decoder admits beyond the first release.
+    pub admit: Admit,
+    /// The role this side announces. A Client can only connect.
+    pub whatami: WhatAmI,
 }
 
 impl Params {
@@ -76,6 +82,9 @@ impl Params {
         events: MAX_EVENTS,
         aliases: 1,
         samples: MAX_EVENTS,
+        tokens: 0,
+        admit: Admit::NONE,
+        whatami: WhatAmI::Peer,
     };
 
     /// The parameters a limits declaration describes.
@@ -96,6 +105,9 @@ impl Params {
             events: limits.events_per_batch(),
             aliases: limits.max_keys,
             samples: limits.outstanding_samples,
+            tokens: 0,
+            admit: Admit::NONE,
+            whatami: WhatAmI::Peer,
         }
     }
 }
@@ -145,6 +157,10 @@ pub enum SessionError {
     SubscriberLimit,
     /// An undeclaration that does not name the declared subscriber.
     UnknownSubscriber,
+    /// A token declaration beyond what the session holds, or under an id it already holds.
+    TokenLimit,
+    /// A token undeclaration that does not name a token the session holds.
+    UnknownToken,
     /// A PUSH whose key is not the declared subscriber's key.
     UndeclaredKey,
     /// A FRAME yielding more than [`MAX_EVENTS`] events, or changing more than the journal holds.
@@ -197,6 +213,14 @@ pub enum Event<'a> {
         payload: &'a [u8],
     },
     SubscriberUndeclared {
+        id: u32,
+    },
+    /// The peer declared liveliness token `id`.
+    TokenDeclared {
+        id: u32,
+    },
+    /// The peer undeclared liveliness token `id`.
+    TokenUndeclared {
         id: u32,
     },
     /// A fragmented Put joined into the lent storage: its payload is `len` bytes at the end of the
@@ -308,6 +332,8 @@ enum Change {
     Alias(usize),
     Subscribed(usize),
     Unsubscribed(usize),
+    TokenHeld(usize),
+    TokenDropped(usize),
 }
 
 /// The alias a reference names, or the refusal a reference to an alias nobody declared draws. The alias
@@ -386,6 +412,7 @@ pub struct SessionOf<
     const S: usize = 2,
     const B: usize = MAX_KEY_BYTES,
     const E: usize = MAX_EVENTS,
+    const T: usize = 0,
 > {
     role: Role,
     state: State,
@@ -417,12 +444,19 @@ pub struct SessionOf<
     /// How many of `subs` each side holds, so a side's limit is checked without a scan.
     local_n: usize,
     remote_n: usize,
+    /// The liveliness tokens of both sides, in the `T` slots the configuration declares; this side's carry
+    /// the `LOCAL` tag. The first release declares none.
+    tokens: SlotTable<T, B>,
+    local_tokens: usize,
+    remote_tokens: usize,
 }
 
 /// The first release's session.
 pub type Session = SessionOf<1, 2, MAX_KEY_BYTES, MAX_EVENTS>;
 
-impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K, S, B, E> {
+impl<const K: usize, const S: usize, const B: usize, const E: usize, const T: usize>
+    SessionOf<K, S, B, E, T>
+{
     /// A session with the first release's parameters, in [`State::Idle`], or
     /// [`SessionError::InvalidConfig`] when the encoder could not announce `config`.
     pub fn new(role: Role, config: &Config<'_>) -> Result<Self, SessionError> {
@@ -444,6 +478,9 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
             || params.aliases != K
             || params.local < 1
             || params.per_side.checked_add(params.local) != Some(S)
+            || params.tokens.checked_mul(2) != Some(T)
+            // A Client only connects: it has no INIT_ACK to send and no cookie to hold.
+            || (role == Role::Listener && params.whatami == WhatAmI::Client)
         {
             return Err(SessionError::InvalidConfig);
         }
@@ -488,6 +525,9 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
             subs: SlotTable::new(),
             local_n: 0,
             remote_n: 0,
+            tokens: SlotTable::new(),
+            local_tokens: 0,
+            remote_tokens: 0,
         })
     }
 
@@ -549,6 +589,17 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
     /// The subscribers held, of both sides.
     pub const fn subscribers(&self) -> usize {
         self.local_n + self.remote_n
+    }
+
+    /// The liveliness tokens this side declared and the peer's.
+    pub const fn tokens(&self) -> (usize, usize) {
+        (self.local_tokens, self.remote_tokens)
+    }
+
+    /// The key of the peer's token `id`, if it holds one under that id.
+    pub fn peer_token_key(&self, id: u32) -> Option<&str> {
+        let at = self.tokens.find(u64::from(id))?;
+        core::str::from_utf8(self.tokens.get(at)?.1).ok()
     }
 
     fn first_of(&self, side: u64) -> Option<(u32, &[u8])> {
@@ -613,6 +664,9 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
         self.subs.clear();
         self.local_n = 0;
         self.remote_n = 0;
+        self.tokens.clear();
+        self.local_tokens = 0;
+        self.remote_tokens = 0;
         self.aliases.clear();
         self.reassembly.release();
     }
@@ -640,7 +694,12 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
         if self.role != Role::Connector || self.state != State::Idle {
             return Err(SessionError::UnexpectedMessage);
         }
-        let sent = encode::init_syn(out, self.own_zid()?, self.params.announced)?;
+        let sent = encode::init_syn_as(
+            out,
+            self.own_zid()?,
+            self.params.announced,
+            self.params.whatami,
+        )?;
         self.state = State::AwaitInitAck;
         self.last_rx_ms = now_ms;
         self.last_tx_ms = now_ms;
@@ -679,7 +738,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
             self.now_ms = now_ms;
             return Ok(outcome);
         }
-        let message = decode_batch_with(batch, &self.params.bounds)?;
+        let message = decode_batch_admitting(batch, &self.params.bounds, self.params.admit)?;
         self.on_message(message, now_ms, out)
     }
 
@@ -692,7 +751,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
             let last = batch.first().is_some_and(|header| header & 0x40 == 0);
             return (usize::from(last), usize::from(last));
         }
-        match decode_batch_with(batch, &self.params.bounds) {
+        match decode_batch_admitting(batch, &self.params.bounds, self.params.admit) {
             Ok(Message::Frame(frame)) => {
                 let mut events = 0;
                 let mut samples = 0;
@@ -705,7 +764,9 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
                         Network::DeclareSubscriber { .. }
                         | Network::DeclareSubscriberAlias { .. }
                         | Network::UndeclareSubscriber { .. }
-                        | Network::UndeclareSubscriberById { .. } => events += 1,
+                        | Network::UndeclareSubscriberById { .. }
+                        | Network::DeclareToken { .. }
+                        | Network::UndeclareToken { .. } => events += 1,
                         _ => {}
                     }
                 }
@@ -728,6 +789,14 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
         }
         let outcome = match message {
             Message::InitSyn { batch_size, .. } => self.on_init_syn(batch_size, out)?,
+            // The decoder returns this only where clients are admitted; a caller that hands one in directly
+            // meets the same rule.
+            Message::InitSynClient { batch_size, .. } if self.params.admit.clients => {
+                self.on_init_syn(batch_size, out)?
+            }
+            Message::InitSynClient { .. } => {
+                return Err(SessionError::Decode(Refusal::UnsupportedWhatami));
+            }
             Message::InitAck {
                 cookie, batch_size, ..
             } => self.on_init_ack(cookie, batch_size, out)?,
@@ -742,7 +811,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
             } => self.on_open_ack(lease_ms, initial_sn)?,
             Message::Close { reason, .. } => self.on_close(reason)?,
             Message::KeepAlive => self.on_keep_alive()?,
-            Message::Frame(frame) => self.on_frame(frame)?,
+            Message::Frame(frame) => self.on_frame(frame, out)?,
         };
         self.last_rx_ms = now_ms;
         self.now_ms = now_ms;
@@ -871,7 +940,11 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
 
     /// A frame is applied whole or not at all: every table change it makes is journaled and undone if a
     /// later message in it is refused, and the sequence number commits only after all were accepted.
-    fn on_frame<'a>(&mut self, frame: Frame<'a>) -> Result<Outcome<'a, E>, SessionError> {
+    fn on_frame<'a>(
+        &mut self,
+        frame: Frame<'a>,
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
         if self.state != State::Open {
             return Err(SessionError::UnexpectedMessage);
         }
@@ -885,15 +958,27 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
         let mut journal = [None; JOURNAL];
         let mut used = 0;
         let mut events = Events::empty();
-        match self.apply_frame(&frame, &mut journal, &mut used, &mut events) {
-            Ok(()) => {
+        let mut asked = None;
+        // The answer to an INTEREST is built last, so a frame whose answer does not fit is refused whole.
+        let applied = self
+            .apply_frame(&frame, &mut journal, &mut used, &mut events, &mut asked)
+            .and_then(|()| match asked {
+                Some((id, InterestMode::Current | InterestMode::CurrentFuture)) => {
+                    self.answer_interest(id, out)
+                }
+                _ => Ok(0),
+            });
+        match applied {
+            Ok(sent) => {
                 for change in journal.iter().take(used).flatten() {
-                    if let Change::Unsubscribed(at) = *change {
-                        self.subs.settle(at);
+                    match *change {
+                        Change::Unsubscribed(at) => self.subs.settle(at),
+                        Change::TokenDropped(at) => self.tokens.settle(at),
+                        _ => {}
                     }
                 }
                 self.rx_sn = self.rx_sn.wrapping_add(1);
-                Ok(Outcome { sent: 0, events })
+                Ok(Outcome { sent, events })
             }
             Err(error) => {
                 for change in journal.iter().take(used).rev().flatten() {
@@ -906,6 +991,14 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
                         Change::Unsubscribed(at) => {
                             self.subs.restore(at);
                             self.remote_n += 1;
+                        }
+                        Change::TokenHeld(at) => {
+                            self.tokens.remove(at);
+                            self.remote_tokens -= 1;
+                        }
+                        Change::TokenDropped(at) => {
+                            self.tokens.restore(at);
+                            self.remote_tokens += 1;
                         }
                     }
                 }
@@ -920,6 +1013,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
         journal: &mut [Option<Change>; JOURNAL],
         used: &mut usize,
         events: &mut Events<'a, E>,
+        asked: &mut Option<(u32, InterestMode)>,
     ) -> Result<(), SessionError> {
         // Room in the journal is claimed before a table is changed, so a frame that could not be undone
         // is refused before it does anything.
@@ -1016,6 +1110,45 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
                                 table_error(error, SessionError::Decode(Refusal::OverBound))
                             })?;
                     note(journal, used, Change::Alias(at));
+                }
+                Network::DeclareToken { id, key, .. } => {
+                    room(used)?;
+                    if self.remote_tokens >= self.params.tokens
+                        || self.tokens.find(u64::from(id)).is_some()
+                    {
+                        return Err(SessionError::TokenLimit);
+                    }
+                    let at = self
+                        .tokens
+                        .insert(u64::from(id), key.as_bytes())
+                        .map_err(|error| table_error(error, SessionError::TokenLimit))?;
+                    self.remote_tokens += 1;
+                    note(journal, used, Change::TokenHeld(at));
+                    events.push(Event::TokenDeclared { id })?;
+                }
+                Network::UndeclareToken { id, key } => {
+                    room(used)?;
+                    let at = self
+                        .tokens
+                        .find(u64::from(id))
+                        .filter(|&at| {
+                            key.is_none_or(|key| {
+                                self.tokens
+                                    .get(at)
+                                    .is_some_and(|(_, held)| held == key.as_bytes())
+                            })
+                        })
+                        .ok_or(SessionError::UnknownToken)?;
+                    self.tokens.defer_remove(at);
+                    self.remote_tokens -= 1;
+                    note(journal, used, Change::TokenDropped(at));
+                    events.push(Event::TokenUndeclared { id })?;
+                }
+                Network::Interest { id, mode } => {
+                    // One answer is written for one frame, so a second INTEREST in it is refused.
+                    if asked.replace((id, mode)).is_some() {
+                        return Err(SessionError::TooManyMessages);
+                    }
                 }
                 Network::Oam | Network::DeclareFinal => {}
             }
@@ -1219,6 +1352,87 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize> SessionOf<K
         self.subs.remove(at);
         self.local_n -= 1;
         Ok(outcome)
+    }
+
+    /// The token of this side with the smallest id above `after`, so an answer lists tokens in id order.
+    fn next_local_token(&self, after: Option<u64>) -> Option<(u64, &[u8])> {
+        (0..T)
+            .filter_map(|index| self.tokens.get(index))
+            .filter(|&(id, _)| id & LOCAL != 0 && after.is_none_or(|last| id > last))
+            .min_by_key(|&(id, _)| id)
+    }
+
+    /// Writes the frame that answers INTEREST `interest`: this side's tokens, each carrying the interest id,
+    /// then the DeclareFinal. Returns the batch length.
+    fn answer_interest(&mut self, interest: u32, out: &mut [u8]) -> Result<usize, SessionError> {
+        let mut frame = FrameEncoder::with_bounds(out, self.tx_sn, self.send_bounds())?;
+        let mut last = None;
+        while let Some((id, key)) = self.next_local_token(last) {
+            let key = core::str::from_utf8(key).map_err(|_| SessionError::Decode(Refusal::InvalidKeyexpr))?;
+            frame.declare_token((id & !LOCAL) as u32, Mapping::Sender, key, Some(interest))?;
+            last = Some(id);
+        }
+        frame.declare_final(interest)?;
+        let sent = frame.finish()?;
+        self.tx_sn = self.tx_sn.wrapping_add(1);
+        Ok(sent)
+    }
+
+    /// Writes a FRAME declaring this side's liveliness token `id` on `key`.
+    pub fn send_declare_token<'a>(
+        &mut self,
+        id: u32,
+        key: &str,
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        if self.local_tokens >= self.params.tokens
+            || self.tokens.find(LOCAL | u64::from(id)).is_some()
+        {
+            return Err(SessionError::TokenLimit);
+        }
+        let outcome = self.send_frame(out, |frame| {
+            frame.declare_token(id, Mapping::Sender, key, None)
+        })?;
+        self.tokens
+            .insert(LOCAL | u64::from(id), key.as_bytes())
+            .map_err(|error| table_error(error, SessionError::TokenLimit))?;
+        self.local_tokens += 1;
+        Ok(outcome)
+    }
+
+    /// Writes a FRAME undeclaring this side's token `id` on `key`.
+    pub fn send_undeclare_token<'a>(
+        &mut self,
+        id: u32,
+        key: &str,
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        let at = self
+            .tokens
+            .find(LOCAL | u64::from(id))
+            .filter(|&at| {
+                self.tokens
+                    .get(at)
+                    .is_some_and(|(_, held)| held == key.as_bytes())
+            })
+            .ok_or(SessionError::UnknownToken)?;
+        let outcome = self.send_frame(out, |frame| {
+            frame.undeclare_token(id, Mapping::Sender, key)
+        })?;
+        self.tokens.remove(at);
+        self.local_tokens -= 1;
+        Ok(outcome)
+    }
+
+    /// Writes a FRAME asking the peer for the tokens it holds. The session keeps no state for it: the
+    /// peer's answer is an ordinary frame of token declarations and a DeclareFinal.
+    pub fn send_interest<'a>(
+        &mut self,
+        id: u32,
+        mode: InterestMode,
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        self.send_frame(out, |frame| frame.interest(id, mode))
     }
 
     /// Whether the peer declared a subscriber on `key`, which a Put must name.

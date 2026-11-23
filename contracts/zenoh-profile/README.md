@@ -24,6 +24,14 @@ this contract's own bound. The 33-byte attachment is 8 + 8 + 1 + 16 bytes: an
 `i64` sequence number, an `i64` source timestamp and a LEB128-prefixed 16-byte
 GID.
 
+## Liveliness and roles
+
+`idDeclareToken`, `idUndeclareToken`, `idInterest` and `interestTokens` name the messages a session admits
+for liveliness, and `qosNetworkDeclare` is the value upstream writes in the QoS extension of a DECLARE.
+`whatamiClient` is admitted only where a configuration says so; `whatamiRouter` never is. The vocabulary
+adds no refusal class: a token or interest refusal reuses the classes below, and `token-limit` and
+`unknown-token` are session errors, not wire refusals.
+
 ## Refusal classes
 
 `refusalClasses` is a closed, ordered list. Codes run from one in declaration

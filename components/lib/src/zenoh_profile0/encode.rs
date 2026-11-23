@@ -7,17 +7,20 @@
 //! refused here with the matching class. Nothing allocates.
 
 use super::{
-    ATTACHMENT_GID_LEN_AT, Bounds, EXT_ATTACHMENT, EXT_WIRE_EXPR, FLAG_BIT5, FLAG_BIT6, FLAG_Z,
-    GID_BYTES, ID_CLOSE, ID_D_SUBSCRIBER, ID_DECLARE, ID_FRAME, ID_INIT, ID_KEEP_ALIVE, ID_OPEN,
-    ID_PUSH, ID_PUT, MAX_ATTACHMENT_BYTES, MAX_BATCH_BYTES, MAX_COOKIE_BYTES, Mapping, Refusal,
-    STREAM_LENGTH_BYTES, U_SUBSCRIBER_HEADER, WIRE_EXPR_FLAG_NAMED, WIRE_EXPR_FLAG_SENDER,
-    key_expression,
+    ATTACHMENT_GID_LEN_AT, Bounds, EXT_ATTACHMENT, EXT_QOS_NETWORK, EXT_WIRE_EXPR, FLAG_BIT5,
+    FLAG_BIT6, FLAG_Z, GID_BYTES, ID_CLOSE, ID_D_FINAL, ID_D_SUBSCRIBER, ID_D_TOKEN, ID_DECLARE,
+    ID_FRAME, ID_INIT, ID_INTEREST, ID_KEEP_ALIVE, ID_OPEN, ID_PUSH, ID_PUT, ID_U_TOKEN,
+    INTEREST_MODE_SHIFT, INTEREST_TOKENS, InterestMode, MAX_ATTACHMENT_BYTES, MAX_BATCH_BYTES,
+    MAX_COOKIE_BYTES, Mapping, Refusal, STREAM_LENGTH_BYTES, U_SUBSCRIBER_HEADER,
+    WIRE_EXPR_FLAG_NAMED, WIRE_EXPR_FLAG_SENDER, WhatAmI, key_expression,
 };
 use slime_proto::zenoh_profile as p;
 
 const RESOLUTION: u8 = p::DEFAULT_RESOLUTION as u8;
 const VERSION: u8 = p::PROTOCOL_VERSION as u8;
 const WHATAMI_PEER: u8 = p::WHATAMI_PEER as u8;
+const WHATAMI_CLIENT: u8 = p::WHATAMI_CLIENT as u8;
+const QOS_DECLARE: u8 = p::QOS_NETWORK_DECLARE as u8;
 const GID_LEN_BYTE: u8 = GID_BYTES as u8;
 /// Batch size an INIT states by omitting its size parameters.
 const DEFAULT_BATCH_SIZE: u16 = u16::MAX;
@@ -163,6 +166,7 @@ fn init(
     zid: &[u8],
     batch_size: u16,
     cookie: Option<&[u8]>,
+    whatami: u8,
 ) -> Result<usize, EncodeError> {
     let zid_code = check_zid(zid)?;
     if batch_size == 0 {
@@ -182,7 +186,7 @@ fn init(
     let mut writer = Writer::new(out);
     writer.byte(header)?;
     writer.byte(VERSION)?;
-    writer.byte((zid_code << 4) | WHATAMI_PEER)?;
+    writer.byte((zid_code << 4) | whatami)?;
     writer.put(zid)?;
     if sized {
         writer.byte(RESOLUTION)?;
@@ -197,7 +201,21 @@ fn init(
 /// INIT_SYN as a peer. A `batch_size` of `u16::MAX` is the default and is sent
 /// by omitting the size parameters.
 pub fn init_syn(out: &mut [u8], zid: &[u8], batch_size: u16) -> Result<usize, EncodeError> {
-    init(out, zid, batch_size, None)
+    init(out, zid, batch_size, None, WHATAMI_PEER)
+}
+
+/// INIT_SYN announcing `whatami`. Only a connector sends one, and a Client never answers an INIT.
+pub fn init_syn_as(
+    out: &mut [u8],
+    zid: &[u8],
+    batch_size: u16,
+    whatami: WhatAmI,
+) -> Result<usize, EncodeError> {
+    let role = match whatami {
+        WhatAmI::Peer => WHATAMI_PEER,
+        WhatAmI::Client => WHATAMI_CLIENT,
+    };
+    init(out, zid, batch_size, None, role)
 }
 
 /// INIT_ACK as a peer, carrying the 1..=64 byte cookie.
@@ -207,7 +225,7 @@ pub fn init_ack(
     batch_size: u16,
     cookie: &[u8],
 ) -> Result<usize, EncodeError> {
-    init(out, zid, batch_size, Some(cookie))
+    init(out, zid, batch_size, Some(cookie), WHATAMI_PEER)
 }
 
 fn open(
@@ -346,6 +364,90 @@ fn undeclare_subscriber(
     writer.put(key)
 }
 
+/// A DECLARE: the network QoS extension upstream writes on every declaration, and the interest id of the
+/// INTEREST it answers when it answers one.
+fn declare_header(writer: &mut Writer<'_>, interest: Option<u32>) -> Result<(), EncodeError> {
+    let mut header = ID_DECLARE | FLAG_Z;
+    if interest.is_some() {
+        header |= FLAG_BIT5;
+    }
+    writer.byte(header)?;
+    if let Some(id) = interest {
+        writer.leb(id)?;
+    }
+    writer.byte(EXT_QOS_NETWORK)?;
+    writer.leb(u32::from(QOS_DECLARE))
+}
+
+fn declare_token(
+    writer: &mut Writer<'_>,
+    id: u32,
+    mapping: Mapping,
+    key: &str,
+    interest: Option<u32>,
+    bounds: Bounds,
+) -> Result<(), EncodeError> {
+    let key = check_key(key, bounds.key)?;
+    let mut header = ID_D_TOKEN | FLAG_BIT5;
+    if mapping == Mapping::Sender {
+        header |= FLAG_BIT6;
+    }
+    declare_header(writer, interest)?;
+    writer.byte(header)?;
+    writer.leb(id)?;
+    writer.leb(GLOBAL_SCOPE)?;
+    writer.prefixed(key)
+}
+
+/// U_TKN with its wire expression, as `undeclare_subscriber` writes one. Upstream also writes the form
+/// whose expression is null; the decoder takes both.
+fn undeclare_token(
+    writer: &mut Writer<'_>,
+    id: u32,
+    mapping: Mapping,
+    key: &str,
+    bounds: Bounds,
+) -> Result<(), EncodeError> {
+    let key = check_key(key, bounds.key)?;
+    let mut flags = WIRE_EXPR_FLAG_NAMED;
+    if mapping == Mapping::Sender {
+        flags |= WIRE_EXPR_FLAG_SENDER;
+    }
+    let inner = 2usize
+        .checked_add(key.len())
+        .and_then(|length| u32::try_from(length).ok())
+        .ok_or(EncodeError::KeyTooLong)?;
+    declare_header(writer, None)?;
+    writer.byte(FLAG_Z | ID_U_TOKEN)?;
+    writer.leb(id)?;
+    writer.byte(EXT_WIRE_EXPR)?;
+    writer.leb(inner)?;
+    writer.byte(flags)?;
+    writer.leb(GLOBAL_SCOPE)?;
+    writer.put(key)
+}
+
+fn declare_final(writer: &mut Writer<'_>, interest: u32) -> Result<(), EncodeError> {
+    declare_header(writer, Some(interest))?;
+    writer.byte(ID_D_FINAL)
+}
+
+/// An INTEREST for tokens. Final carries no options byte.
+fn interest(writer: &mut Writer<'_>, id: u32, mode: InterestMode) -> Result<(), EncodeError> {
+    let bits = match mode {
+        InterestMode::Final => 0,
+        InterestMode::Current => 1,
+        InterestMode::Future => 2,
+        InterestMode::CurrentFuture => 3,
+    };
+    writer.byte(ID_INTEREST | (bits << INTEREST_MODE_SHIFT))?;
+    writer.leb(id)?;
+    if mode != InterestMode::Final {
+        writer.byte(INTEREST_TOKENS)?;
+    }
+    Ok(())
+}
+
 /// Refuses a Put the decoder would refuse: a key that is not a valid key expression within the bounds,
 /// an attachment that is not the 33-byte form, or a payload over the bound.
 pub fn validate_put(
@@ -451,6 +553,37 @@ impl<'a> FrameEncoder<'a> {
     ) -> Result<(), EncodeError> {
         let bounds = self.bounds;
         self.message(|writer| undeclare_subscriber(writer, id, mapping, key, bounds))
+    }
+
+    /// D_TKN. `interest` is the id of the INTEREST this declaration answers.
+    pub fn declare_token(
+        &mut self,
+        id: u32,
+        mapping: Mapping,
+        key: &str,
+        interest: Option<u32>,
+    ) -> Result<(), EncodeError> {
+        let bounds = self.bounds;
+        self.message(|writer| declare_token(writer, id, mapping, key, interest, bounds))
+    }
+
+    pub fn undeclare_token(
+        &mut self,
+        id: u32,
+        mapping: Mapping,
+        key: &str,
+    ) -> Result<(), EncodeError> {
+        let bounds = self.bounds;
+        self.message(|writer| undeclare_token(writer, id, mapping, key, bounds))
+    }
+
+    /// The DeclareFinal that ends the answer to INTEREST `interest`.
+    pub fn declare_final(&mut self, interest: u32) -> Result<(), EncodeError> {
+        self.message(|writer| declare_final(writer, interest))
+    }
+
+    pub fn interest(&mut self, id: u32, mode: InterestMode) -> Result<(), EncodeError> {
+        self.message(|writer| interest(writer, id, mode))
     }
 
     /// A PUSH carrying a Put with the 33-byte attachment and a payload of at

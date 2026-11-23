@@ -87,6 +87,9 @@ fn network_summary(message: &Network<'_>) -> String {
         Network::UndeclareSubscriberById { id } => format!("UNDECLARE_SUBSCRIBER_BY_ID:id={id}"),
         Network::Oam => "OAM".into(),
         Network::DeclareFinal => "DECLARE_FINAL".into(),
+        Network::DeclareToken { id, key, .. } => format!("DECLARE_TOKEN:id={id},key={key}"),
+        Network::UndeclareToken { id, .. } => format!("UNDECLARE_TOKEN:id={id}"),
+        Network::Interest { id, .. } => format!("INTEREST:id={id}"),
     }
 }
 
@@ -119,6 +122,7 @@ fn summary(message: &Message<'_>) -> String {
         Message::Close { reason, session } => {
             format!("CLOSE;reason={reason};session={}", u8::from(*session))
         }
+        Message::InitSynClient { .. } => unreachable!("a decoder that admits no client never returns one"),
         Message::KeepAlive => "KEEP_ALIVE".into(),
         Message::Frame(frame) => {
             let parts: Vec<String> = frame.messages().map(|m| network_summary(&m)).collect();
@@ -385,6 +389,9 @@ fn byte_flips_never_panic_and_stay_bounded() {
                             | Network::UndeclareSubscriberById { .. }
                             | Network::Oam
                             | Network::DeclareFinal => {}
+                            Network::DeclareToken { .. }
+                            | Network::UndeclareToken { .. }
+                            | Network::Interest { .. } => unreachable!("a decoder that admits no liveliness never returns one"),
                             Network::PushPut {
                                 key,
                                 attachment,
