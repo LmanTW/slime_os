@@ -164,6 +164,14 @@ zenoh_rmw_live_check:
 zenoh_rmw_discover_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-discover
 
+# A client-role Profile 0 link declares the liveliness tokens of five entities of one node: the node, a publisher, a
+# subscription, a service server and a service client. It withdraws the subscription token and closes. The frames equal
+# what scripts/lib/zenoh_rmw_graph.py and scripts/lib/zenoh_rmw_wire.py build, and the held tokens are read from the link.
+# No router runs here. The expectation is scripts/lib/zenoh_rmw_entity_exam.py. Nothing needs a registry or a ROS install.
+[group('hardware')]
+zenoh_rmw_entity_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-entity
+
 # A Profile 0 graph link that declares its owner's subscription, writes its owner's Puts and holds the samples
 # it receives in a bounded queue. The two captured data sessions of an rmw_zenoh_cpp peer are written to it
 # whole, one byte at a time and all at once. A talker's 11 samples reach the queue in order and 28 other pushes
@@ -280,6 +288,16 @@ zenoh_liveliness_check:
 [group('hardware')]
 zenoh_priorities_check:
     python3 scripts/check/check-zenoh-profile0.py --slice priorities
+
+# Judges sending on a best-effort lane. When both INITs offered the QoS unit extension, Link::publish_best_effort
+# writes a FRAME of lane (priority, best-effort): the header of the reliable lane with its flag clear, and a
+# sequence counter of its own apart from the reliable lane of the same priority. A link without lanes refuses it,
+# and a busy slot follows the congestion control of the publication. The host references
+# scripts/lib/zenoh_lanes_exam.py and zenoh_wire.py reproduce every frame byte for byte; the expectation is
+# scripts/lib/zenoh_best_effort_exam.py. Nothing here needs a registry. The recipe fails until the Rust tests land.
+[group('hardware')]
+zenoh_best_effort_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice best-effort
 
 # Judges what the Zenoh service may do for each holder. The decoder of
 # contracts/zenoh-service-grants/v1 takes the declarations it must take and refuses the ones it must
@@ -458,6 +476,15 @@ zenoh_service_stack_check:
 [group('hardware')]
 zenoh_service_fault_check:
     python3 scripts/check/check-zenoh-profile0.py --slice service-fault
+
+# Judges the stack depth the Zenoh service measures on seL4. The service fills 61440 bytes of its stack with a known byte, and
+# prints one line at exit with the depth the run reached. The judge requires the paint, the line and the declared stack in
+# the source, and then boots `sel4-zenoh-service-four` and requires the depth to exceed the unpainted part and not exceed the
+# declared 32768 bytes. The expectation is scripts/lib/zenoh_stack_boot_exam.py. The recipe is in no aggregate. It fails until
+# the service prints the line.
+[group('hardware')]
+zenoh_stack_boot_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice stack-boot
 
 # Judges that the Zenoh service builds its session parameters from a configuration of `contracts/zenoh-link-limits/v3`. The judge
 # requires the link type with 2 aliases, the module of the reader, and the service's call of it, and requires the literal

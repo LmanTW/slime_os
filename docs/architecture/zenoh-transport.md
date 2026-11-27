@@ -72,9 +72,30 @@ the session spends no sequence number. A Put the link could never send, one that
 or that the session refuses for its key, attachment or size, or that arrives before the session is
 open, is refused with the class `Link::publish` gives it and is not counted, whether the slot is
 busy or not. `Link::publish` keeps refusing every publication on a busy
-slot. The link keeps one send slot, so a discarded publication is lost and not queued. Priority does
-not order anything and an express message is batched like any other. The `Put` and the `FRAME` and
-`FRAGMENT` headers still refuse the extension.
+slot. The link keeps one send slot, so a publication that goes through `publish_qos` and is discarded is
+lost and not queued. The `Put` still refuses the extension, and an express message is batched like any
+other: the link writes one message in each `FRAME`.
+
+A caller that wants priority to order its sends queues them in a `PriorityQueue` and lends it to
+`Link::drain`. The queue is the caller's type, with its own depth, key and payload bounds as const
+generics, so `contracts/zenoh-link-limits` does not count it. It holds one ring for each priority. A
+full ring discards a Drop publication and counts it in `PriorityQueue::dropped`, and refuses a Block
+one as `PushError::QueueFull`. A ring that is full does not stop another priority. `drain` writes one
+publication into the send slot and stops: it takes the oldest of the lowest priority number that holds
+any, so priority 0 leaves before priority 7 and a priority keeps its queue order. With the slot busy it
+writes nothing, is refused as `SendBusy`, and the publication stays queued. A publication refused as
+`NotOpen` or `UndeclaredKey` stays queued too, because the handshake or the peer's declaration may still
+arrive. A refusal of the handle, `SendAfterClose` or `StaleHandle`, also leaves the queue as it is. Any refusal
+of the publication itself takes it off the queue, so it cannot block the ones behind it.
+
+A publication takes its sequence number when it leaves the queue, not when it is queued. A session that
+negotiated lanes (`Session::lanes`) then sends it in a `FRAME` of lane (priority, reliable). The header
+has no extension for priority 5 and the mandatory transport QoS extension `31 <priority>` for any other,
+as `zenoh-codec` 1.0.0 writes it, and each priority counts its own numbers from the one the connector's
+`OPEN` announced. A session without lanes sends every `FRAME` on the default lane with one counter,
+whatever the priority, and numbers them in the order they leave the queue. Every lane this code writes is
+reliable, and `publish_part` still writes the default lane, so a Put too large for one `FRAME` is sent as
+before.
 
 Bounds are enforced before any byte is taken. The first release's are the demo
 contract's: a 512-byte batch, 129-byte key expression, 33-byte attachment, 12-byte
@@ -569,12 +590,12 @@ client role refuses both as `invalid-config`.
 
 | Call | What the link writes | What the session holds |
 | --- | --- | --- |
-| Declare token `id` under `key` | A `DECLARE` with a named token, the sender mapping, the id, the global scope and the key in full | The id, up to 4 at once |
+| Declare token `id` under `key` | A `DECLARE` with a named token, the sender mapping, the id, the global scope and the key in full | The id, up to 6 at once |
 | Withdraw token `id` | A `DECLARE` with an `UNDECLARE_TOKEN`, the id and the extension `5f 02 00 00` | The other ids stay |
 | Close | A `CLOSE` and nothing for the tokens | None |
 
-A repeated id is refused as `token-limit`, and a withdrawal of an id never declared as `unknown-token`. The key is written in
-full and with no QoS wrapper. A real `rmw_zenoh_cpp` peer declares a key alias first and wraps each declaration, and the plain
+A repeated id and a seventh token are refused as `token-limit`, and a withdrawal of an id never declared as `unknown-token`.
+The key is written in full and with no QoS wrapper. A real `rmw_zenoh_cpp` peer declares a key alias first and wraps each declaration, and the plain
 link has no alias writer.
 
 `scripts/lib/zenoh_rmw_token_exam.py` judges a client-role link through the two handshakes of `zenoh_rmw_router_data`, fed
@@ -582,6 +603,26 @@ whole, one byte at a time and all at once. The link declares the node token and 
 the publisher token and closes. The exam compares every byte with `zenoh_rmw_graph.build_token` and `zenoh_rmw_wire`. The `held`
 line prints the tokens the link holds after the withdrawal, which is the node token alone. The Rust test reads it from the
 link. The judge refuses 87 corrupted records, and the router is not in the exam.
+
+The link writes a token of any entity kind, because the call takes the key. `scripts/lib/zenoh_rmw_entity_exam.py` judges five
+tokens of one node `slime_node`: the node, a publisher, a subscription, a service server and a service client.
+
+| Entity | Kind in the key | Topic or service | QoS substring |
+| --- | --- | --- | --- |
+| Node | `NN` | None | None |
+| Publisher | `MP` | `/chatter` | `::,:,:,:,,` |
+| Subscription | `MS` | `/chatter` | `::,10:,:,:,,`, a history depth of 10 |
+| Service server | `SS` | `/add_two_ints` | `::,:,:,:,,` |
+| Service client | `SC` | `/add_two_ints` | `::,:,:,:,,` |
+
+The exam withdraws the subscription token and closes. The `held` line prints the other four tokens, read from the link. The
+Rust test asserts that the cap is 6. It also asserts that a declaration refused for a busy send slot holds no token and
+spends no sequence number. The exam judges 33 cases and refuses 99 corrupted records. No router runs in it.
+
+A probe with a throwaway edit of the Rust link declared the subscription, service server and service client tokens through a
+live `rmw_zenohd`. `ros2 topic info /chatter -v` listed one subscription with a depth of 10. `ros2 node info /slime_node`
+listed the service on both sides. This ROS install has no `ros2 service` command. The edit is not in the repository, and
+no checked-in run shows it.
 
 Two host probes used the Python wire library and the repo's token builder. They declared a node token and a publisher token for
 `slime_node` through a live `rmw_zenohd`. A separate `ros2` listed `/slime_node` and `/chatter`, and `ros2 topic info /chatter`
@@ -711,6 +752,10 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   one refused as `SendBusy`, the frame before and the frame after three discards equal to the host reference
   with the next sequence number, and the retry limit on the fourth stalled send with Block publications
   refused between the pumps;
+- `just zenoh_priorities_check` — 5 frames on a link that negotiated lanes (priorities 0, 2, 2, 5 and an express 7),
+  each compared with the host reference `scripts/lib/zenoh_lanes_exam.py` and `scripts/lib/zenoh_wire.py` byte for
+  byte, 2 frames on a link without lanes, 2 frames that leave a queue, the drain orders `4,2,3,1,5` and `12,11`, 2
+  counts of a full queue, and 3 refusals by name and class. The judge refuses 88 corrupted records;
 - `just zenoh_queries_check` — the 14 batches two stock eclipse-zenoh 1.0.0 peers sent, one answering a query and one
   asking it, replayed into sessions of ours, with the host reference `scripts/lib/zenoh_queries_exam.py`
   reproducing the queryable declaration, request, both responses, final response and undeclaration byte for byte,
@@ -747,6 +792,8 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   and 52 controls. A connector with no role still refuses them; explicit, not part of `all`;
 - `just zenoh_rmw_token_check` — a client-role link declares the node and publisher tokens of a node, withdraws one and
   closes: 32 cases and 87 controls. No router runs, and a link with no role refuses a token; explicit, not part of `all`;
+- `just zenoh_rmw_entity_check` — a client-role link declares the node, publisher, subscription, service server and service
+  client tokens of a node, withdraws one and closes: 33 cases and 99 controls. No router runs; explicit, not part of `all`;
 - `just zenoh_rmw_discover_check` — a client-role link declares the node and publisher tokens of `slime_node` through a live
   `rmw_zenohd`, and `ros2` lists them while the session is open and not after it closes: 8 cases and 39 controls; an
   operator target, explicit, not part of `all`;

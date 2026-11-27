@@ -137,6 +137,7 @@ from typing import NoReturn
 import devloop_observations
 import zenoh_congestion_exam
 import zenoh_exchange
+import zenoh_best_effort_exam
 import zenoh_priorities_exam
 import zenoh_rmw_exam
 import zenoh_rmw_graph_exam
@@ -147,6 +148,7 @@ import zenoh_rmw_data_exam
 import zenoh_rmw_client_exam
 import zenoh_rmw_client_put_exam
 import zenoh_rmw_token_exam
+import zenoh_rmw_entity_exam
 import zenoh_rmw_live_exam
 import zenoh_rmw_discover_exam
 import zenoh_rmw_router
@@ -181,6 +183,7 @@ import zenoh_grants_table_exam
 import zenoh_limits_exam
 import zenoh_service_exam
 import zenoh_service_link_exam
+import zenoh_stack_boot_exam
 import zenoh_stack_exam
 import zenoh_qos_exam
 import zenoh_stock_peer
@@ -285,7 +288,7 @@ STOCK_RETAINED_TESTS = (*STOCK_DECODER_TESTS, *STOCK_SESSION_TESTS, *STOCK_ENCOD
 # capture and none matches, because the stock peer attaches a QoS extension and a body those
 # vectors do not have. An implementation accepts the shapes the capture shows, and the 19 replays
 # below prove it does.
-STOCK_MAY_CHANGE = frozenset({"transport_keep_alive", "transport_fragment", "declare_queryable", "frame_network_request", "frame_network_response"})
+STOCK_MAY_CHANGE = frozenset({"transport_keep_alive", "transport_fragment", "declare_queryable", "frame_network_request", "frame_network_response", "declare_token", "frame_network_interest"})
 # transport_fragment is the single reliable final fragment `2601aa`. Once the decoder reads a
 # FRAGMENT message it is a valid one, so the row cannot stay refused; it cannot become an accepted
 # row either, for the reason the keep-alive row cannot. The link-limits change removes it
@@ -295,12 +298,17 @@ STOCK_MAY_CHANGE = frozenset({"transport_keep_alive", "transport_fragment", "dec
 # declaration and the other two are no longer refused as unsupported-message but as truncated, so none can stay
 # as it is; none can become an accepted row either, for the reason the keep-alive row cannot. The queries change
 # removes them, and `--slice queries` requires the messages they stood for to be taken.
+# declare_token and frame_network_interest are the two that name a token declaration and an INTEREST. Once the
+# decoder reads them neither is refused as unsupported-message, so neither can stay as it is, and neither can
+# become an accepted row. The peer-tokens change removes them.
 STOCK_MAY_CHANGE_BYTES = {
     "transport_keep_alive": "04",
     "transport_fragment": "2601aa",
     "declare_queryable": "25011e64010003612f62",
     "frame_network_request": "25011c00",
     "frame_network_response": "25011b00",
+    "declare_token": "25011e66010003612f62",
+    "frame_network_interest": "25011900",
 }
 # The class it is refused with today. While the row stays it keeps its class too: the retained
 # corpus test agrees with whatever the row says, so a class changed in the row and the decoder
@@ -311,6 +319,8 @@ STOCK_MAY_CHANGE_CLASS = {
     "declare_queryable": "unsupported-message",
     "frame_network_request": "unsupported-message",
     "frame_network_response": "unsupported-message",
+    "declare_token": "unsupported-message",
+    "frame_network_interest": "unsupported-message",
 }
 # The refused vectors that must stay exactly as they were when the exam landed, by name, with a
 # digest of `<name> <class> <bytes>` for each in name order. The checker reads the working tree's
@@ -320,12 +330,12 @@ STOCK_CORPUS = ROOT / "components" / "lib" / "src" / "zenoh_profile0" / "vectors
 STOCK_FIXED_NAMES = tuple((
     "batch_513_bytes close_extension_present close_reason_unknown close_reserved_flag "
     "close_trailing_byte close_truncated declare_extension_flag declare_interest_flag "
-    "declare_keyexpr_alias declare_reserved_flag declare_token "
+    "declare_keyexpr_alias declare_reserved_flag "
     "declare_truncated_kind dsub_double_slash dsub_empty_suffix dsub_extension_flag "
     "dsub_id_overflow dsub_invalid_utf8 dsub_key_130_bytes dsub_leading_slash dsub_no_suffix "
     "dsub_nonzero_scope dsub_truncated_suffix dsub_wildcard_double_star dsub_wildcard_star "
     "dsub_wildcard_sub empty_batch frame_best_effort frame_empty frame_extension_present "
-    "frame_network_interest frame_network_oam "
+    "frame_network_oam "
     "frame_partial_network_message frame_reserved_flag frame_sn_missing frame_sn_overflow "
     "init_ack_cookie_65_bytes init_ack_cookie_empty init_ack_cookie_len_noncanonical "
     "init_ack_cookie_len_over_u16 init_ack_cookie_len_u16_max init_ack_cookie_truncated "
@@ -346,7 +356,7 @@ STOCK_FIXED_NAMES = tuple((
     "usub_missing_wire_expr_ext usub_no_suffix usub_nonzero_scope usub_reserved_header_bit "
     "usub_wildcard usub_wrong_ext_id usub_zbuf_length_132 usub_zbuf_truncated"
 ).split())
-STOCK_FIXED_DIGEST = "c6c2e2f7d49b0600686f6f4052feccff45b062bcfd0ef7d23a378c67b0d3bffd"
+STOCK_FIXED_DIGEST = "0d240fade98096600a826406fd65e3225667afb37645902a2e3f90b270356158"
 # The accepted batches are the upstream encoder's output and are pinned by name, bytes and
 # summary: replacing one, dropping one or renaming a copy all change the digest.
 STOCK_ACCEPTED_NAMES = tuple((
@@ -2821,6 +2831,68 @@ def rmw_token_main(controls_only: bool) -> int:
     return 0
 
 
+RMW_ENTITY_FILTER = "zenoh_link::entity_tests::"
+# The exam's own Rust tests, by name: a filter that matches nothing passes silently.
+RMW_ENTITY_TESTS = tuple(f"zenoh_link::entity_tests::{name}" for name in (
+    "the_client_entity_exam",
+))
+
+
+def exam_lines_entity(output: str) -> list[str]:
+    """The `[zenoh-exam] cliententity ...` lines of a run, with the marker removed."""
+    return [line for line in exam_lines(output) if line.startswith("cliententity ")]
+
+
+def run_rmw_entity() -> list[str]:
+    try:
+        zenoh_rmw_client_put_exam.judge(run_rmw_client_put())
+    except zenoh_rmw_client_put_exam.ClientPutExamError as error:
+        fail(str(error))
+    rows = ("\n".join(" ".join((name, syn, ack, open_ack, *forwarded)) for name, syn, ack, open_ack, forwarded in zenoh_rmw_router_data.RUNS))
+    stdout, output = cargo_tests((RMW_ENTITY_FILTER,), {**_os.environ, "ZENOH_RMW_ROUTER_DATA_RUNS": rows})
+    passed = tests_passed(output)
+    missing = [name for name in RMW_ENTITY_TESTS if name not in passed]
+    if missing:
+        fail(f"rmw-entity: the exam's tests did not run and pass ({len(missing)} of {len(RMW_ENTITY_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines_entity(stdout)
+
+
+def rmw_entity_main(controls_only: bool) -> int:
+    try:
+        zenoh_rmw_client_put_exam.all_controls()
+    except zenoh_rmw_client_put_exam.ClientPutExamError as error:
+        fail(str(error))
+    sample = "\n".join(f"test {name} ... ok" for name in RMW_ENTITY_TESTS[1:])
+    if all(name in tests_passed(sample) for name in RMW_ENTITY_TESTS):
+        fail("control: a run with an rmw-entity exam test missing was read as complete")
+    exam = zenoh_rmw_entity_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        positive, refusals = exam.judge(exam.good_lines())
+    except exam.EntityExamError as error:
+        fail(str(error))
+    if positive + refusals != exam.PINNED_CASES:
+        fail(f"rmw-entity: an honest transcript is {positive + refusals} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-entity: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"rmw-entity: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-entity: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 rmw-entity judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = exam.judge(run_rmw_entity())
+    except exam.EntityExamError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=rmw-entity cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 rmw-entity check: a client-role link declared the node, publisher, subscription, service server and service client tokens of a Slime node, withdrew one and closed")
+    return 0
+
+
 def rmw_data_link_main(controls_only: bool) -> int:
     try:
         zenoh_rmw_exam.all_controls()
@@ -3266,6 +3338,43 @@ def priorities_main(controls_only: bool) -> int:
     print(f"[zenoh-profile0] slice=priorities cases={cases} refusals={refusals} controls={refused_controls}")
     devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
     print("zenoh profile 0 priorities check: a link sends each publication on the lane of its priority and drains a queue highest priority first")
+    return 0
+
+
+BEST_EFFORT_FILTER = "zenoh_best_effort::"
+# The exam's own Rust test, by name: a filter that matches nothing passes silently.
+BEST_EFFORT_TESTS = ("zenoh_best_effort::the_best_effort_exam",)
+
+
+def run_best_effort() -> list[str]:
+    stdout, output = cargo_tests((BEST_EFFORT_FILTER,), {**_os.environ})
+    missing = [name for name in BEST_EFFORT_TESTS if name not in tests_passed(output)]
+    if missing:
+        fail(f"best-effort: the exam's tests did not run and pass ({len(missing)} of {len(BEST_EFFORT_TESTS)}): {', '.join(missing)}")
+    return exam_lines(stdout)
+
+
+def best_effort_main(controls_only: bool) -> int:
+    neighbour_controls(subscribers=False)
+    try:
+        refused_controls = zenoh_best_effort_exam.all_controls()
+        positive, refusals = zenoh_best_effort_exam.judge(zenoh_best_effort_exam.good_lines())
+    except zenoh_best_effort_exam.BestEffortError as error:
+        fail(str(error))
+    if positive + refusals != zenoh_best_effort_exam.PINNED_CASES:
+        fail(f"best-effort: an honest transcript is {positive + refusals} cases, the checker pins {zenoh_best_effort_exam.PINNED_CASES}")
+    if refused_controls != zenoh_best_effort_exam.PINNED_CONTROLS:
+        fail(f"best-effort: {refused_controls} controls, the checker pins {zenoh_best_effort_exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 best-effort judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = zenoh_best_effort_exam.judge(run_best_effort())
+    except zenoh_best_effort_exam.BestEffortError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=best-effort cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 best-effort check: a link sends a publication on the best-effort lane of its priority, and refuses it without lanes")
     return 0
 
 
@@ -3894,6 +4003,43 @@ def service_fault_main(controls_only: bool) -> int:
     return 0
 
 
+SERVICE_STACK_BOOT_CONTROLS = 32
+
+
+def stack_boot_main(controls_only: bool) -> int:
+    """The stack the service measures on seL4. The facts are read first. The arm then boots the four-holder image under QEMU,
+    and the judge reads the stack line the service prints after its last line."""
+    exam = zenoh_stack_boot_exam
+    try:
+        refusals = exam.fact_controls() + exam.controls()
+        if refusals != SERVICE_STACK_BOOT_CONTROLS:
+            fail(f"stack-boot: {refusals} controls, the checker pins {SERVICE_STACK_BOOT_CONTROLS}")
+        if controls_only:
+            print(f"zenoh profile 0 stack-boot judge: refused {refusals} corrupted inputs")
+            return 0
+        cases = exam.check_facts()
+    except exam.StackBootError as error:
+        fail(f"stack-boot: {error}")
+    with tempfile.TemporaryDirectory() as scratch:
+        transcript = _Path(scratch) / "transcript.txt"
+        arm = subprocess.run(
+            [_sys.executable, str(ROOT / "scripts" / "check" / "check-sel4-io-network-plane.py"), "--arm", "zenoh-service-four", "--transcript", str(transcript)],
+            cwd=ROOT, capture_output=True, text=True, env={**_os.environ},
+        )
+        if arm.returncode != 0:
+            _sys.stderr.write((arm.stdout + arm.stderr)[-4000:])
+            fail(f"stack-boot: the zenoh-service-four arm exited {arm.returncode}")
+        lines = [line.strip() for line in transcript.read_text(encoding="utf-8").splitlines() if line.strip().startswith("[zenoh-service] ")]
+    try:
+        used, span, declared = exam.judge(lines)
+    except exam.StackBootError as error:
+        fail(f"stack-boot: {error}")
+    print(f"[zenoh-profile0] slice=stack-boot used={used} span={span} declared={declared} cases={cases + 1} controls={refusals}")
+    devloop_observations.record(casesObserved=cases + 1, negativeControlsRefused=refusals)
+    print("zenoh profile 0 stack-boot check: the service ran four holders in less stack than it declares")
+    return 0
+
+
 GRANTS_TABLE_TEST = "every_table_decodes_to_its_rows_or_is_refused"
 TABLE_LINE = re.compile(r"\[zenoh-exam\] (grantstable .*)$")
 
@@ -4406,7 +4552,7 @@ def lost_holder_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-client-put", "rmw-token", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -4437,6 +4583,8 @@ def main() -> int:
         return rmw_client_put_main(arguments.controls_only)
     if arguments.slice == "rmw-token":
         return rmw_token_main(arguments.controls_only)
+    if arguments.slice == "rmw-entity":
+        return rmw_entity_main(arguments.controls_only)
     if arguments.slice == "rmw-live":
         return rmw_live_main(arguments.controls_only)
     if arguments.slice == "rmw-discover":
@@ -4461,6 +4609,8 @@ def main() -> int:
         return qos_main(arguments.controls_only)
     if arguments.slice == "congestion":
         return congestion_main(arguments.controls_only)
+    if arguments.slice == "best-effort":
+        return best_effort_main(arguments.controls_only)
     if arguments.slice == "priorities":
         return priorities_main(arguments.controls_only)
     if arguments.slice == "grants":
@@ -4489,6 +4639,8 @@ def main() -> int:
         return service_booted_main(arguments.controls_only)
     if arguments.slice == "service-fault":
         return service_fault_main(arguments.controls_only)
+    if arguments.slice == "stack-boot":
+        return stack_boot_main(arguments.controls_only)
     if arguments.slice == "service-four":
         return service_four_main(arguments.controls_only)
     if arguments.slice == "service-peer":
