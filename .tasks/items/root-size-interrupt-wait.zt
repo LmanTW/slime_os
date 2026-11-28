@@ -1,0 +1,59 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a222c9-eca3-785a-a9e5-0bb9991951ea" "root-size-interrupt-wait" "planes-mechanism"
+  "The root-size budget holds the root that dispatches a declared interrupt"
+  "The implementation of io-interrupt-wait-source adds interrupt-row admission to the boot role and interrupt dispatch to the ioResource role. root_size_check refuses it: boot holds 5845 code lines against 5800, ioResource 3464 against 3300, and the series 33640 against 33350. main holds 5798, 3270 and 33340. The size checker grades promises, so only a new item changes it.")
+  with {
+    intent = #planned;
+    depends = {
+      "01a21579-f36d-77fa-a944-c3dadcce58f4";
+    };
+    owns = {
+      "slime-root/src/generation.rs";
+      "slime-root/src/device.rs";
+      "slime-root/src/graph_runtime/services/io_resource.rs";
+    };
+    supersedes = {
+      "01a2115a-e389-78ba-abf4-1f5f4cd52ed6/boot-within-5800";
+      "01a2115a-e389-78ba-abf4-1f5f4cd52ed6/io-resource-within-3300";
+      "01a2115a-e389-78ba-abf4-1f5f4cd52ed6/series-within-33350";
+    };
+    nonGoals = {
+      h.nonGoal "The promises root-test-impls (series at most 32893, core at most 14737) and root-role-names (series at most 32899). main holds the series at 33340 and core at 14950, so both fail before this item. Whether to supersede them is a human decision." h.agentDefault;
+      h.nonGoal "An acceptance that fails on main. main holds boot at 5798, ioResource at 3270 and the series at 33340, so a pull request that only activates this item passes it. The implementation pull request of io-interrupt-wait-source activates both items, and that order is the control." (h.acceptedDefault "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-29: the owner chose to state the limit as a non-goal over a lower bound on ioResourceCodeLines, after review round 1 of PR 1275");
+      h.nonGoal "A lower count in any role. The dispatch's lines stay where they are; this item moves three ceilings and no role assignment." h.agentDefault;
+    };
+    requirements = {
+      h.req "boot-within-5850"
+        "root_size_check counts at most 5850 code lines in the boot role, and reports the count as bootCodeLines. It replaces boot-within-5800 of root-size-pci-binding."
+        { "root_size_check"; };
+      h.req "io-resource-within-3500"
+        "root_size_check counts at most 3500 code lines in the ioResource role, and reports the count as ioResourceCodeLines. It replaces io-resource-within-3300 of root-size-pci-binding."
+        { "root_size_check"; };
+      h.req "series-within-33650"
+        "root_size_check counts at most 33650 code lines in the series, and reports the count as seriesCodeLines. It replaces series-within-33350 of root-size-pci-binding."
+        { "root_size_check"; };
+    };
+    acceptance = {
+      h.observedWhere "root_size_check" {
+        h.atMost "bootCodeLines" 5850;
+        h.atMost "ioResourceCodeLines" 3500;
+        h.atMost "seriesCodeLines" 33650;
+      };
+    };
+    decisions = {
+      h.decided "graders-change-in-the-planning-pull-request"
+        "The planning pull request of this item changes scripts/check/check-root-size.py: the boot ceiling rises from 5800 to 5850, the ioResource ceiling from 3300 to 3500, and the series ceiling from 33350 to 33650."
+        "the size checker grades promises, so it changes only in a pull request that adds an item, as root-size-pci-binding did"
+        (h.fromHuman "Planning PR for the root-size ceilings" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-28, choosing a size item over trimming the interrupt dispatch first")
+        { "boot-within-5850"; "io-resource-within-3500"; "series-within-33650"; };
+      h.decided "ceilings-are-measured-counts-rounded-up"
+        "Each new ceiling is the count the root holds with the interrupt dispatch, rounded up to a multiple of 50: boot 5845, ioResource 3464, series 33640."
+        "the checker's rule for every role ceiling is the measured count rounded up to a multiple of 50, and the counts come from commit 52c7348f, the implementation of io-interrupt-wait-source"
+        h.agentDefault
+        { "boot-within-5850"; "io-resource-within-3500"; "series-within-33650"; };
+    };
+  };
+
+item
