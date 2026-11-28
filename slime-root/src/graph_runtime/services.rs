@@ -45,6 +45,9 @@ pub(super) fn serve_instance_graph(
     #[cfg(slime_boot_selector)] boot_runtime: &mut boot_selector::BootRuntime,
 ) -> Result<(), Stop> {
     reclaim::report_memory_census(allocator, tasks, 0);
+    // A declared interrupt row's line signals the notification bound to this
+    // thread, so its arrival wakes the receive below.
+    io_service.dispatch_notification = Some(timer_adapter.notification());
     let report_backing =
         generation.boot_action == boot_contracts::generation::BootAction::PrivateMemory;
     if report_backing {
@@ -241,6 +244,16 @@ pub(super) fn serve_instance_graph(
         // quotas bound the work performed by each wake.
         let reception = ipc::recv_request(endpoint);
         let (info, badge) = (reception.info, reception.badge);
+        // A dispatched interrupt arrives on the same bound notification as the
+        // timer, so one wake can carry both. Dispatch bits are above every task
+        // badge, so they are routed before the badge is read as a task.
+        if badge & io_resource::DISPATCH_MASK != 0 {
+            io_resource::dispatch_interrupts(io_service, wait_set_service, tasks, badge);
+            if badge & !io_resource::DISPATCH_MASK == timer_adapter.signal_badge() {
+                service_clock_source(clock_service, timer_adapter);
+            }
+            continue;
+        }
         if badge == timer_adapter.signal_badge() {
             // A bound-Notification delivery writes the badge register only;
             // message-info registers retain unrelated state and are not a
@@ -475,6 +488,9 @@ pub(super) fn serve_instance_graph(
                 crate::io_resource::DriverId(u64::from(id.0)),
                 label,
                 &words,
+                (label == io_resource_labels::IRQ_ACK)
+                    .then(|| wait_set_service.interrupt_badge(id, words[0] as u32))
+                    .flatten(),
             ));
             continue;
         }

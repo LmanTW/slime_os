@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a21579-f36d-77fa-a944-c3dadcce58f4" "io-interrupt-wa
   "A driver waits on its declared interrupt through a root-dispatched wait-set source"
   "The root binds a driver's interrupt to a notification that only the root holds, and nothing waits on it. No product path records an arrival, so `IRQ_ACK` can only bind a line or refuse an acknowledgement. Every driver polls its device, and the xHCI driver of usb-xhci-device-descriptor cannot wait for its event ring.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "contracts/wait-set/v3/**";
       "boot-contracts/src/lib.rs";

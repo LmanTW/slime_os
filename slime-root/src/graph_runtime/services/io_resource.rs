@@ -12,11 +12,45 @@ struct QueueRecord {
     pages: usize,
 }
 
+/// Interrupt sources the root dispatches to declared waiters at one time.
+const MAX_DISPATCHES: usize = 4;
+
+/// The badge bit dispatch row `index` carries on the root's bound notification.
+///
+/// That notification also delivers the timer's badge, and the endpoint it is
+/// bound beside delivers task badges, so dispatch bits come from the top of the
+/// word, where neither reaches.
+const fn dispatch_bit(index: usize) -> u64 {
+    1 << (63 - index)
+}
+
+/// Every badge bit a dispatched arrival can carry.
+pub(crate) const DISPATCH_MASK: u64 = !((1u64 << (64 - MAX_DISPATCHES)) - 1);
+
+const _: () = assert!(TaskId(MAX_TASKS as u32).fault_badge() & DISPATCH_MASK == 0);
+
+/// One interrupt source the root dispatches to its holder's declared
+/// `interrupt` wait-set row.
+#[derive(Clone, Copy)]
+struct Dispatch {
+    task: TaskId,
+    source: IrqSourceId,
+    /// The holder's interrupt-source slot, which the row drains.
+    slot: u32,
+    arrived: u64,
+    acked: u64,
+    refused: u64,
+}
+
 pub(crate) struct IoResourceService {
     pub table: ResourceTable,
     next_epoch: [u64; generation::MAX_ADMITTED_INSTANCES],
     dma_pages: [Option<device::DmaPage>; MAX_DMA_MAPPINGS],
     queues: [Option<QueueRecord>; MAX_DMA_MAPPINGS],
+    dispatches: [Option<Dispatch>; MAX_DISPATCHES],
+    /// The notification bound to the root's service thread. A dispatched
+    /// source signals it, so an arrival wakes the root's blocking receive.
+    pub dispatch_notification: Option<sel4::cap::Notification>,
 }
 
 impl IoResourceService {
@@ -26,6 +60,46 @@ impl IoResourceService {
             next_epoch: [1; generation::MAX_ADMITTED_INSTANCES],
             dma_pages: [const { None }; MAX_DMA_MAPPINGS],
             queues: [None; MAX_DMA_MAPPINGS],
+            dispatches: [None; MAX_DISPATCHES],
+            dispatch_notification: None,
+        }
+    }
+}
+
+/// Record each dispatched arrival that `badge` carries, then wake the source's
+/// declared waiter.
+///
+/// The root learns the arrival from the kernel's signal alone and reads no
+/// device register. The line stays masked until the holder acknowledges this
+/// arrival's sequence, so one source records at most one pending arrival.
+pub(super) fn dispatch_interrupts(
+    service: &mut IoResourceService,
+    wait_sets: &wait_set::WaitSetService,
+    tasks: &TaskTable<MAX_TASKS>,
+    badge: u64,
+) {
+    for (index, row) in service.dispatches.iter_mut().enumerate() {
+        let Some(row) = row else {
+            continue;
+        };
+        if badge & dispatch_bit(index) == 0 {
+            continue;
+        }
+        match service.table.interrupt_arrived(row.source) {
+            Ok(_) => {
+                row.arrived += 1;
+                if !wait_sets.signal_interrupt(tasks, row.task, row.slot) {
+                    crate::diagnostic_println!(
+                        "SLIME_IO irq undelivered task={} arrived={}",
+                        row.task.0,
+                        row.arrived
+                    );
+                }
+            }
+            Err(error) => crate::diagnostic_println!(
+                "SLIME_IO irq arrival refused task={} error={error:?}",
+                row.task.0
+            ),
         }
     }
 }
@@ -39,6 +113,11 @@ struct Sel4IoAdapter<'a> {
     dma_pages: &'a mut [Option<device::DmaPage>; MAX_DMA_MAPPINGS],
     queues: &'a mut [Option<QueueRecord>; MAX_DMA_MAPPINGS],
     loan_frames: Option<shared_buffer::LoanFrames>,
+    /// The root notification and badge a dispatched bind signals; `None` keeps
+    /// the source's root-private notification.
+    dispatch: Option<(sel4::cap::Notification, sel4::Word)>,
+    /// The interrupt number the last bind acquired.
+    bound_irq: Option<sel4::Word>,
 }
 
 impl Sel4IoAdapter<'_> {
@@ -198,11 +277,18 @@ impl IoResourceAdapter for Sel4IoAdapter<'_> {
                     + descriptor.offset,
             ),
         };
-        let binding = device::DeviceIrq::acquire(self.allocator, irq, VIRTIO_IRQ_BADGE, true)
-            .map_err(|_| AdapterError::IrqFailed)?;
+        let binding = match self.dispatch {
+            Some((notification, badge)) => {
+                device::DeviceIrq::acquire_on(self.allocator, irq, notification, badge, true)
+            }
+            None => device::DeviceIrq::acquire(self.allocator, irq, VIRTIO_IRQ_BADGE, true),
+        }
+        .map_err(|_| AdapterError::IrqFailed)?;
         self.inventory
             .put_irq(index, binding)
-            .map_err(|_| AdapterError::IrqFailed)
+            .map_err(|_| AdapterError::IrqFailed)?;
+        self.bound_irq = Some(irq);
+        Ok(())
     }
 
     /// Acknowledge through the same device-keyed slot `bind_irq` filled.
@@ -563,6 +649,8 @@ pub(super) fn reclaim_driver(
         dma_pages: &mut service.dma_pages,
         queues: &mut service.queues,
         loan_frames: None,
+        dispatch: None,
+        bound_irq: None,
     };
     let (actions, fresh) = service.table.reclaim_driver(&mut adapter, driver)?;
     service.next_epoch[instance] = fresh.0;
@@ -593,6 +681,20 @@ pub(super) fn reclaim_driver(
         actions.len(),
         fresh.0,
     );
+    if let Some(row) = service
+        .dispatches
+        .iter_mut()
+        .find(|row| row.is_some_and(|row| row.task == task))
+        .and_then(Option::take)
+    {
+        crate::diagnostic_println!(
+            "SLIME_IO irq summary task={} arrived={} acked={} refused={}",
+            task.0,
+            row.arrived,
+            row.acked,
+            row.refused
+        );
+    }
     Ok(())
 }
 pub(super) fn revoke_buffer_lease(
@@ -616,6 +718,8 @@ pub(super) fn revoke_buffer_lease(
         dma_pages: &mut service.dma_pages,
         queues: &mut service.queues,
         loan_frames: None,
+        dispatch: None,
+        bound_irq: None,
     };
     match service.table.revoke_lease(&mut adapter, lease) {
         Ok(_) | Err(ResourceError::LeaseNotLive) => Ok(()),
@@ -634,6 +738,9 @@ pub(super) fn serve_io_resource(
     driver: DriverId,
     label: sel4::Word,
     words: &[sel4::Word; ipc::FAST_MESSAGE_REGISTERS],
+    // The badge of the caller's declared `interrupt` wait-set row on the slot
+    // an `IRQ_ACK` names, if it declares one.
+    interrupt_badge: Option<u64>,
 ) -> Response {
     let Some(table) = tasks.authority(task) else {
         return denied();
@@ -651,6 +758,8 @@ pub(super) fn serve_io_resource(
         dma_pages: &mut service.dma_pages,
         queues: &mut service.queues,
         loan_frames: None,
+        dispatch: None,
+        bound_irq: None,
     };
     match label {
         io_resource_labels::BIND => {
@@ -952,41 +1061,103 @@ pub(super) fn serve_io_resource(
                 |_| Response::success(0, 0),
             )
         }
-        io_resource_labels::IRQ_ACK => {
-            let Some(graph::CapabilityEntry::InterruptSource(cap)) = table.get(words[0] as u32)
-            else {
-                return denied();
-            };
-            if !cap.rights.allows(boot_contracts::generation::RIGHT_IRQ_ACK) {
-                return denied();
-            }
-            let epoch = DriverEpoch(words[1]);
-            let Some(device) = service.table.device(driver) else {
-                return denied();
-            };
-            let source = IrqSourceId(device.0);
-            if words[2] == 0 {
-                return mapped(
-                    service
-                        .table
-                        .bind_irq(&mut adapter, driver, device, epoch, source),
-                    |_| Response::success(0, epoch.0 as sel4::Word),
-                );
-            }
-            mapped(
-                service.table.ack_irq(
-                    &mut adapter,
-                    driver,
-                    IrqHandle {
-                        driver,
-                        source,
-                        epoch,
-                        sequence: words[2],
-                    },
-                ),
-                |_| Response::success(words[2] as i64, epoch.0 as sel4::Word),
-            )
-        }
+        io_resource_labels::IRQ_ACK => serve_irq_ack(
+            &mut service.table,
+            &mut service.dispatches,
+            service.dispatch_notification,
+            &mut adapter,
+            table.get(words[0] as u32),
+            task,
+            driver,
+            words,
+            interrupt_badge,
+        ),
         _ => invalid(),
     }
+}
+
+/// Bind the line of the interrupt source in `entry` when `words[2]` is zero,
+/// otherwise acknowledge arrival `words[2]`. A source with a declared row
+/// takes a dispatch row on its bind and counts each acknowledgement.
+#[allow(clippy::too_many_arguments)]
+fn serve_irq_ack(
+    table: &mut ResourceTable,
+    dispatches: &mut [Option<Dispatch>; MAX_DISPATCHES],
+    dispatch_notification: Option<sel4::cap::Notification>,
+    adapter: &mut Sel4IoAdapter<'_>,
+    entry: Option<graph::CapabilityEntry>,
+    task: TaskId,
+    driver: DriverId,
+    words: &[sel4::Word; ipc::FAST_MESSAGE_REGISTERS],
+    interrupt_badge: Option<u64>,
+) -> Response {
+    let Some(graph::CapabilityEntry::InterruptSource(cap)) = entry else {
+        return denied();
+    };
+    if !cap.rights.allows(boot_contracts::generation::RIGHT_IRQ_ACK) {
+        return denied();
+    }
+    let epoch = DriverEpoch(words[1]);
+    let Some(device) = table.device(driver) else {
+        return denied();
+    };
+    let source = IrqSourceId(device.0);
+    if words[2] == 0 {
+        // A source with a declared row signals the root's own
+        // notification; every other source keeps its private one.
+        let row = match interrupt_badge {
+            None => None,
+            Some(badge) => {
+                let free = dispatches.iter().position(Option::is_none);
+                let (Some(notification), Some(index)) = (dispatch_notification, free) else {
+                    return denied();
+                };
+                adapter.dispatch = Some((notification, dispatch_bit(index)));
+                Some((index, badge))
+            }
+        };
+        let bound = table.bind_irq(adapter, driver, device, epoch, source);
+        if bound.is_ok()
+            && let Some((index, badge)) = row
+        {
+            dispatches[index] = Some(Dispatch {
+                task,
+                source,
+                slot: words[0] as u32,
+                arrived: 0,
+                acked: 0,
+                refused: 0,
+            });
+            crate::diagnostic_println!(
+                "SLIME_IO irq dispatch task={} irq={} badge={badge:#x}",
+                task.0,
+                adapter.bound_irq.unwrap_or(0)
+            );
+        }
+        return mapped(bound, |_| Response::success(0, epoch.0 as sel4::Word));
+    }
+    let acked = table.ack_irq(
+        adapter,
+        driver,
+        IrqHandle {
+            driver,
+            source,
+            epoch,
+            sequence: words[2],
+        },
+    );
+    if let Some(row) = dispatches
+        .iter_mut()
+        .flatten()
+        .find(|row| row.task == task && row.source == source)
+    {
+        if acked.is_ok() {
+            row.acked += 1;
+        } else {
+            row.refused += 1;
+        }
+    }
+    mapped(acked, |_| {
+        Response::success(words[2] as i64, epoch.0 as sel4::Word)
+    })
 }

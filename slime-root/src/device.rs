@@ -572,6 +572,9 @@ pub struct DeviceIrq {
     notification: sel4::cap::Notification,
     signal: sel4::cap::Notification,
     irq: sel4::Word,
+    /// Whether this binding allocated `notification`. A dispatched binding
+    /// signals the root's own bound notification, which outlives it.
+    owns_notification: bool,
 }
 
 impl DeviceIrq {
@@ -621,6 +624,70 @@ impl DeviceIrq {
             notification: notification_slot.cap(),
             signal: signal_slot.cap(),
             irq,
+            owns_notification: true,
+        })
+    }
+
+    /// Claim `irq` and bind it to a badged copy of `notification`, which the
+    /// caller owns and keeps.
+    ///
+    /// The root dispatches a declared interrupt through the notification bound
+    /// to its own service thread, so an arrival wakes the root's one blocking
+    /// receive. The badge must be distinct from every other producer on that
+    /// notification. [`Self::release`] deletes only this binding's own caps.
+    pub fn acquire_on(
+        allocator: &mut ObjectAllocator,
+        irq: sel4::Word,
+        notification: sel4::cap::Notification,
+        badge: sel4::Word,
+        level_triggered: bool,
+    ) -> Result<Self, DeviceError> {
+        let signal_slot = allocator
+            .reserve_slot::<sel4::cap_type::Notification>()
+            .map_err(DeviceError::Allocate)?;
+        let irq_handler_slot = match allocator.reserve_slot::<sel4::cap_type::IrqHandler>() {
+            Ok(slot) => slot,
+            Err(error) => {
+                allocator.release_slot(signal_slot.index());
+                return Err(DeviceError::Allocate(error));
+            }
+        };
+        let root_cnode = sel4::init_thread::slot::CNODE.cap();
+        let bound = (|| {
+            root_cnode
+                .absolute_cptr(signal_slot.cptr())
+                .mint(
+                    &root_cnode.absolute_cptr(notification),
+                    sel4::CapRightsBuilder::none().write(true).build(),
+                    badge,
+                )
+                .map_err(DeviceError::Irq)?;
+            crate::irq_control::acquire_handler(
+                irq,
+                level_triggered,
+                &root_cnode.absolute_cptr(irq_handler_slot.cptr()),
+            )
+            .map_err(DeviceError::Irq)?;
+            irq_handler_slot
+                .cap()
+                .irq_handler_set_notification(signal_slot.cap())
+                .map_err(DeviceError::Irq)
+        })();
+        if let Err(error) = bound {
+            for slot in [irq_handler_slot.index(), signal_slot.index()] {
+                let _ = root_cnode
+                    .absolute_cptr(sel4::cap::Unspecified::from_bits(slot as sel4::Word))
+                    .delete();
+                allocator.release_slot(slot);
+            }
+            return Err(error);
+        }
+        Ok(Self {
+            irq_handler: irq_handler_slot.cap(),
+            notification,
+            signal: signal_slot.cap(),
+            irq,
+            owns_notification: false,
         })
     }
 
@@ -654,18 +721,19 @@ impl DeviceIrq {
             .irq_handler_clear()
             .map_err(DeviceError::Irq)?;
         let root = sel4::init_thread::slot::CNODE.cap();
-        for cap in [
-            self.signal.bits(),
-            self.notification.bits(),
-            self.irq_handler.bits(),
-        ] {
+        let owned = [
+            Some(self.signal.bits()),
+            self.owns_notification.then_some(self.notification.bits()),
+            Some(self.irq_handler.bits()),
+        ];
+        for cap in owned.into_iter().flatten() {
             root.absolute_cptr(sel4::cap::Unspecified::from_bits(cap))
                 .delete()
                 .map_err(DeviceError::Irq)?;
         }
-        allocator.release_slot(self.signal.bits() as usize);
-        allocator.release_slot(self.notification.bits() as usize);
-        allocator.release_slot(self.irq_handler.bits() as usize);
+        for cap in owned.into_iter().flatten() {
+            allocator.release_slot(cap as usize);
+        }
         Ok(())
     }
 }

@@ -1,43 +1,44 @@
-//! C9.2 supervision-source delivery.
+//! C9.2 supervision-source and interrupt-source delivery.
 //!
 //! The root owns no wait set: no ready queue, no source registry, no notion of
 //! which component is currently blocked. What it owns here is exactly one thing
 //! C9.1 already established the shape of — a badged write capability it signals
 //! when something a waiter declared an interest in happens.
 //!
-//! # Why only supervision sources are here
+//! # Why only supervision and interrupt sources are here
 //!
-//! Of the eight declared source kinds, five are signalled by a peer: a publisher
+//! Of the nine declared source kinds, five are signalled by a peer: a publisher
 //! signals its subscriber's ring, a client signals a broker's control edge, a
 //! driver signals the service it completes work for, and
 //! `slime-root/src/notification.rs` already mints those caps from the
 //! generation's own `notificationBindings`. A timer is signalled by
-//! `crate::clock`, from C9.1's contract data. Admission refuses an interrupt
-//! row, because the root dispatches no interrupt arrival. That leaves peer
-//! death, which no peer can signal — the peer is the thing that died. So the
-//! root signals it, and this module is that one delivery path rather than a
+//! `crate::clock`, from C9.1's contract data. That leaves two sources no peer
+//! can signal: peer death, because the peer is the thing that died, and an
+//! interrupt, because only the root receives the line from the kernel. So the
+//! root signals both, and this module is those two delivery paths rather than a
 //! general mechanism.
 //!
 //! # What a waiter has to already hold
 //!
-//! A supervision source names one of the waiter's own capability slots, and the
-//! root signals the badge only when that slot holds a supervision capability
-//! naming the task that just ended. So death delivery reaches exactly the
-//! components the generation already gave a supervision handle: the badge adds
-//! no authority, only a wake for authority a component already has. A waiter
-//! whose slot holds nothing, or a handle naming a different task, is not
-//! signalled — that is not a missed wake but a peer it was never supervising.
+//! Each of these sources names one of the waiter's own capability slots, and
+//! the root signals the badge only when that slot holds the authority the wake
+//! is about: a supervision capability naming the task that just ended, or the
+//! interrupt source whose line just fired. So a wake reaches exactly the
+//! components the generation already gave that authority: the badge adds no
+//! authority, only a wake for authority a component already has. A waiter whose
+//! slot holds nothing, or a handle naming a different task, is not signalled —
+//! that is not a missed wake but a source it was never granted.
 
 use boot_contracts::wait_set::{SourceKind, WaitSet, waiter_identity};
 
 use crate::graph::CapabilityEntry;
 use crate::task::{MAX_TASKS, TaskId, TaskTable};
 
-/// Supervision sources one task may declare.
+/// Root-signalled sources one task may declare.
 ///
 /// The per-waiter source ceiling: a task could in principle declare every one of
-/// its sources as supervision, so a smaller number here would silently drop a
-/// declared source the resource already admitted.
+/// its sources as supervision or interrupt, so a smaller number here would
+/// silently drop a declared source the resource already admitted.
 pub const MAX_SUPERVISION_SOURCES: usize = boot_contracts::wait_set::MAX_SOURCES_PER_WAITER;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,26 +51,28 @@ pub enum WaitSetError {
     /// A declared source names a Notification this waiter does not wait on, so
     /// the root cannot mint a signal capability for it.
     InvalidNotification,
-    /// The source table declares more supervision sources for one waiter than a
-    /// wait set may hold.
+    /// The source table declares more root-signalled sources for one waiter
+    /// than a wait set may hold.
     SourceLimit,
 }
 
-/// One declared supervision source: which slot names the supervised task, and
-/// which badge to signal when it ends.
+/// One declared root-signalled source: its kind, the waiter's slot that holds
+/// the authority it reports on, and the badge to signal.
 #[derive(Clone, Copy)]
-struct SupervisionSource {
+struct RootSource {
+    kind: SourceKind,
     drain_slot: u32,
+    badge: u64,
     signal: sel4::cap::Notification,
 }
 
 #[derive(Clone, Copy)]
 struct Entry {
     task: TaskId,
-    sources: [Option<SupervisionSource>; MAX_SUPERVISION_SOURCES],
+    sources: [Option<RootSource>; MAX_SUPERVISION_SOURCES],
 }
 
-/// Per-task supervision-source delivery state.
+/// Per-task root-signalled source delivery state.
 pub struct WaitSetService {
     entries: [Option<Entry>; MAX_TASKS],
 }
@@ -90,8 +93,8 @@ impl WaitSetService {
             .count()
     }
 
-    /// Record `task`'s declared supervision sources, minting one badged write
-    /// capability per source.
+    /// Record `task`'s declared supervision and interrupt sources, minting one
+    /// badged write capability per source.
     ///
     /// Called for every launched instance, including one the resource does not
     /// name: an empty row still occupies the table so `clear_task` and
@@ -135,7 +138,9 @@ impl WaitSetService {
                 let entry = sources
                     .entry(index)
                     .ok_or(WaitSetError::InvalidNotification)?;
-                if entry.waiter_identity != identity || entry.kind != SourceKind::Supervision {
+                if entry.waiter_identity != identity
+                    || !matches!(entry.kind, SourceKind::Supervision | SourceKind::Interrupt)
+                {
                     continue;
                 }
                 let drain_slot = entry.drain_slot.ok_or(WaitSetError::InvalidNotification)?;
@@ -162,11 +167,13 @@ impl WaitSetService {
                     .iter_mut()
                     .find(|source| source.is_none())
                     .ok_or(WaitSetError::SourceLimit)?;
-                *free = Some(SupervisionSource {
+                *free = Some(RootSource {
+                    kind: entry.kind,
                     drain_slot,
+                    badge: entry.badge,
                     signal: signal_slot.cap(),
                 });
-                declared += 1;
+                declared += usize::from(entry.kind == SourceKind::Supervision);
             }
         }
         *slot = Some(row);
@@ -192,7 +199,12 @@ impl WaitSetService {
             let Some(waiter) = tasks.get(entry.task) else {
                 continue;
             };
-            for source in entry.sources.iter().flatten() {
+            for source in entry
+                .sources
+                .iter()
+                .flatten()
+                .filter(|source| source.kind == SourceKind::Supervision)
+            {
                 let names_dead = matches!(
                     waiter.capabilities.get(source.drain_slot),
                     Some(CapabilityEntry::Supervision(supervision)) if supervision.task == dead
@@ -204,6 +216,56 @@ impl WaitSetService {
             }
         }
         woken
+    }
+
+    /// The badge of `task`'s interrupt row on capability slot `slot`, if it
+    /// declares one.
+    ///
+    /// The root dispatches a line to a waiter only through such a row; a source
+    /// without one keeps its root-private binding.
+    pub fn interrupt_badge(&self, task: TaskId, slot: u32) -> Option<u64> {
+        self.entries
+            .iter()
+            .flatten()
+            .find(|entry| entry.task == task)?
+            .sources
+            .iter()
+            .flatten()
+            .find(|source| source.kind == SourceKind::Interrupt && source.drain_slot == slot)
+            .map(|source| source.badge)
+    }
+
+    /// Signal `task`'s interrupt row on `slot`, if the waiter's slot still holds
+    /// an interrupt source.
+    ///
+    /// The slot check is the authority test, as in [`Self::signal_death`]: the
+    /// wake follows the interrupt source the generation granted, and a slot
+    /// that no longer holds one is not woken.
+    pub fn signal_interrupt(&self, tasks: &TaskTable<MAX_TASKS>, task: TaskId, slot: u32) -> bool {
+        let Some(waiter) = tasks.get(task) else {
+            return false;
+        };
+        if !matches!(
+            waiter.capabilities.get(slot),
+            Some(CapabilityEntry::InterruptSource(_))
+        ) {
+            return false;
+        }
+        let Some(source) = self
+            .entries
+            .iter()
+            .flatten()
+            .find(|entry| entry.task == task)
+            .and_then(|entry| {
+                entry.sources.iter().flatten().find(|source| {
+                    source.kind == SourceKind::Interrupt && source.drain_slot == slot
+                })
+            })
+        else {
+            return false;
+        };
+        source.signal.signal();
+        true
     }
 
     /// Drop `task`'s row when it terminates.

@@ -971,15 +971,11 @@ fn wait_set_admission(generation: &Generation<'_>) -> Result<Option<usize>, Gene
         Some(Err(_)) => return Err(GenerationError::UnsatisfiableWaitSet),
         None => None,
     };
+    let mut interrupt_rows = [None; wait_set::MAX_ENTRIES];
     for index in 0..sources.entry_count() {
         let entry = sources
             .entry(index)
             .ok_or(GenerationError::UnsatisfiableWaitSet)?;
-        // The root dispatches no interrupt arrival to a waiter, so nothing
-        // would set an interrupt row's badge.
-        if entry.kind == wait_set::SourceKind::Interrupt {
-            return Err(GenerationError::UnsatisfiableWaitSet);
-        }
         // The grant must be one this waiter waits on, resolved through the
         // waiter's own identity so an entry cannot borrow a peer's grant.
         let mut target = None;
@@ -1026,10 +1022,11 @@ fn wait_set_admission(generation: &Generation<'_>) -> Result<Option<usize>, Gene
         if waits != 1 {
             return Err(GenerationError::UnsatisfiableWaitSet);
         }
-        // Three producers write this one word, and a badge belongs to exactly
+        // Four producers write this one word, and a badge belongs to exactly
         // one of them. A peer signals its declared `1 << (slot % 63)`; the root
-        // signals a C9.1 timer badge; and the root signals a supervision badge
-        // when a task the waiter supervises ends. Two producers on one bit would
+        // signals a C9.1 timer badge; the root signals a supervision badge when
+        // a task the waiter supervises ends; and the root signals an interrupt
+        // badge when the waiter's line fires. Two producers on one bit would
         // make a wake ambiguous, and none would make the source unreachable, so
         // both are refused.
         let timer_badge = clocks.is_some_and(|authority| {
@@ -1059,8 +1056,67 @@ fn wait_set_admission(generation: &Generation<'_>) -> Result<Option<usize>, Gene
         if timer_badge != (entry.kind == wait_set::SourceKind::Timer) {
             return Err(GenerationError::UnsatisfiableWaitSet);
         }
+        if entry.kind == wait_set::SourceKind::Interrupt {
+            let drain_slot = entry
+                .drain_slot
+                .ok_or(GenerationError::UnsatisfiableWaitSet)?
+                as usize;
+            let holds_source =
+                binds_interrupt_source(generation, waiter_instance, drain_slot).unwrap_or(false);
+            if !admit_interrupt_row(
+                &mut interrupt_rows,
+                (waiter_instance, drain_slot),
+                holds_source,
+            ) {
+                return Err(GenerationError::UnsatisfiableWaitSet);
+            }
+        }
     }
     Ok(Some(sources.entry_count()))
+}
+
+/// Whether `instance` binds, at capability slot `slot`, an interrupt source
+/// granted to itself.
+fn binds_interrupt_source(
+    generation: &Generation<'_>,
+    instance: usize,
+    slot: usize,
+) -> Result<bool, boot_contracts::generation::DecodeError> {
+    let record = generation.instance(instance)?;
+    for index in 0..record.binding_count() {
+        let binding = generation.binding(record, index)?;
+        if binding.slot != slot {
+            continue;
+        }
+        let grant = generation.grant(binding.grant)?;
+        return Ok(grant.capability_kind
+            == boot_contracts::generation::CapabilityKind::InterruptSource
+            && grant.target == boot_contracts::generation::GrantEndpoint::Instance(instance));
+    }
+    Ok(false)
+}
+
+/// Record one interrupt row, keyed by its waiter and drain slot.
+///
+/// The root signals an interrupt row's badge when the line in that slot fires,
+/// so the slot must hold the waiter's own interrupt source, and one line wakes
+/// at most one row: a second row on the same slot would make one arrival two
+/// wakes.
+fn admit_interrupt_row(
+    rows: &mut [Option<(usize, usize)>],
+    row: (usize, usize),
+    holds_source: bool,
+) -> bool {
+    if !holds_source || rows.iter().flatten().any(|admitted| *admitted == row) {
+        return false;
+    }
+    match rows.iter_mut().find(|free| free.is_none()) {
+        Some(free) => {
+            *free = Some(row);
+            true
+        }
+        None => false,
+    }
 }
 
 /// Locate the generation-authenticated scheduling-class resource, if declared.
@@ -2544,6 +2600,19 @@ mod tests {
         bytes.extend_from_slice(&0u64.to_le_bytes());
         bytes.extend_from_slice(&arrivals.to_le_bytes());
         bytes
+    }
+
+    /// An interrupt row needs its waiter's own interrupt source in its drain
+    /// slot, and a second row on that slot is refused.
+    #[test]
+    fn an_interrupt_row_holds_one_source_of_its_own() {
+        let mut rows = [None; 2];
+        assert!(!super::admit_interrupt_row(&mut rows, (1, 3), false));
+        assert!(super::admit_interrupt_row(&mut rows, (1, 3), true));
+        assert!(!super::admit_interrupt_row(&mut rows, (1, 3), true));
+        assert!(super::admit_interrupt_row(&mut rows, (2, 3), true));
+        // The table is full, so a third row is refused rather than dropped.
+        assert!(!super::admit_interrupt_row(&mut rows, (1, 4), true));
     }
 
     /// A finite plane takes the ceiling it declares, and keeps the default

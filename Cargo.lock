@@ -1239,6 +1239,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "slime-component-irq-wait-probe"
+version = "0.1.0"
+dependencies = [
+ "slime-build-support",
+ "slime-components",
+ "slime-rt",
+]
+
+[[package]]
 name = "slime-component-large-image-owner"
 version = "0.1.0"
 dependencies = [

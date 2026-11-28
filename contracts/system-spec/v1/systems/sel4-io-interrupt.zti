@@ -1,0 +1,163 @@
+{
+  formatVersion = 1;
+  name = "sel4-io-interrupt";
+  generation = 177;
+  targetRequirement = "aarch64-sel4-qemu-virt";
+  bootAction = "wait-set";
+  bootstrapInstance = "init";
+  bootAttempts = 3;
+  components = [
+    "init";
+    "irq-wait-probe";
+  ];
+  placements = [
+    {
+      component = "init";
+      spawnBudget = 0;
+    };
+  ];
+  instances = [
+    {
+      name = "init";
+      executable = "init";
+    };
+    {
+      name = "irq-wait-probe";
+      executable = "irq-wait-probe";
+    };
+  ];
+  grants = [
+    {
+      name = "irq-wait-device";
+      capabilityKind = "device";
+      source = "irq-wait-probe";
+      target = "irq-wait-probe";
+      rights = [
+        "mapMmio";
+      ];
+      transferable = false;
+    };
+    {
+      name = "irq-wait-mmio";
+      capabilityKind = "mmioRegion";
+      source = "irq-wait-probe";
+      target = "irq-wait-probe";
+      rights = [
+        "mapMmio";
+      ];
+      transferable = false;
+    };
+    {
+      name = "irq-wait-interrupt";
+      capabilityKind = "interruptSource";
+      source = "irq-wait-probe";
+      target = "irq-wait-probe";
+      rights = [
+        "irqAck";
+      ];
+      transferable = false;
+    };
+    {
+      name = "irq-wait-dma";
+      capabilityKind = "dmaAccount";
+      source = "irq-wait-probe";
+      target = "irq-wait-probe";
+      rights = [
+        "dmaPin";
+        "dmaRelease";
+      ];
+      transferable = false;
+    };
+  ];
+  slotPins = [
+    {
+      holder = "irq-wait-probe";
+      grant = "irq-wait-device";
+      slot = 0;
+      reason = "componentAbi";
+    };
+    {
+      holder = "irq-wait-probe";
+      grant = "irq-wait-mmio";
+      slot = 1;
+      reason = "componentAbi";
+    };
+    {
+      holder = "irq-wait-probe";
+      grant = "irq-wait-interrupt";
+      slot = 2;
+      reason = "componentAbi";
+    };
+    {
+      holder = "irq-wait-probe";
+      grant = "irq-wait-dma";
+      slot = 3;
+      reason = "componentAbi";
+    };
+  ];
+  extraBindings = [];
+  mintedBindings = [];
+  commandBindings = [];
+  defaultImageBytes = 65536;
+  imageSizes = [];
+  sharedBufferBudgetObject = false;
+  bootLayoutObject = true;
+  interfaceSchemas = [];
+  state = [];
+  notifications = [
+    {
+      name = "irq-wait-wake";
+      source = "init";
+      target = "irq-wait-probe";
+    };
+  ];
+  notificationBindings = [
+    {
+      grant = "irq-wait-wake";
+      holder = "init";
+      role = "signal";
+      slot = 0;
+    };
+    {
+      grant = "irq-wait-wake";
+      holder = "irq-wait-probe";
+      role = "wait";
+      slot = 0;
+    };
+  ];
+  bootProfiles = [];
+  clockAuthority = [];
+  clockAuthorityObject = false;
+  ioResourceBudget = [
+    {
+      holder = "irq-wait-probe";
+      device = 0;
+      mmioBytes = 4096;
+      mmioMappings = 1;
+      irqSources = 1;
+      dmaPages = 2;
+      dmaMappings = 1;
+      bufferLoans = 0;
+      outstandingRequests = 0;
+    };
+  ];
+  ioResourceBudgetObject = true;
+  networkDestinations = [];
+  networkDestinationsObject = false;
+  blockRingAuthority = [];
+  blockRingAuthorityObject = false;
+  waitSet = [
+    {
+      badgeBit = 5;
+      drainSlot = 2;
+      kind = "interrupt";
+      notification = "irq-wait-wake";
+      waiter = "irq-wait-probe";
+    };
+  ];
+  waitSetObject = true;
+  recording = [];
+  recordingObject = false;
+  deploymentConstraint = "Boots under aarch64-sel4-qemu-virt with one QEMU virtio-rng device, and is exercised by io_interrupt_wait_check.";
+  acceptanceCriteria = "the io_interrupt_wait_check gate observes the root dispatch each of the device's interrupts to the probe's declared badge and re-arm the line only on that arrival's acknowledgement.";
+}

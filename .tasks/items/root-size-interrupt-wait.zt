@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a222c9-eca3-785a-a9e5-0bb9991951ea" "root-size-inter
   "The root-size budget holds the root that dispatches a declared interrupt"
   "The implementation of io-interrupt-wait-source adds interrupt-row admission to the boot role and interrupt dispatch to the ioResource role. root_size_check refuses it: boot holds 5845 code lines against 5800, ioResource 3464 against 3300, and the series 33640 against 33350. main holds 5798, 3270 and 33340. The size checker grades promises, so only a new item changes it.")
   with {
-    intent = #planned;
+    intent = #active;
     depends = {
       "01a21579-f36d-77fa-a944-c3dadcce58f4";
     };

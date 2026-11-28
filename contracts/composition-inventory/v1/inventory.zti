@@ -154,6 +154,14 @@
     };
     {
       baseline = "";
+      composition = "sel4-io-interrupt";
+      deferralReason = "";
+      owningGate = "io_interrupt_wait_check";
+      state = "specNative";
+      systemSpec = "contracts/system-spec/v1/systems/sel4-io-interrupt.zti";
+    };
+    {
+      baseline = "";
       composition = "sel4-io-lifetime";
       deferralReason = "";
       owningGate = "io_network_lifetime_check";
