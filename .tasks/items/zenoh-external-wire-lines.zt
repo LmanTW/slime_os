@@ -1,0 +1,57 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.bug "01a22333-66cb-70ed-a707-f6a8a48d5f6e" "zenoh-external-wire-lines" "zenoh-transport"
+  "The Zenoh demo nodes drop every wire line they print"
+  "ros2-demo-publisher-external, ros2-demo-publisher and ros2-demo-subscriber write each node line through a console line of 256 bytes. Each `wire sent` line is 414 bytes, and each `wire received` line is longer, so the line overflows, and `emit` drops it without an error. zenoh_external_check therefore refuses every run with `0 sent batches reported, expected 4`, and rpi5_ros2_zenoh_check refuses with a missing `wire sent sample=0` marker. The buffer has held 256 bytes since #866 wrote every console line in one record. link_wake_check runs zenoh_external_check first, so it fails as well.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/applications/ros2-demo-publisher-external/**";
+      "components/applications/ros2-demo-publisher/**";
+      "components/applications/ros2-demo-subscriber/**";
+    };
+    nonGoals = {
+      h.nonGoal "A change to `slime_rt::console_line`. `emit` returns false for an overflowing line, and this item does not make a caller act on that result." h.agentDefault;
+      h.nonGoal "The entry of zenoh_external_check in `specs/targets.toml`. That file is process class, so a process pull request lists the target under `operator` before this item goes `#active`. rpi5_ros2_zenoh_check is already listed there." h.agentDefault;
+      h.nonGoal "A record of link_wake_check. The operator records it after this item, for the item io-interrupt-wait-source." h.agentDefault;
+    };
+    requirements = {
+      h.req "connector-reports-each-sent-batch"
+        "The external publisher prints one `wire sent` line for each of samples 0 to 3, and zenoh_external_check accepts the run: four samples in the stock listener's receipt and 291 refused controls."
+        { "zenoh_external_check"; };
+      h.req "local-nodes-report-each-batch"
+        "The local publisher prints one `wire sent` line and the subscriber one `wire received` line for each of samples 0 to 3, and rpi5_ros2_zenoh_check accepts the run: four samples, 736 wire bytes and 43 refused controls."
+        { "rpi5_ros2_zenoh_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_external_check" {
+        h.count "casesObserved" 4;
+        h.count "negativeControlsRefused" 291;
+      };
+      h.observedWhere "rpi5_ros2_zenoh_check" {
+        h.count "casesObserved" 4;
+        h.count "bytesObserved" 736;
+        h.count "negativeControlsRefused" 43;
+      };
+    };
+    decisions = {
+      h.decided "console-line-holds-640-bytes"
+        "Each of the three nodes writes each node line through a console line of 640 bytes."
+        "640 is the capacity of `zenoh_node::wire_line`, the longest line the node builds, so no line the node hands to the host overflows the console line"
+        h.agentDefault
+        { "connector-reports-each-sent-batch"; "local-nodes-report-each-batch"; };
+      h.decided "one-item-for-the-three-nodes"
+        "This item owns the local publisher and subscriber as well as the external publisher."
+        "the three nodes carry the same 256-byte console line, and the same change repairs each"
+        (h.fromHuman "Widen to all three" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-29, after review round 1 of PR 1277 showed that rpi5_ros2_zenoh_check refuses on main for the same cause")
+        { "local-nodes-report-each-batch"; };
+      h.decided "operator-records-the-target"
+        "The operator records zenoh_external_check on the host, as link_wake_check already is recorded."
+        "the gate's stock listener comes from a wheel pinned for linux x86_64 and darwin arm64, and the default Evidence runner is linux aarch64"
+        (h.fromHuman "Operator (Recommended)" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-29, choosing an operator record over the x86_64 CI runner")
+        { "connector-reports-each-sent-batch"; };
+    };
+  };
+
+item
