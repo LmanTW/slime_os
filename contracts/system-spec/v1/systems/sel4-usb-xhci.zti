@@ -1,0 +1,169 @@
+{
+  formatVersion = 1;
+  name = "sel4-usb-xhci";
+  generation = 178;
+  targetRequirement = "aarch64-sel4-qemu-virt";
+  bootAction = "wait-set";
+  bootstrapInstance = "init";
+  bootAttempts = 3;
+  components = [
+    "init";
+    "xhci-driver";
+  ];
+  placements = [
+    {
+      component = "init";
+      spawnBudget = 0;
+    };
+  ];
+  instances = [
+    {
+      name = "init";
+      executable = "init";
+    };
+    {
+      name = "xhci-driver";
+      executable = "xhci-driver";
+    };
+  ];
+  grants = [
+    {
+      name = "xhci-device";
+      capabilityKind = "device";
+      source = "xhci-driver";
+      target = "xhci-driver";
+      rights = [
+        "mapMmio";
+      ];
+      transferable = false;
+    };
+    {
+      name = "xhci-mmio";
+      capabilityKind = "mmioRegion";
+      source = "xhci-driver";
+      target = "xhci-driver";
+      rights = [
+        "mapMmio";
+      ];
+      transferable = false;
+    };
+    {
+      name = "xhci-interrupt";
+      capabilityKind = "interruptSource";
+      source = "xhci-driver";
+      target = "xhci-driver";
+      rights = [
+        "irqAck";
+      ];
+      transferable = false;
+    };
+    {
+      name = "xhci-dma";
+      capabilityKind = "dmaAccount";
+      source = "xhci-driver";
+      target = "xhci-driver";
+      rights = [
+        "dmaPin";
+        "dmaRelease";
+      ];
+      transferable = false;
+    };
+  ];
+  slotPins = [
+    {
+      holder = "xhci-driver";
+      grant = "xhci-device";
+      slot = 0;
+      reason = "componentAbi";
+    };
+    {
+      holder = "xhci-driver";
+      grant = "xhci-mmio";
+      slot = 1;
+      reason = "componentAbi";
+    };
+    {
+      holder = "xhci-driver";
+      grant = "xhci-interrupt";
+      slot = 2;
+      reason = "componentAbi";
+    };
+    {
+      holder = "xhci-driver";
+      grant = "xhci-dma";
+      slot = 3;
+      reason = "componentAbi";
+    };
+  ];
+  extraBindings = [];
+  mintedBindings = [];
+  commandBindings = [];
+  defaultImageBytes = 65536;
+  imageSizes = [];
+  sharedBufferBudgetObject = false;
+  bootLayoutObject = true;
+  interfaceSchemas = [];
+  state = [];
+  notifications = [
+    {
+      name = "xhci-wake";
+      source = "init";
+      target = "xhci-driver";
+    };
+  ];
+  notificationBindings = [
+    {
+      grant = "xhci-wake";
+      holder = "init";
+      role = "signal";
+      slot = 0;
+    };
+    {
+      grant = "xhci-wake";
+      holder = "xhci-driver";
+      role = "wait";
+      slot = 0;
+    };
+  ];
+  bootProfiles = [];
+  clockAuthority = [];
+  clockAuthorityObject = false;
+  ioResourceBudget = [
+    {
+      bufferLoans = 0;
+      dmaMappings = 1;
+      dmaPages = 4;
+      holder = "xhci-driver";
+      irqSources = 1;
+      mmioBytes = 16384;
+      mmioMappings = 1;
+      outstandingRequests = 0;
+      pciFunction = {
+        bus = 0;
+        device = 3;
+        function = 0;
+        vendor = 6966;
+        deviceId = 13;
+      };
+    };
+  ];
+  ioResourceBudgetObject = true;
+  networkDestinations = [];
+  networkDestinationsObject = false;
+  blockRingAuthority = [];
+  blockRingAuthorityObject = false;
+  waitSet = [
+    {
+      badgeBit = 5;
+      drainSlot = 2;
+      kind = "interrupt";
+      notification = "xhci-wake";
+      waiter = "xhci-driver";
+    };
+  ];
+  waitSetObject = true;
+  recording = [];
+  recordingObject = false;
+  deploymentConstraint = "Boots under aarch64-sel4-qemu-virt with qemu-xhci at PCI 00:03.0 and one USB device on one root port, and is exercised by usb_xhci_descriptor_check.";
+  acceptanceCriteria = "the usb_xhci_descriptor_check gate observes the driver address the attached device and read the device descriptor its QEMU model holds, under interrupts and with DMA, in a keyboard boot and a tablet boot.";
+}

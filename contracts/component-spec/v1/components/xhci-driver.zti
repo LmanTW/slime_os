@@ -1,0 +1,25 @@
+{
+  formatVersion = 1;
+  name = "xhci-driver";
+  componentType = "service";
+  version = "1.0.0";
+  owner = "root";
+  purpose = "Userspace xHCI driver that addresses the one device on a qemu-xhci root port and reads its device descriptor, under interrupts and with DMA.";
+  implementation = { provider = "workspace"; binary = "xhci-driver"; contentHash = ""; };
+  provides = [ "device"; "dmaAccount"; "interruptSource"; "mmioRegion"; ];
+  requires = [ "device"; "dmaAccount"; "interruptSource"; "mmioRegion"; ];
+  interfaces = [];
+  dependencies = [];
+  communication = { semantic = "none"; qos = []; };
+  configuration = [];
+  lifecycle = [ "Initialize"; "Start"; "Ready"; "Running"; "Error"; ];
+  runtime = {
+    executionEnvironment = "aarch64-sel4-qemu-virt";
+    resource = { stackBytes = 16384; spawnBudget = 0; extraThreads = 0; bufferBytePages = 0; bufferCount = 0; mappingCount = 0; loanCount = 0; privatePageQuota = 0; };
+    devices = [ "device"; ];
+  };
+  health = "required";
+  lifetime = "bounded";
+  compatibility = { platform = "aarch64-sel4-qemu-virt"; interface = "contracts/interface-schema/v1"; dependency = "none"; resource = "atMost"; runtime = "exact"; qos = "none"; };
+  test = { testCondition = "the usb_xhci_descriptor_check gate boots the xHCI composition twice, with a full-speed keyboard and with a high-speed tablet on different root ports"; expectedResult = "the driver addresses the connected device and reports the 18-byte device descriptor its QEMU model holds, then halts the controller"; passFailCriteria = "xhci descriptor plane complete"; requiredTestEnvironment = "usb_xhci_descriptor_check"; };
+}

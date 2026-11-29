@@ -69,9 +69,9 @@ fn bind_declared_pci_functions(
         if declared.is_some() {
             return Err(stop!("pci functions exceed the one this root binds"));
         }
-        declared = Some((quota.device as usize, function));
+        declared = Some((quota.device as usize, function, quota.dma_pages > 0));
     }
-    if let Some((ordinal, function)) = declared {
+    if let Some((ordinal, function, master)) = declared {
         // A declared function takes the next inventory ordinal; the budget
         // names that ordinal, so the two must agree or a grant would reach
         // another device.
@@ -99,7 +99,9 @@ fn bind_declared_pci_functions(
             )
         })?;
         let mut config = RegionConfig(&config_region);
-        let binding = match pci::bind(&mut config, &function, PCI_BAR_GRANULES * GRANULE_SIZE) {
+        // The largest BAR 0 the root's window pages hold.
+        const PCI_BAR_BYTES: usize = PCI_BAR_GRANULES * GRANULE_SIZE;
+        let binding = match pci::bind(&mut config, &function, PCI_BAR_BYTES, master) {
             Ok(binding) => binding,
             Err(pci::BindError::Identity { found }) => {
                 return Err(stop!(

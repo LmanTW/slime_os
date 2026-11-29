@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a212d1-0158-764f-8841-0497ad8f73d0" "usb-xhci-device
   "A userspace xHCI driver reads one USB device descriptor on qemu-arm-virt"
   "The root binds the declared qemu-xhci function, but its command register keeps bus mastering off and no component drives the controller. xHCI needs host memory for its device context array, command ring and event ring, so no USB transfer can run. H3 starts with one driver that addresses one device and reads its descriptor.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "slime-root/src/pci.rs";
       "slime-root/src/pci/**";

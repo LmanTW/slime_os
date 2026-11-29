@@ -1874,6 +1874,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "slime-component-xhci-driver"
+version = "0.1.0"
+dependencies = [
+ "slime-build-support",
+ "slime-rt",
+]
+
+[[package]]
 name = "slime-component-zenoh-holder-delta"
 version = "0.1.0"
 dependencies = [

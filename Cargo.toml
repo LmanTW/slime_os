@@ -663,6 +663,11 @@ opt-level = "s"
 codegen-units = 1
 debug = false
 
+[profile.release.package.slime-component-xhci-driver]
+opt-level = "s"
+codegen-units = 1
+debug = false
+
 [profile.release.package.slime-component-entropy-service]
 opt-level = "s"
 codegen-units = 1

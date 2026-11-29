@@ -5,7 +5,8 @@
 //! identity from that function's configuration space and writes nothing to a
 //! function whose identity differs. On a match it sizes BAR 0, places it at the
 //! base of the 32-bit memory window, routes its INTx pin, and enables memory
-//! decoding only: bus mastering stays off, because this binding grants no DMA.
+//! decoding. Bus mastering follows the DMA budget: the root enables it only for
+//! a function whose budget entry declares DMA pages, and I/O decoding stays off.
 //!
 //! Only the root reads or writes configuration space. A driver receives the
 //! BAR as an MMIO region and the INTx route as an interrupt source; it never
@@ -36,8 +37,10 @@ const BAR0: usize = 0x10;
 const BAR1: usize = 0x14;
 const INTERRUPT_LINE: usize = 0x3C;
 
-/// The command value a bound function holds: memory decoding, nothing else.
+/// The command value every bound function holds: memory decoding.
 pub const COMMAND_MEMORY: u16 = 0x0002;
+/// The command bit a function whose budget declares DMA adds: bus mastering.
+pub const COMMAND_MASTER: u16 = 0x0004;
 
 /// Register access to one function's configuration space.
 pub trait ConfigSpace {
@@ -108,6 +111,8 @@ impl core::fmt::Display for Address<'_> {
 }
 
 /// Bind `declared` through `config`, refusing a BAR 0 larger than `max_size`.
+/// The function masters the bus only when `master` holds, which the caller
+/// derives from a DMA budget: a function without DMA has no bus address to use.
 ///
 /// The identity is read before any write, so a function with another identity
 /// leaves this call exactly as it was found. BAR sizing writes all ones and
@@ -120,6 +125,7 @@ pub fn bind(
     config: &mut impl ConfigSpace,
     declared: &PciFunction,
     max_size: usize,
+    master: bool,
 ) -> Result<Binding, BindError> {
     let found = config.read32(ID);
     if found != declared.identity() {
@@ -169,7 +175,8 @@ pub fn bind(
     if wide {
         config.write32(BAR1, 0);
     }
-    config.write32(COMMAND, u32::from(COMMAND_MEMORY));
+    let master = if master { COMMAND_MASTER } else { 0 };
+    config.write32(COMMAND, u32::from(COMMAND_MEMORY | master));
     Ok(Binding {
         address,
         size,
@@ -235,7 +242,7 @@ mod tests {
     #[test]
     fn binds_bar_0_at_the_window_base_with_memory_decoding_only() {
         let mut config = Xhci::new(XHCI.identity());
-        let binding = bind(&mut config, &XHCI, 0x4000).unwrap();
+        let binding = bind(&mut config, &XHCI, 0x4000, false).unwrap();
         assert_eq!(binding.address, arm_virt::MEM32_BASE);
         assert_eq!(binding.size, 0x4000);
         assert!(binding.wide);
@@ -245,11 +252,22 @@ mod tests {
         assert_eq!(binding.irq, 38);
     }
 
+    /// A function whose budget declares DMA also masters the bus, and still
+    /// decodes no I/O space.
+    #[test]
+    fn a_dma_budget_adds_bus_mastering_only() {
+        let mut config = Xhci::new(XHCI.identity());
+        let binding = bind(&mut config, &XHCI, 0x4000, true).unwrap();
+        assert_eq!(binding.command, COMMAND_MEMORY | COMMAND_MASTER);
+        assert_eq!(binding.command, 0x0006);
+        assert_eq!(config.bars, [0x1000_0004, 0]);
+    }
+
     #[test]
     fn another_identity_is_refused_before_any_write() {
         let mut config = Xhci::new(0x0005_1B36);
         assert_eq!(
-            bind(&mut config, &XHCI, 0x4000),
+            bind(&mut config, &XHCI, 0x4000, false),
             Err(BindError::Identity { found: 0x0005_1B36 })
         );
         assert_eq!(config.writes, 0);
@@ -260,7 +278,10 @@ mod tests {
     #[test]
     fn a_bar_beyond_the_ceiling_leaves_the_function_decoding_nothing() {
         let mut config = Xhci::new(XHCI.identity());
-        assert_eq!(bind(&mut config, &XHCI, 0x2000), Err(BindError::Window));
+        assert_eq!(
+            bind(&mut config, &XHCI, 0x2000, true),
+            Err(BindError::Window)
+        );
         assert_eq!(config.command, 0);
         assert_eq!(config.bars, [0x4, 0]);
     }

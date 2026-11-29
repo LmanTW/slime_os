@@ -1,0 +1,197 @@
+{
+  bootAction = "wait-set";
+  bootstrapInstance = "init";
+  executables = [
+    {
+      commandProfile = [];
+      name = "init";
+      object = "sha256:init";
+      role = "init";
+      spawnBudget = 0;
+    };
+    {
+      commandProfile = [];
+      name = "xhci-driver";
+      object = "sha256:xhci-driver";
+      role = "service";
+      spawnBudget = 0;
+    };
+  ];
+  formatVersion = 1;
+  generation = 178;
+  grants = [
+    {
+      name = "xhci-device";
+      capabilityKind = "device";
+      rights = [
+        "mapMmio";
+      ];
+      source = "xhci-driver";
+      target = "xhci-driver";
+      transferable = false;
+    };
+    {
+      name = "xhci-dma";
+      capabilityKind = "dmaAccount";
+      rights = [
+        "dmaPin";
+        "dmaRelease";
+      ];
+      source = "xhci-driver";
+      target = "xhci-driver";
+      transferable = false;
+    };
+    {
+      name = "xhci-interrupt";
+      capabilityKind = "interruptSource";
+      rights = [
+        "irqAck";
+      ];
+      source = "xhci-driver";
+      target = "xhci-driver";
+      transferable = false;
+    };
+    {
+      name = "xhci-mmio";
+      capabilityKind = "mmioRegion";
+      rights = [
+        "mapMmio";
+      ];
+      source = "xhci-driver";
+      target = "xhci-driver";
+      transferable = false;
+    };
+  ];
+  health = {
+    bootAttempts = 3;
+    requiredInstances = [
+      "init";
+      "xhci-driver";
+    ];
+  };
+  instances = [
+    {
+      autostart = true;
+      bindings = [];
+      dependencies = [];
+      executable = "init";
+      health = "required";
+      lifetime = "bounded";
+      name = "init";
+      owner = "root";
+    };
+    {
+      autostart = true;
+      bindings = [
+        {
+          grant = "xhci-device";
+          slot = 0;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "xhci-dma";
+          slot = 3;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "xhci-interrupt";
+          slot = 2;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "xhci-mmio";
+          slot = 1;
+          slotReason = "componentAbi";
+        };
+      ];
+      dependencies = [];
+      executable = "xhci-driver";
+      health = "required";
+      lifetime = "bounded";
+      name = "xhci-driver";
+      owner = "root";
+    };
+  ];
+  mintedBindings = [];
+  interfaceSchemas = [];
+  objects = [
+    {
+      id = "boot-layout";
+      kind = "resource";
+      size = 4096;
+    };
+    {
+      id = "io-resource-budget";
+      kind = "resource";
+      size = 4096;
+    };
+    {
+      id = "sha256:init";
+      kind = "bootstrap";
+      size = 65536;
+    };
+    {
+      id = "sha256:xhci-driver";
+      kind = "component";
+      size = 65536;
+    };
+    {
+      id = "wait-set";
+      kind = "resource";
+      size = 4096;
+    };
+  ];
+  privateMemoryBudget = [];
+  sharedBufferBudget = [];
+  state = [];
+  target = "aarch64-sel4-qemu-virt";
+  notificationGrants = [
+    {
+      name = "xhci-wake";
+      source = "init";
+      target = "xhci-driver";
+    };
+  ];
+  notificationBindings = [
+    {
+      grant = "xhci-wake";
+      holder = "init";
+      role = "signal";
+      slot = 0;
+    };
+    {
+      grant = "xhci-wake";
+      holder = "xhci-driver";
+      role = "wait";
+      slot = 0;
+    };
+  ];
+  ioResourceBudget = [
+    {
+      bufferLoans = 0;
+      dmaMappings = 1;
+      dmaPages = 4;
+      holder = "xhci-driver";
+      irqSources = 1;
+      mmioBytes = 16384;
+      mmioMappings = 1;
+      outstandingRequests = 0;
+      pciFunction = {
+        bus = 0;
+        device = 3;
+        deviceId = 13;
+        function = 0;
+        vendor = 6966;
+      };
+    };
+  ];
+  waitSet = [
+    {
+      badgeBit = 5;
+      drainSlot = 2;
+      kind = "interrupt";
+      notification = "xhci-wake";
+      waiter = "xhci-driver";
+    };
+  ];
+}
