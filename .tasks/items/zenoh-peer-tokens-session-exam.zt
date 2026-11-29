@@ -1,0 +1,62 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a21b8f-6229-7556-b496-0627c93c69a9" "zenoh-peer-tokens-session-exam" "zenoh-transport"
+  "An exam for a Profile 0 session that takes tokens and INTEREST, judged from what the Rust test prints"
+  "zenoh-peer-tokens names zenoh_session_check and zenoh_xcheck_check for requirements those recipes do not grade. This item adds the recipe zenoh_tokens_check and its judge scripts/lib/zenoh_tokens_exam.py. The judge builds twelve frames from named field values and requires a session to decode each to the values it was built from. It requires the encoder to write four messages byte for byte as the host reference does, five scenarios of the session tables, and fifteen refusals by name and class. Eight of the twelve frames carry bytes the eclipse-zenoh 1.0.0 encoder wrote. The recipe fails until zenoh-peer-tokens lands a Rust test named zenoh_tokens::the_peer_tokens_exam. It adds no decoder.")
+  with {
+    intent = #planned;
+    depends = {
+      "01a20e0a-ffa7-7721-a468-30b0e8c47190";
+    };
+    owns = {
+      "scripts/lib/zenoh_tokens_exam.py";
+      "scripts/check/check-zenoh-profile0.py";
+      "just/hardware.just";
+    };
+    nonGoals = {
+      h.nonGoal "A decoder, an encoder or a session table for tokens or INTEREST. zenoh-peer-tokens owns them." h.agentDefault;
+      h.nonGoal "The xcheck harness in verification/zenoh-xcheck and its declarations line. The comparison with the upstream crates belongs to zenoh-peer-tokens." h.agentDefault;
+      h.nonGoal "The scenario refuse-token-declaration in the queries exam and its generated constants. No single pull request class may carry both." h.agentDefault;
+    };
+    requirements = {
+      h.req "reference-reproduces-upstream"
+        "Before it judges a transcript, the judge builds each of the eight upstream frames from its field values and requires the bytes the eclipse-zenoh 1.0.0 encoder wrote. It refuses a frame name or a frame byte string used twice."
+        { "zenoh_tokens_check"; };
+      h.req "frames-decode-to-their-values"
+        "The Rust test decodes twelve frames the judge hands it: a token in the plain and the network QoS form and with a wide id, three undeclaration forms, and six INTEREST frames. It prints the values it read, and the judge requires each to equal the values the frame was built from."
+        { "zenoh_tokens_check"; };
+      h.req "encoder-writes-the-reference-bytes"
+        "The Rust test writes four messages with the encoder and prints ok for each only when the bytes equal the ones the judge built: a token, a token undeclaration, a restricted INTEREST and a final INTEREST."
+        { "zenoh_tokens_check"; };
+      h.req "session-scenarios"
+        "Five scenarios are reported in this order: a token held by id, a current INTEREST not held, a standing INTEREST held until its final, a frame refused midway that undoes its declarations, and a close that forgets them."
+        { "zenoh_tokens_check"; };
+      h.req "refuses-fifteen-variants"
+        "The session refuses 15 named variants with the class the judge fixes for each: ten decoder refusals and five session refusals, a token past the limit, a token under a held id, an INTEREST past the limit, an undeclaration of a token not held, and a final INTEREST not held."
+        { "zenoh_tokens_check"; };
+      h.req "judge-refuses-corruption"
+        "The judge refuses a transcript that drops, duplicates, reorders or invents a frame, message, scenario or refusal, misreads a value, reports a refusal with another class, or has a line of a recognised kind that is incomplete or has extra fields. The count is exact."
+        { "zenoh_tokens_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_tokens_check" {
+        h.count "casesObserved" 36;
+        h.count "negativeControlsRefused" 78;
+      };
+    };
+    decisions = {
+      h.decided "values-not-bytes"
+        "The Rust test prints the values it decoded, and the judge compares them with the values the frame was built from"
+        "a transcript that carried the bytes would let an implementation echo the judge's own string back, and a decoded value cannot be echoed without a decoder"
+        h.agentDefault
+        { "frames-decode-to-their-values"; };
+      h.decided "judge-only-here"
+        "This item adds the judge and the recipe and leaves the xcheck harness to zenoh-peer-tokens"
+        "verification/zenoh-xcheck is verification code an implementation pull request may change, and the judge's line for it needs the harness to print it"
+        h.agentDefault
+        { "reference-reproduces-upstream"; };
+    };
+  };
+
+item
