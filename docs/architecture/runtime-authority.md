@@ -143,14 +143,17 @@ Wait sets are userspace, implemented by `components/runtime/src/wait_set.rs`
 over one seL4 Notification plus explicit endpoint drains. The generation's
 `contracts/wait-set/v3/` resource maps badge bits to source kind and the waiter's
 own drain slot. The root exposes only a self-scoped read of those declared
-entries and signals declared timer or supervision badges. Version 2 adds the
+entries and signals declared timer, supervision, or interrupt badges. Version 2 adds the
 `device` kind: a driver's completion signal, sent through a declared peer binding
 on the waiter's Notification and, like a timer, naming no drain slot, because the
 waiter reads device state it already owns. Version 3 adds the `interrupt` kind.
 Its drain slot holds the waiter's own interrupt source, and no declared peer
-signals its badge. The builder encodes an interrupt row, and root admission
-refuses a generation that declares one, because the root dispatches no
-interrupt arrival.
+signals its badge. Root admission accepts an interrupt row only when its drain
+slot holds an interrupt source granted to the waiter itself, and refuses a
+second row on the same slot, so one arrival is one wake. The root signals the
+row's badge when that line fires, and only while the drain slot still holds the
+interrupt source; the wake adds no authority. [Interrupt
+dispatch](io-substrate.md#interrupt-dispatch) states the root's side.
 The waiter cannot derive this mapping itself: peer badges come from the
 signaller's slot, while timer badges are independent contract data. Each badge
 belongs to exactly one source; a supervision wake requires the waiter's declared

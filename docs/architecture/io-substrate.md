@@ -57,7 +57,8 @@ Direct MMIO mapping requires page exclusivity. QEMU's eight 0x200-byte virtio
 transports share one 4 KiB granule, so these drivers use bounded mediated
 `read32`/`write32`, not direct mapping or page-wide authority. `IRQ_ACK`
 (operation 62) acknowledges a pending declared sequence; it does not wait for
-hardware arrival. IO1 checks spoofed/stale authority refusal and opaque DMA
+hardware arrival. A driver that must wait declares an interrupt wait-set row
+([Interrupt dispatch](#interrupt-dispatch)). IO1 checks spoofed/stale authority refusal and opaque DMA
 mapping identity rather than exposing the device physical address as a token.
 Its fault/restart gate covers live MMIO, IRQ and driver-owned queue DMA
 reclamation, charge return and predecessor-epoch refusal. Live-loan payload DMA
@@ -102,6 +103,32 @@ driver instances; read-only refusal belongs to driver ring authority.
 `virtio-blk-driver` reports the rights its own ring holds and each request it
 refuses for them, so a gate observes the refusal from the component that
 enforces it rather than from the refused client.
+
+### Interrupt dispatch
+
+A driver waits for a declared interrupt on its own wait set; the root dispatches
+each arrival to it. A source whose waiter declares an `interrupt` wait-set row
+gets a dispatch row in the io-resource service. A source without one keeps its
+root-private notification, and its driver acknowledges sequences as before.
+
+| Step | Actor | Effect |
+|---|---|---|
+| Bind | driver | `IRQ_ACK` with prior sequence 0 binds the line to a badged copy of the root's service notification and prints `SLIME_IO irq dispatch`. |
+| Arrival | root | The service loop reads a dispatch bit, records the arrival's sequence, and signals the waiter's declared badge. |
+| Acknowledge | driver | The driver clears the device's interrupt status, then sends `IRQ_ACK` with that sequence; the root acknowledges the line. |
+| Reclaim | root | Driver exit or fault removes the row and prints `SLIME_IO irq summary` with the arrived, acked, and refused counts. |
+
+The root learns an arrival from the kernel alone and reads no device register to
+dispatch or acknowledge it. It holds at most four dispatch rows. Each takes one
+badge bit from the top four bits of the service word. No task fault badge
+reaches them, and a compile-time assertion in
+`slime-root/src/graph_runtime/services/io_resource.rs` holds this. The timer
+badge, `SIGNAL_BADGE` in `slime-root/src/platform_timer.rs`, is 1, and no
+assertion holds it below those bits. A spoofed,
+repeated, or early acknowledgement is refused and counted. `just
+io_interrupt_wait_check` judges the path on qemu-arm-virt against QEMU's own
+trace of the line. No product driver uses it yet: virtio-rng, virtio-net, and
+virtio-blk still poll.
 
 ### PCI function binding
 
