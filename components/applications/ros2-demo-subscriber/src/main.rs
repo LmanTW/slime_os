@@ -77,7 +77,7 @@ impl Host for Component<'_> {
     }
 
     fn write(&mut self, line: &[u8]) {
-        ConsoleLine::<256>::new().bytes(line).emit();
+        ConsoleLine::<640>::new().bytes(line).emit();
     }
 }
 

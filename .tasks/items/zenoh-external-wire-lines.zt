@@ -5,7 +5,7 @@ item :: s.Item = (h.bug "01a22333-66cb-70ed-a707-f6a8a48d5f6e" "zenoh-external-w
   "The Zenoh demo nodes drop every wire line they print"
   "ros2-demo-publisher-external, ros2-demo-publisher and ros2-demo-subscriber write each node line through a console line of 256 bytes. Each `wire sent` line is 414 bytes, and each `wire received` line is longer, so the line overflows, and `emit` drops it without an error. zenoh_external_check therefore refuses every run with `0 sent batches reported, expected 4`, and rpi5_ros2_zenoh_check refuses with a missing `wire sent sample=0` marker. The buffer has held 256 bytes since #866 wrote every console line in one record. link_wake_check runs zenoh_external_check first, so it fails as well.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/applications/ros2-demo-publisher-external/**";
       "components/applications/ros2-demo-publisher/**";
