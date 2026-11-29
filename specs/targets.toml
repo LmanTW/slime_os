@@ -4,8 +4,9 @@
 # `scripts/spec/record <target> --signer <principal>` (decision D9);
 # `ci --plan` never schedules them. Besides the boards and the physical
 # machine: the LiDAR exams need the operator's `SLIME_LIDAR_BAG` capture,
-# and link_wake_check reaches zenoh_external_check, which has no
-# eclipse-zenoh wheel pinned for linux aarch64. rpi5_boot_check needs the
+# zenoh_external_check starts a stock eclipse-zenoh listener from a wheel
+# pinned only for linux x86_64 and darwin arm64, and link_wake_check reaches
+# zenoh_external_check, so neither runs on linux aarch64. rpi5_boot_check needs the
 # board on the operator's USB-C cable and its Debug Probe. zenoh_rmw_live_check
 # starts rmw_zenohd and two ROS nodes from packages the operator names in
 # SLIME_ROS_ENV, SLIME_RMW_ZENOHD, SLIME_ROS_TALKER and SLIME_ROS_LISTENER,
@@ -21,6 +22,7 @@ operator = [
   "lidar_foxglove_bridge_check",
   "lidar_foxglove_demo_check",
   "link_wake_check",
+  "zenoh_external_check",
   "zenoh_rmw_live_check",
   "zenoh_rmw_discover_check",
 ]
