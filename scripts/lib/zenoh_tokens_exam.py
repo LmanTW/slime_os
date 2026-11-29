@@ -7,7 +7,7 @@ owns what a session that takes them must do, and nothing here reads the Rust:
   `ZENOH_TOKENS_FRAMES` variable, decodes each, and prints the values it read. The judge compares those
   values with the ones this module built the frame from;
 * four messages the encoder must write byte for byte as this module writes them;
-* five session scenarios, named, and fifteen refusals, each with the class it is refused as.
+* five session scenarios, named, and sixteen refusals, each with the class it is refused as.
 
 Eight of the twelve frames also carry the bytes the eclipse-zenoh 1.0.0 encoder wrote (`UPSTREAM`). The host
 reference here must reproduce those bytes before it judges anything. The other four are built from the
@@ -125,12 +125,13 @@ def _refusal_frames() -> tuple[tuple[str, str, str], ...]:
         ("interest-aggregate", zenoh_wire.frame(0, bytes.fromhex("3909" + "88")).hex(), "unsupported-message"),
         ("interest-no-kind", zenoh_wire.frame(0, bytes.fromhex("3909" + "00")).hex(), "malformed-message"),
         ("interest-unrestricted-but-named", zenoh_wire.frame(0, bytes.fromhex("3909" + "28")).hex(), "malformed-message"),
+        ("interest-unrestricted-but-mapped", zenoh_wire.frame(0, bytes.fromhex("3909" + "48")).hex(), "malformed-message"),
         ("interest-truncated", zenoh_wire.frame(0, bytes.fromhex("3909")).hex(), "truncated"),
         ("interest-alias-key", zenoh_wire.frame(0, bytes.fromhex("3909" + "1805")).hex(), "unsupported-message"),
         ("interest-wildcard-key", zenoh_wire.frame(0, bytes.fromhex("39093800012a")).hex(), "wildcard-keyexpr"),
         ("token-with-extension", zenoh_wire.frame(0, bytes.fromhex("9e2108e60100" + tail + "2101")).hex(), "unsupported-extension"),
         ("token-alias-key", zenoh_wire.frame(0, bytes.fromhex("9e210846010a")).hex(), "unsupported-message"),
-        ("undeclare-reserved-flag", zenoh_wire.frame(0, bytes.fromhex("9e21088a015f020000")).hex(), "unsupported-message"),
+        ("undeclare-reserved-flag", zenoh_wire.frame(0, bytes.fromhex("9e2108a7015f020000")).hex(), "malformed-message"),
         ("undeclare-unnamed-with-suffix", zenoh_wire.frame(0, bytes.fromhex("9e210887015f0200016e")).hex(), "invalid-keyexpr"),
     )
 
@@ -315,8 +316,8 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is completed and retired
 # to .tasks/terminal. While the item is open its stored body is compared with these; both counts are exact.
-PINNED_CASES = 36
-PINNED_CONTROLS = 78
+PINNED_CASES = 37
+PINNED_CONTROLS = 80
 ITEM_SLUG = "zenoh-peer-tokens-session-exam"
 
 

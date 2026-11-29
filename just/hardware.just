@@ -223,7 +223,7 @@ zenoh_queries_check:
 
 # A Zenoh Profile 0 session that takes a token declaration, a token undeclaration and an INTEREST: twelve
 # frames decoded to the values they were built from, four messages the encoder writes byte for byte, five
-# scenarios of the session's tables by id, and fifteen variants refused by name and class
+# scenarios of the session's tables by id, and sixteen variants refused by name and class
 # (scripts/lib/zenoh_tokens_exam.py). Eight of the frames carry bytes the eclipse-zenoh 1.0.0 encoder wrote.
 # Nothing here needs a registry. Fails until the session takes tokens.
 [group('hardware')]

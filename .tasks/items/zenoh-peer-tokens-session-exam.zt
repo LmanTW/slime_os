@@ -3,7 +3,7 @@ h ::= import "./helpers.zt";
 
 item :: s.Item = (h.task "01a21b8f-6229-7556-b496-0627c93c69a9" "zenoh-peer-tokens-session-exam" "zenoh-transport"
   "An exam for a Profile 0 session that takes tokens and INTEREST, judged from what the Rust test prints"
-  "zenoh-peer-tokens names zenoh_session_check and zenoh_xcheck_check for requirements those recipes do not grade. This item adds the recipe zenoh_tokens_check and its judge scripts/lib/zenoh_tokens_exam.py. The judge builds twelve frames from named field values and requires a session to decode each to the values it was built from. It requires the encoder to write four messages byte for byte as the host reference does, five scenarios of the session tables, and fifteen refusals by name and class. Eight of the twelve frames carry bytes the eclipse-zenoh 1.0.0 encoder wrote. The recipe fails until zenoh-peer-tokens lands a Rust test named zenoh_tokens::the_peer_tokens_exam. It adds no decoder.")
+  "zenoh-peer-tokens names zenoh_session_check and zenoh_xcheck_check for requirements those recipes do not grade. This item adds the recipe zenoh_tokens_check and its judge scripts/lib/zenoh_tokens_exam.py. The judge builds twelve frames from named field values and requires a session to decode each to the values it was built from. It requires the encoder to write four messages byte for byte as the host reference does, five scenarios of the session tables, and sixteen refusals by name and class. Eight of the twelve frames carry bytes the eclipse-zenoh 1.0.0 encoder wrote. The recipe fails until zenoh-peer-tokens lands a Rust test named zenoh_tokens::the_peer_tokens_exam. It adds no decoder.")
   with {
     intent = #planned;
     depends = {
@@ -32,8 +32,8 @@ item :: s.Item = (h.task "01a21b8f-6229-7556-b496-0627c93c69a9" "zenoh-peer-toke
       h.req "session-scenarios"
         "Five scenarios are reported in this order: a token held by id, a current INTEREST not held, a standing INTEREST held until its final, a frame refused midway that undoes its declarations, and a close that forgets them."
         { "zenoh_tokens_check"; };
-      h.req "refuses-fifteen-variants"
-        "The session refuses 15 named variants with the class the judge fixes for each: ten decoder refusals and five session refusals, a token past the limit, a token under a held id, an INTEREST past the limit, an undeclaration of a token not held, and a final INTEREST not held."
+      h.req "refuses-sixteen-variants"
+        "The session refuses 16 named variants with the class the judge fixes for each: eleven decoder refusals and five session refusals, a token past the limit, a token under a held id, an INTEREST past the limit, an undeclaration of a token not held, and a final INTEREST not held."
         { "zenoh_tokens_check"; };
       h.req "judge-refuses-corruption"
         "The judge refuses a transcript that drops, duplicates, reorders or invents a frame, message, scenario or refusal, misreads a value, reports a refusal with another class, or has a line of a recognised kind that is incomplete or has extra fields. The count is exact."
@@ -41,8 +41,8 @@ item :: s.Item = (h.task "01a21b8f-6229-7556-b496-0627c93c69a9" "zenoh-peer-toke
     };
     acceptance = {
       h.observedWhere "zenoh_tokens_check" {
-        h.count "casesObserved" 36;
-        h.count "negativeControlsRefused" 78;
+        h.count "casesObserved" 37;
+        h.count "negativeControlsRefused" 80;
       };
     };
     decisions = {
