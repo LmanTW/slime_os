@@ -127,8 +127,8 @@ badge, `SIGNAL_BADGE` in `slime-root/src/platform_timer.rs`, is 1, and no
 assertion holds it below those bits. A spoofed,
 repeated, or early acknowledgement is refused and counted. `just
 io_interrupt_wait_check` judges the path on qemu-arm-virt against QEMU's own
-trace of the line. No product driver uses it yet: virtio-rng, virtio-net, and
-virtio-blk still poll.
+trace of the line. The [xHCI driver](#xhci-driver) waits on it; virtio-rng,
+virtio-net, and virtio-blk still poll.
 
 ### PCI function binding
 
@@ -146,7 +146,9 @@ qemu-arm-virt facts. The root does these steps in order:
 3. It sizes BAR 0 and places it at the base of the 32-bit window, `0x1000_0000`.
    The root refuses a BAR 0 larger than four 4 KiB granules.
 4. It routes INTx to IRQ `35 + (device + pin − 1) mod 4`.
-5. It writes command `0x0002`: memory decoding on, bus mastering off.
+5. It writes the command register. A budget entry that declares DMA pages gets
+   `0x0006`, memory decoding and bus mastering; any other gets `0x0002`, memory
+   decoding alone. I/O decoding stays off in both.
 6. It prints `SLIME_PCI bind` with the function, identity, BAR, command and IRQ.
 
 Every refusal by `pci::bind` after the identity and bus checks leaves decoding
@@ -159,10 +161,57 @@ Only the root reads or writes configuration space; no component receives ECAM
 authority. The bound BAR becomes one device with a bank of page regions. Unlike
 the virtio transports, no other device shares the BAR's pages, so its driver maps the whole
 bank directly. `MAP_MMIO` covers the bank, and teardown unmaps it by device.
-`IRQ_ACK` binds the routed IRQ when its sequence is zero. The binding leaves bus
-mastering off, and `sel4-io-pci` declares no DMA account.
+`IRQ_ACK` binds the routed IRQ when its sequence is zero. `sel4-io-pci` declares
+no DMA account, so its function keeps bus mastering off.
 `just io_pci_binding_check` boots the `sel4-io-pci` composition with qemu-xhci,
 and a second boot checks that the root refuses a wrong identity.
+
+### xHCI driver
+
+`components/services/xhci-driver` reads one USB device descriptor through
+qemu-xhci on qemu-arm-virt. The `sel4-usb-xhci` composition gives it the PCI
+function's BAR 0, its interrupt source, and one DMA account of four pages in one
+mapping. Its budget entry declares DMA, so the root binds the function with bus
+mastering on. The driver receives no bus, device, or function number and no IRQ
+number.
+
+Every xHCI and USB structure lives in the driver. The root parses no register,
+ring, context, or descriptor. The driver writes into the controller only the
+device addresses its own DMA mapping returned.
+
+| Page | Contents |
+|---|---|
+| 0 | device context base address array, event ring segment table, descriptor buffer |
+| 1 | command ring, endpoint 0 transfer ring |
+| 2 | event ring segment of 64 TRBs, output device context |
+| 3 | input context |
+
+The driver does these steps in order:
+
+1. It requires the controller halted, resets it once, and runs it once with
+   interrupter 0 enabled.
+2. It finds the one port whose PORTSC reports a connection, and resets that port
+   alone.
+3. It issues Enable Slot, then Address Device. Endpoint 0's maximum packet size
+   comes from the port speed: 8 bytes at full speed, 64 at high speed.
+4. It reads the 18-byte device descriptor with one control transfer on
+   endpoint 0.
+5. It clears Run/Stop, keeps the interrupter enable, and waits for the halt.
+
+Every event arrives through the [interrupt dispatch](#interrupt-dispatch). On
+each wake the driver clears the interrupter's pending bit, drains the event
+ring, releases the event handler through ERDP, and then acknowledges the
+arrival. The driver exits with its DMA pages held, and the root's exit reclaim
+returns them: a running controller could otherwise write an event into a page
+the root had already reclaimed.
+
+`just usb_xhci_descriptor_check` boots one image twice. One boot attaches a
+full-speed keyboard to physical port 2, and the other a high-speed tablet to
+physical port 4. The judge compares the driver's report with QEMU's trace, the
+device's packet capture, and monitor reads of the controller after the guest
+finishes. No timeout, restart, MSI, hub, hotplug, or HID support exists. QEMU
+arm-virt has no IOMMU in this profile, so the composition makes no DMA
+containment claim.
 
 ### Data volumes
 
