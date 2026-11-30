@@ -31,9 +31,11 @@ has taken all its bytes. This is back-pressure from the stream. It says nothing 
    frame, so it spends no sequence number. This is the rule `publish_qos` has for the one slot.
 3. **Frames leave in the order they were framed.** A window of more than one slot does not reorder. A frame holds its
    sequence number from the moment it is built, so the order of the window is the order of the numbers of each lane.
-4. **The control batches keep the slot they have.** An `INIT`, `OPEN`, `CLOSE`, a keep-alive and a reply to the peer
-   use the first slot. A publication never takes the last free slot while a control batch is waiting for one, so a
-   full window cannot stop the link from closing.
+4. **The control batches share the window and keep the refusals they have.** An `INIT`, `OPEN`, `CLOSE`, a keep-alive
+   and a reply to the peer take a slot of the same window as a publication. `Link::close` is refused as `SendBusy`
+   and changes nothing while the window is full, as it is refused while the one slot is busy, and the owner pumps and
+   closes again. The link reserves no slot for a control batch, because with a window of 1 there is no second slot to
+   reserve, and a reservation would change what `close` does today.
 5. **A window of 1 is the link as it is.** `Link` and every configuration of `zenoh-link-limits/v1` keep `WINDOW = 1`
    and write the bytes they write today.
 
@@ -55,6 +57,7 @@ has taken all its bytes. This is back-pressure from the stream. It says nothing 
   not at a bound of one.
 - The window protects the stream, not the peer. A peer that reads slowly is not slowed by it, and a frame leaves the
   window when the stream took it, which is before the peer read it.
+- A full window can delay a `CLOSE`: the owner pumps until a slot frees, then closes. It cannot lose one.
 - The link type gains a const generic and a larger send buffer: `WINDOW` batches of `FRAMED` bytes. The stack and heap
   arithmetic of `zenoh-link-limits/v1` does not move while `WINDOW` is 1. A configuration that wants more needs a new
   version of that contract, which this decision does not plan.
