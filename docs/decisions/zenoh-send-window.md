@@ -1,9 +1,9 @@
 # Zenoh Profile 0 bounding the frames a link holds for send
 
 **Status:** Proposed
-**Related work items:** `01a22cb2-71a1-75bf-9130-d49edbbeff8f` (this decision's exam and implementation);
-`zenoh-qos-priorities` and `zenoh-qos-best-effort` (the sends this window bounds); [A shared Zenoh
-service component](zenoh-service.md), which rejected reliable delivery with credits.
+**Related work items:** none yet. The planning PR that lands the item and its exam follows this record.
+The sends this window bounds belong to the items `zenoh-qos-priorities` and `zenoh-qos-best-effort`.
+[A shared Zenoh service component](zenoh-service.md) rejected reliable delivery with credits.
 
 ## Context
 
@@ -26,16 +26,21 @@ has taken all its bytes. This is back-pressure from the stream. It says nothing 
 
 1. **The window counts unflushed frames and nothing else.** A frame leaves the window when `flush` has written its last
    byte. The link does not read a peer message as credit, and writes none.
-2. **A full window follows the congestion control of the publication.** A Block publication is refused as `SendBusy`
-   and changes nothing. Any other is discarded and counted by `Link::dropped`, and a discarded publication builds no
-   frame, so it spends no sequence number. This is the rule `publish_qos` has for the one slot.
+2. **A full window follows the congestion control of the publication, for the two calls that read it.**
+   `Link::publish_qos` and `Link::publish_best_effort` refuse a Block publication as `SendBusy` and change nothing.
+   They discard any other and count it in `Link::dropped`, and a discarded publication builds no frame, so it spends
+   no sequence number. This is the rule they have for the one slot. `Link::publish` and `Link::drain` keep what they
+   do for a busy slot: both return `SendBusy` for every congestion control, and `drain` leaves the publication in its
+   `PriorityQueue`. The window changes when the slot counts as busy and not what a call does about it.
 3. **Frames leave in the order they were framed.** A window of more than one slot does not reorder. A frame holds its
    sequence number from the moment it is built, so the order of the window is the order of the numbers of each lane.
 4. **The control batches share the window and keep the refusals they have.** An `INIT`, `OPEN`, `CLOSE`, a keep-alive
-   and a reply to the peer take a slot of the same window as a publication. `Link::close` is refused as `SendBusy`
-   and changes nothing while the window is full, as it is refused while the one slot is busy, and the owner pumps and
-   closes again. The link reserves no slot for a control batch, because with a window of 1 there is no second slot to
-   reserve, and a reservation would change what `close` does today.
+   and a reply to the peer take a slot of the same window as a publication, and take the next slot in the order
+   frames leave, so a control batch never overtakes an unflushed frame. A control call that finds the window full is
+   refused or skipped as it is today with the one slot busy, and the link remembers nothing about it: `Link::close`
+   returns `SendBusy` and changes nothing, a keep-alive is not written, and `fail` does not queue its `CLOSE`. The
+   owner pumps until a slot frees and calls again. The link reserves no slot for a control batch, because with a
+   window of 1 there is no second slot to reserve, and a reservation would be a second buffer.
 5. **A window of 1 is the link as it is.** `Link` and every configuration of `zenoh-link-limits/v1` keep `WINDOW = 1`
    and write the bytes they write today.
 
