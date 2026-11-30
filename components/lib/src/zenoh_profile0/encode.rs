@@ -660,17 +660,21 @@ impl<'a> FrameEncoder<'a> {
         })
     }
 
-    /// Starts a reliable FRAME on the lane of `priority`, which is 0 to 7: the default priority writes no extension,
-    /// and any other the mandatory transport QoS extension `31 <priority>`, as `zenoh-codec` 1.0.0 does.
+    /// Starts a FRAME on the lane of `priority`, which is 0 to 7, reliable or best-effort: the reliable flag is bit 5
+    /// of the header. The default priority writes no extension, and any other the mandatory transport QoS extension
+    /// `31 <priority>`, as `zenoh-codec` 1.0.0 does.
     pub fn with_lane(
         out: &'a mut [u8],
         sn: u32,
         priority: u8,
+        reliable: bool,
         bounds: Bounds,
     ) -> Result<Self, EncodeError> {
         let stated = priority != DEFAULT_PRIORITY;
         let mut writer = Writer::with_cap(out, bounds.batch);
-        writer.byte(ID_FRAME | FLAG_BIT5 | if stated { FLAG_Z } else { 0 })?;
+        writer.byte(
+            ID_FRAME | if reliable { FLAG_BIT5 } else { 0 } | if stated { FLAG_Z } else { 0 },
+        )?;
         writer.leb(sn)?;
         if stated {
             writer.byte(EXT_QOS_LANE)?;

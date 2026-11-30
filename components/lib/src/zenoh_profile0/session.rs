@@ -572,6 +572,9 @@ pub struct SessionOf<
     /// The next sequence number each priority's reliable lane sends, indexed by priority. The default priority's
     /// is `tx_sn`, which every frame without a lane shares, so its entry is not read.
     lane_tx: [u32; 8],
+    /// The next sequence number each priority's best-effort lane sends, indexed by priority. Every priority has one,
+    /// the default's included, because a best-effort lane never shares the counter of a reliable lane.
+    lane_tx_be: [u32; 8],
     cookie: [u8; MAX_COOKIE_BYTES],
     cookie_len: usize,
     last_rx_ms: u64,
@@ -727,6 +730,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
             peer_lease_ms: 0,
             tx_sn: config.initial_sn,
             lane_tx: [config.initial_sn; 8],
+            lane_tx_be: [config.initial_sn; 8],
             cookie,
             cookie_len,
             last_rx_ms: 0,
@@ -2372,12 +2376,59 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.check_whole_put_on(key, attachment, payload.len(), priority)?;
         let bounds = self.send_bounds();
         let sn = self.lane_tx[usize::from(priority)];
-        let mut frame = FrameEncoder::with_lane(out, sn, priority, bounds)?;
+        let mut frame = FrameEncoder::with_lane(out, sn, priority, true, bounds)?;
         frame.push_put_qos(Mapping::Sender, key, qos, attachment, payload)?;
         let sent = frame.finish()?;
         self.lane_tx[usize::from(priority)] = sn.wrapping_add(1);
         self.sent_now(self.now_ms);
         Ok(Outcome::sending(sent))
+    }
+
+    /// Writes a FRAME of lane `(priority, best-effort)`: the header of the reliable lane with its flag clear, and the
+    /// next number of the best-effort lane, which counts apart from the reliable lane of the same priority and is
+    /// spent only when the frame was built. A session without lanes refuses it as
+    /// [`SessionError::UnexpectedMessage`], because a peer that did not negotiate the QoS unit extension reads no
+    /// best-effort FRAME. A Put too large for one FRAME is refused as [`SessionError::NeedsFragments`] in a session
+    /// that can fragment, and no best-effort fragment is written.
+    pub fn send_put_best_effort<'a>(
+        &mut self,
+        key: &str,
+        attachment: &[u8],
+        payload: &[u8],
+        qos: Qos,
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        self.check_whole_put_best_effort(key, attachment, payload.len(), qos.priority())?;
+        let priority = qos.priority();
+        let bounds = self.send_bounds();
+        let at = usize::from(priority);
+        let sn = self.lane_tx_be[at];
+        let mut frame = FrameEncoder::with_lane(out, sn, priority, false, bounds)?;
+        frame.push_put_qos(Mapping::Sender, key, qos, attachment, payload)?;
+        let sent = frame.finish()?;
+        self.lane_tx_be[at] = sn.wrapping_add(1);
+        self.sent_now(self.now_ms);
+        Ok(Outcome::sending(sent))
+    }
+
+    /// What [`send_put_best_effort`](Self::send_put_best_effort) checks before it builds a frame, and nothing more.
+    /// It changes nothing, so a caller that is about to discard the Put refuses the same Puts.
+    pub fn check_whole_put_best_effort(
+        &self,
+        key: &str,
+        attachment: &[u8],
+        payload_len: usize,
+        priority: u8,
+    ) -> Result<(), SessionError> {
+        // A session that is not open has not met its peer's INIT, so it cannot yet say whether the peer offers lanes:
+        // that is `NotOpen`, and only an open session without lanes is `UnexpectedMessage`.
+        if self.state != State::Open {
+            return Err(SessionError::NotOpen);
+        }
+        if !self.lanes() {
+            return Err(SessionError::UnexpectedMessage);
+        }
+        self.check_whole_put_lane(key, attachment, payload_len, priority, false)
     }
 
     /// What `send_put` checks before it builds a frame, and nothing more: that the session is open, the Put's key,
@@ -2401,6 +2452,19 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         payload_len: usize,
         priority: u8,
     ) -> Result<(), SessionError> {
+        self.check_whole_put_lane(key, attachment, payload_len, priority, true)
+    }
+
+    /// The check of a whole Put on the lane `(priority, reliable)`: the lane decides the extension bytes and the
+    /// number the frame would carry.
+    fn check_whole_put_lane(
+        &self,
+        key: &str,
+        attachment: &[u8],
+        payload_len: usize,
+        priority: u8,
+        reliable: bool,
+    ) -> Result<(), SessionError> {
         self.check_put(key, attachment, payload_len, true)?;
         if self.state != State::Open {
             return Err(SessionError::NotOpen);
@@ -2413,7 +2477,14 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         } else {
             0
         };
-        let sn = self.next_lane_tx_sn(priority);
+        let sn = if reliable {
+            self.next_lane_tx_sn(priority)
+        } else {
+            self.lane_tx_be
+                .get(usize::from(priority))
+                .copied()
+                .unwrap_or(self.tx_sn)
+        };
         if !fits_one_frame(
             size + extension,
             self.send_body_max() + STREAM_LENGTH_BYTES,
