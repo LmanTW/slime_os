@@ -48,6 +48,75 @@ const VACANT: Meta = Meta {
     spare: [0; 5],
 };
 
+/// Up to `N` ids of one kind of declaration, without their keys. A peer's token is matched by id alone, so no
+/// key is stored.
+#[derive(Clone, Copy, Debug)]
+pub struct IdSet<const N: usize> {
+    ids: [u32; N],
+    len: u8,
+}
+
+impl<const N: usize> Default for IdSet<N> {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl<const N: usize> IdSet<N> {
+    const FITS: () = assert!(N <= u8::MAX as usize);
+
+    pub const fn new() -> Self {
+        let () = Self::FITS;
+        Self {
+            ids: [0; N],
+            len: 0,
+        }
+    }
+
+    pub const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
+    }
+
+    pub fn contains(&self, id: u32) -> bool {
+        self.ids.iter().take(self.len()).any(|&held| held == id)
+    }
+
+    /// Adds `id`; `false` when it is already held or every slot is taken.
+    pub fn insert(&mut self, id: u32) -> bool {
+        let at = self.len();
+        if self.contains(id) {
+            return false;
+        }
+        match self.ids.get_mut(at) {
+            Some(slot) => {
+                *slot = id;
+                self.len += 1;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Removes `id`; `false` when it is not held. The order of the rest is not kept.
+    pub fn remove(&mut self, id: u32) -> bool {
+        let len = self.len();
+        let Some(at) = self.ids.iter().take(len).position(|&held| held == id) else {
+            return false;
+        };
+        self.ids.swap(at, len - 1);
+        self.len -= 1;
+        true
+    }
+
+    pub fn clear(&mut self) {
+        self.len = 0;
+    }
+}
+
 /// Looks a key up by the id that names it.
 pub trait Keys: core::fmt::Debug {
     fn key_of(&self, id: u64) -> Option<&[u8]>;

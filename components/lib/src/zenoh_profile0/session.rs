@@ -25,7 +25,7 @@ use super::lane::{
 use super::lane_limits::MAX_RUNS_LIMIT;
 use super::limits::{Limits, Mode};
 use super::reassembly::{Progress, Run};
-use super::tables::{InsertError, Keys, SlotTable};
+use super::tables::{IdSet, InsertError, Keys, SlotTable};
 use super::{
     Bounds, Frame, InterestMode, MAX_BATCH_BYTES, MAX_COOKIE_BYTES, MAX_KEY_BYTES, Mapping,
     Message, Network, Qos, QueryKey, Refusal, STREAM_LENGTH_BYTES, decode_batch_admitting,
@@ -48,6 +48,8 @@ mod lanes_handshake_tests;
 /// The liveliness tokens a session holds at once: a node, a publisher, a subscription, a service server and a service
 /// client, and one to spare.
 pub const MAX_TOKENS: usize = 6;
+/// The liveliness tokens a peer may have declared to a session at once. A token is held by id alone.
+pub const MAX_PEER_TOKENS: usize = 2;
 /// Events one received batch can yield; this is the contract's outstanding-sample bound.
 pub const MAX_EVENTS: usize = 4;
 /// The batch size the first release advertises in INIT.
@@ -189,6 +191,10 @@ pub enum SessionError {
     TokenLimit,
     /// The withdrawal of a liveliness token that was never declared.
     UnknownToken,
+    /// A peer's token under an id it already declared, or one more than the session holds.
+    DeclarationLimit,
+    /// The withdrawal of a token the peer never declared.
+    UnknownDeclaration,
 }
 
 impl SessionError {
@@ -216,6 +222,8 @@ impl SessionError {
             Self::RequestLimit => "request-limit",
             Self::TokenLimit => "token-limit",
             Self::UnknownToken => "unknown-token",
+            Self::DeclarationLimit => "declaration-limit",
+            Self::UnknownDeclaration => "unknown-declaration",
         }
     }
 }
@@ -278,6 +286,14 @@ pub enum Event<'a> {
         id: u32,
     },
     QueryableUndeclared {
+        id: u32,
+    },
+    /// The peer declared a liveliness token.
+    TokenDeclared {
+        id: u32,
+    },
+    /// The peer withdrew a liveliness token.
+    TokenUndeclared {
         id: u32,
     },
     /// The peer asked one query. `request` is its id, which each response and the final response repeat.
@@ -450,6 +466,8 @@ enum Change {
     Unsubscribed(usize),
     /// The query state before the message that changed it, restored whole.
     Queries(Queries),
+    /// The peer's tokens before the message that changed them, restored whole.
+    PeerTokens(IdSet<MAX_PEER_TOKENS>),
 }
 
 /// What a session holds about queries, by id and key: the queryable the peer declared, the request the peer asked
@@ -619,6 +637,8 @@ pub struct SessionOf<
     /// This listener answers an INIT_SYN as a router, and takes the INIT_SYN of a peer and of a client.
     router: bool,
     queries: Queries,
+    /// The ids of the liveliness tokens the peer declared and has not withdrawn.
+    peer_tokens: IdSet<MAX_PEER_TOKENS>,
 }
 
 /// The lanes a session counts: a priority (0 to 7) and a reliability.
@@ -756,6 +776,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
             admit_clients: false,
             router: false,
             queries: Queries::default(),
+            peer_tokens: IdSet::new(),
         })
     }
 
@@ -1045,6 +1066,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.token_n = 0;
         self.token_keys.clear();
         self.queries = Queries::default();
+        self.peer_tokens.clear();
         self.aliases.clear();
         for run in &mut self.run_table {
             run.release();
@@ -1406,6 +1428,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                             self.remote_n += 1;
                         }
                         Change::Queries(before) => self.queries = before,
+                        Change::PeerTokens(before) => self.peer_tokens = before,
                     }
                 }
                 Err(error)
@@ -1563,6 +1586,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     self.remote_n += 1;
                 }
                 Change::Queries(before) => self.queries = before,
+                Change::PeerTokens(before) => self.peer_tokens = before,
             }
         }
     }
@@ -1690,6 +1714,24 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     note(journal, used, Change::Queries(self.queries));
                     self.queries.peer_queryable = None;
                     events.push(Event::QueryableUndeclared { id })?;
+                }
+                Network::DeclareToken { id, .. } => {
+                    room(used)?;
+                    let before = self.peer_tokens;
+                    if !self.peer_tokens.insert(id) {
+                        return Err(SessionError::DeclarationLimit);
+                    }
+                    note(journal, used, Change::PeerTokens(before));
+                    events.push(Event::TokenDeclared { id })?;
+                }
+                Network::UndeclareToken { id } => {
+                    room(used)?;
+                    let before = self.peer_tokens;
+                    if !self.peer_tokens.remove(id) {
+                        return Err(SessionError::UnknownDeclaration);
+                    }
+                    note(journal, used, Change::PeerTokens(before));
+                    events.push(Event::TokenUndeclared { id })?;
                 }
                 Network::Request {
                     id,
@@ -2148,6 +2190,11 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         let outcome = self.send_frame(out, |frame| frame.undeclare_queryable(id))?;
         self.queries.own_queryable = None;
         Ok(outcome)
+    }
+
+    /// How many liveliness tokens the peer has declared and not withdrawn.
+    pub const fn peer_tokens(&self) -> usize {
+        self.peer_tokens.len()
     }
 
     /// The queryable the peer declared, by id.

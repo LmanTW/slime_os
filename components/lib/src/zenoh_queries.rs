@@ -481,6 +481,8 @@ fn bounded(frame: &crate::zenoh_profile0::Frame<'_>) {
             Network::DeclareSubscriberAlias { .. }
             | Network::UndeclareSubscriberById { .. }
             | Network::UndeclareQueryable { .. }
+            | Network::DeclareToken { .. }
+            | Network::UndeclareToken { .. }
             | Network::ResponseFinal { .. }
             | Network::Oam
             | Network::DeclareFinal => {}

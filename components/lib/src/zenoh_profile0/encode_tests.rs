@@ -199,6 +199,15 @@ fn network_summary(message: &Network<'_>) -> String {
             )
         }
         Network::UndeclareQueryable { id } => format!("UNDECLARE_QUERYABLE:id={id}"),
+        Network::DeclareToken {
+            id,
+            mapping: m,
+            key,
+        } => format!(
+            "DECLARE_TOKEN:id={id},mapping={},key={key}",
+            mapping_name(*m)
+        ),
+        Network::UndeclareToken { id } => format!("UNDECLARE_TOKEN:id={id}"),
         Network::Request {
             id,
             mapping: m,

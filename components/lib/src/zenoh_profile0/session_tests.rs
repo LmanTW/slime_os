@@ -97,6 +97,8 @@ fn owned(outcome: &Outcome<'_>, out: &[u8]) -> (Vec<u8>, Vec<Ev>) {
             Event::Dropped { .. } => unreachable!("these sessions hold one run and drop nothing"),
             Event::QueryableDeclared { .. }
             | Event::QueryableUndeclared { .. }
+            | Event::TokenDeclared { .. }
+            | Event::TokenUndeclared { .. }
             | Event::QueryReceived { .. }
             | Event::ReplyDelivered { .. }
             | Event::QueryFinished { .. } => unreachable!("this exam carries no query"),

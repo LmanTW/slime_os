@@ -54,6 +54,8 @@ const ID_D_SUBSCRIBER: u8 = p::ID_DECLARE_SUBSCRIBER as u8;
 const ID_U_SUBSCRIBER: u8 = p::ID_UNDECLARE_SUBSCRIBER as u8;
 const ID_D_QUERYABLE: u8 = p::ID_DECLARE_QUERYABLE as u8;
 const ID_U_QUERYABLE: u8 = p::ID_UNDECLARE_QUERYABLE as u8;
+const ID_D_TOKEN: u8 = p::ID_DECLARE_TOKEN as u8;
+const ID_U_TOKEN: u8 = p::ID_UNDECLARE_TOKEN as u8;
 const ID_REQUEST: u8 = p::ID_REQUEST as u8;
 const ID_RESPONSE: u8 = p::ID_RESPONSE as u8;
 const ID_RESPONSE_FINAL: u8 = p::ID_RESPONSE_FINAL as u8;
@@ -319,6 +321,14 @@ pub enum Network<'a> {
     },
     /// The withdrawal of a queryable, which names it by id and restates no key.
     UndeclareQueryable { id: u32 },
+    /// A liveliness token a peer declares, under a key in full.
+    DeclareToken {
+        id: u32,
+        mapping: Mapping,
+        key: &'a str,
+    },
+    /// The withdrawal of a liveliness token, which names it by id and restates no key.
+    UndeclareToken { id: u32 },
     /// One query for the latest value on one exact key. `timeout_ms` is 0 when the peer stated none.
     Request {
         id: u32,
@@ -902,6 +912,40 @@ fn declare<'a>(
             let id = reader.leb(p::LEB128_MAX_BITS)?;
             withdrawn_wire_expression(reader, bounds)?;
             Ok(Network::UndeclareQueryable { id })
+        }
+        ID_D_TOKEN => {
+            // No extension: a token carries none that a peer sends. The key is in full, because a peer
+            // declares a token for a key and no alias names one.
+            if sub & FLAG_Z != 0 {
+                return Err(Refusal::UnsupportedExtension);
+            }
+            if sub & FLAG_BIT5 == 0 {
+                return Err(Refusal::UnsupportedMessage);
+            }
+            let id = reader.leb(p::LEB128_MAX_BITS)?;
+            let mapping = Mapping::from_flag(sub & FLAG_BIT6 != 0);
+            match key_reference(reader, true, bounds)? {
+                KeyRef::Full(key) => Ok(Network::DeclareToken { id, mapping, key }),
+                KeyRef::Alias(_) => Err(Refusal::UnsupportedMessage),
+            }
+        }
+        ID_U_TOKEN => {
+            // The two forms upstream writes: the wire-expression extension, null or restating the key, and
+            // the bare form behind the network QoS extension. The session ignores the key, because a token
+            // is named by its id.
+            if sub == ID_U_TOKEN {
+                if !qos {
+                    return Err(Refusal::MalformedMessage);
+                }
+                let id = reader.leb(p::LEB128_MAX_BITS)?;
+                return Ok(Network::UndeclareToken { id });
+            }
+            if sub != FLAG_Z | ID_U_TOKEN {
+                return Err(Refusal::MalformedMessage);
+            }
+            let id = reader.leb(p::LEB128_MAX_BITS)?;
+            withdrawn_wire_expression(reader, bounds)?;
+            Ok(Network::UndeclareToken { id })
         }
         _ => Err(Refusal::UnsupportedMessage),
     }

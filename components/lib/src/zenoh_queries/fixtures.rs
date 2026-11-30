@@ -89,7 +89,7 @@ pub const REFUSE: [(&str, &str); 15] = [
         "refuse-queryable-wildcard-suffix",
         "25d8b0dc761e2401000c736c696d655f64656d6f2f2a",
     ),
-    ("refuse-token-declaration", "25d8b0dc761e26010003612f62"),
+    ("refuse-token-through-alias", "25d8b0dc761e46010a"),
     (
         "refuse-request-without-queryable",
         "25effdd34c9c0101a10d26b8172303",

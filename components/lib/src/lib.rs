@@ -79,4 +79,6 @@ mod zenoh_stock;
 #[cfg(test)]
 mod zenoh_subscribers;
 #[cfg(test)]
+mod zenoh_tokens;
+#[cfg(test)]
 mod zenoh_undeclare;

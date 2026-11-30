@@ -41,6 +41,8 @@ Profile :: type {
   idUndeclareSubscriber : Int;
   idDeclareQueryable : Int;
   idUndeclareQueryable : Int;
+  idDeclareToken : Int;
+  idUndeclareToken : Int;
   idRequest : Int;
   idResponse : Int;
   idResponseFinal : Int;
@@ -136,6 +138,8 @@ valid :: Profile -> Bool
       && p.idDeclareSubscriber != p.idUndeclareSubscriber
       && p.idDeclareQueryable == 4
       && p.idUndeclareQueryable == 5
+      && p.idDeclareToken == 6
+      && p.idUndeclareToken == 7
       && p.idRequest == 28
       && p.idResponse == 27
       && p.idResponseFinal == 26
@@ -187,6 +191,8 @@ rustBindings :: Profile -> Text
     w.u32Const "ID_UNDECLARE_SUBSCRIBER" p.idUndeclareSubscriber;
     w.u32Const "ID_DECLARE_QUERYABLE" p.idDeclareQueryable;
     w.u32Const "ID_UNDECLARE_QUERYABLE" p.idUndeclareQueryable;
+    w.u32Const "ID_DECLARE_TOKEN" p.idDeclareToken;
+    w.u32Const "ID_UNDECLARE_TOKEN" p.idUndeclareToken;
     w.u32Const "ID_REQUEST" p.idRequest;
     w.u32Const "ID_RESPONSE" p.idResponse;
     w.u32Const "ID_RESPONSE_FINAL" p.idResponseFinal;

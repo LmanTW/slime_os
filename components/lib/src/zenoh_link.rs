@@ -811,6 +811,8 @@ impl<
                 // owner reads them from the session. A notice for them waits for the item that serves a query.
                 Event::QueryableDeclared { .. }
                 | Event::QueryableUndeclared { .. }
+                | Event::TokenDeclared { .. }
+                | Event::TokenUndeclared { .. }
                 | Event::QueryReceived { .. }
                 | Event::ReplyDelivered { .. }
                 | Event::QueryFinished { .. } => continue,
