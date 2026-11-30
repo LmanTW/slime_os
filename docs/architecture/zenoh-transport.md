@@ -655,6 +655,25 @@ live `rmw_zenohd`. `ros2 topic info /chatter -v` listed one subscription with a 
 listed the service on both sides. This ROS install has no `ros2 service` command. The edit is not in the repository, and
 no checked-in run shows it.
 
+A node has a node id and a namespace in its key. `scripts/lib/zenoh_rmw_nodes_exam.py` judges a second node, `other_node`,
+with node id 1 and the namespace `/robot`. The key writes the namespace as `%robot` and a topic in it as `%robot%chatter`.
+
+| Token | Wire id | Node id | Entity id | Key after the session id |
+| --- | --- | --- | --- | --- |
+| Node `slime_node` | 10 | 0 | 0 | `0/0/NN/%/%/slime_node` |
+| Publisher in it | 11 | 0 | 1 | `0/1/MP/%/%/slime_node/%chatter/...` |
+| Node `other_node` | 20 | 1 | 1 | `1/1/NN/%/%robot/other_node` |
+| Publisher in it | 21 | 1 | 2 | `1/2/MP/%/%robot/other_node/%robot%chatter/...` |
+
+The link withdraws a token by its wire id, not by the entity id in its key. The first node's publisher and the second node's
+node both have entity id 1, so a withdrawal by entity id would be ambiguous. The exam refuses it as `unknown-token`. The exam
+withdraws the second publisher, and the `held` line prints the other three tokens, read from the link. It judges 28 cases and
+refuses 92 corrupted records. No router runs in it.
+
+A probe with a throwaway edit of the Rust link declared these four tokens through a live `rmw_zenohd`. `ros2 node list` printed
+`/robot/other_node` and `/slime_node`. `ros2 topic info /robot/chatter -v` printed the node name `other_node` and the namespace
+`/robot`. The edit is not in the repository, and no checked-in run shows it.
+
 Two host probes used the Python wire library and the repo's token builder. They declared a node token and a publisher token for
 `slime_node` through a live `rmw_zenohd`. A separate `ros2` listed `/slime_node` and `/chatter`, and `ros2 topic info /chatter`
 showed one publisher. A client that closed its session lost both, and a client that withdrew the publisher token while
@@ -730,8 +749,8 @@ in any capture here.
 Known limits:
 
 - The plain session and the plain link take the role. The graph link and the graph session do not.
-- A subscription token, a service token, a second node and a namespace other than `/` are not written, and the link has no
-  alias writer. The token is in the plain form, and `ros2` accepted it in the run above.
+- A third node, an enclave other than `/`, a domain other than 0, and a subscription or service token of the second node are
+  not judged. The link has no alias writer. The token is in the plain form, and `ros2` accepted it in the run above.
 - A router writes nothing back, so the link cannot tell a matched Put from a dropped one.
 - The live target is an operator target in `specs/targets.toml`, and CI does not run it. The router and the nodes come
   from packages `flake.nix` does not pin, which the operator names in four environment variables. The item closes only
@@ -881,6 +900,8 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   closes: 32 cases and 87 controls. No router runs, and a link with no role refuses a token; explicit, not part of `all`;
 - `just zenoh_rmw_entity_check` — a client-role link declares the node, publisher, subscription, service server and service
   client tokens of a node, withdraws one and closes: 33 cases and 99 controls. No router runs; explicit, not part of `all`;
+- `just zenoh_rmw_nodes_check` — a client-role link declares the tokens of two nodes, one with node id 1 in the namespace
+  `/robot`, withdraws one and closes: 28 cases and 92 controls. No router runs; explicit, not part of `all`;
 - `just zenoh_rmw_discover_check` — a client-role link declares the node and publisher tokens of `slime_node` through a live
   `rmw_zenohd`, and `ros2` lists them while the session is open and not after it closes: 8 cases and 39 controls; an
   operator target, explicit, not part of `all`;
