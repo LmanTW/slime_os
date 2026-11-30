@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a22c2b-01af-77e2-8506-3a971dac6320" "zenoh-parity-no
   "A client-role link declares the tokens of a second node that has a node id and a namespace of its own"
   "`rmw_zenoh_cpp` gives each node of a session a node id and writes its namespace with `/` replaced by `%`. The client-role link's exams judge one node, with node id 0 and namespace `/`. A live probe with this link declared a second node, `other_node`, with node id 1 in `/robot`, and a publisher in it. `rmw_zenohd` and `ros2` took both. `ros2 node list` showed `/robot/other_node` and `/slime_node`.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";
