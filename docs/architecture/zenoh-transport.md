@@ -415,7 +415,7 @@ link under QEMU. No boot has a holder that faults during an exchange, because th
 fault. No boot has a fault of another kind than a null write. The release of a reclaimed holder's
 loans, ring and data page is not graded. The stack depth on seL4 is measured in one run of each of three compositions, with
 four samples each. A fault during an exchange, a stalled link or more rows can need more. A run that overflows the stack prints no line. The host test
-does not cover the network attachment, `holders::serve` or `holders::drive`. The seL4 line counts them, in that one run.
+does not cover the network attachment, `holders::serve` or `holders::drive`. The seL4 line counts them, in those runs.
 
 Known limits of the component:
 
