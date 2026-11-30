@@ -9,6 +9,10 @@ item :: s.Item = (h.task "01a21b87-ff1b-7580-ad91-88c7a7c02e04" "zenoh-serial-po
     owns = {
       "contracts/serial-device/**";
       "components/proto/src/serial_device*.rs";
+      "components/proto/src/lib.rs";
+      "components/proto/tests/serial_device*.rs";
+      "scripts/generate/generate-serial-device-v2-bindings.py";
+      "just/generate.just";
       "slime-root/src/device.rs";
       "slime-root/src/graph_runtime/platform.rs";
       "components/services/pl011-driver/**";
