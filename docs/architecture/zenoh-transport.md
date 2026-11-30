@@ -658,6 +658,56 @@ zenoh warning to stdout before its list. The program withdraws no token before i
 observes that. `scripts/lib/zenoh_rmw_discover_exam.py` judges 8 cases and refuses 39 corrupted transcripts. The target is an
 operator target, and one run on one host is not a signed record.
 
+### Answering an INTEREST
+
+A router asks a client which tokens it holds with an `INTEREST`. A session with the client role answers it. A session with
+no client role refuses every `INTEREST` as `unsupported-message`. The decoder reads an `INTEREST` apart from the network
+messages, through `Frame::interests`. Every other consumer of a frame sees it as an `OAM` and ignores it.
+
+| Options byte | Meaning | Answered |
+| --- | --- | --- |
+| `0x08` | Tokens, every key | Yes |
+| `0x78`, `0x79` | Tokens under `<prefix>/**`, with the key after the options byte | Yes |
+| `0x09` | Key expressions and tokens, every key | Refused as `unsupported-message` |
+| Any other | Subscribers, queryables, key expressions only, or a mix with them | Refused as `unsupported-message` |
+
+A restricted key must end in `/**` and have no wildcard before it, in the global scope. The network QoS extension `21 08` may
+follow the `INTEREST`. Any other extension is `unsupported-extension`. A second `INTEREST` in one frame is
+`too-many-messages`, and the frame is applied to nothing.
+
+The mode in the header bits 5 and 6 decides the answer.
+
+| Mode | Answer |
+| --- | --- |
+| Current, current and future | One `FRAME` at the next sequence number: a `DECLARE_TOKEN` for each held token the `INTEREST` selects, in the order declared, each carrying the interest id, then a `DeclareFinal` with that id |
+| Future, final | Nothing |
+
+A restricted `INTEREST` selects a token whose key is `<prefix>/` followed by more. A token whose key equals the prefix is
+not selected. The session writes the answer while it applies the frame that asked, so the answer is in the batch the call
+returns. The session spends the sequence number only when it built the answer. An answer that does not fit the peer's batch
+is refused as `encode`, and the next frame the session writes takes the number the answer would have taken.
+
+The answer is the form eclipse-zenoh 1.0.0 writes: each `DECLARE` has the interest flag and the QoS extension, and the
+`DeclareFinal` is `be <id> 21 08 1a`. The token `DECLARE` the link writes unasked is the bare form, and the graph session's
+`DeclareFinal` is `3e <id> 1a`. The three forms differ on purpose. The session stores the key of each token it declares, in
+a table of the cap of 6 and the key bound, because the answer carries the key. A withdrawn token leaves the table, so it is
+not answered.
+
+A listener takes a client with `SessionOf::with_client_admission`. The link has no such call.
+
+| `INIT_SYN` `whatami` | Listener with no admission | Listener with admission |
+| --- | --- | --- |
+| 1, a peer | Taken | Taken |
+| 2, a client | `unsupported-whatami` | Taken, and the `INIT_ACK` is a peer's |
+| 0, a router | `unsupported-whatami` | `unsupported-whatami` |
+| 3, reserved | `malformed-message` | `malformed-message` |
+
+`scripts/lib/zenoh_liveliness_exam.py` judges 19 cases and 15 refusals, and refuses 128 corrupted records. The Rust test drives a client-role
+session through a router's handshake and prints the answer frames, the token counts and the refusals. The judge compares
+every frame with the bytes `scripts/lib/zenoh_wire.py` writes, and that reference reproduces 23 batches written by the
+eclipse-zenoh 1.0.0 encoder. The exam runs the session. It does not run a link, and no router sent a client an `INTEREST`
+in any capture here.
+
 Known limits:
 
 - The plain session and the plain link take the role. The graph link and the graph session do not.
