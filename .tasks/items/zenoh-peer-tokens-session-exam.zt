@@ -2,8 +2,8 @@ s ::= import "./schema.zt";
 h ::= import "./helpers.zt";
 
 item :: s.Item = (h.task "01a21b8f-6229-7556-b496-0627c93c69a9" "zenoh-peer-tokens-session-exam" "zenoh-transport"
-  "An exam for a Profile 0 session that takes tokens and INTEREST, judged from what the Rust test prints"
-  "zenoh-peer-tokens names zenoh_session_check and zenoh_xcheck_check for requirements those recipes do not grade. This item adds the recipe zenoh_tokens_check and its judge scripts/lib/zenoh_tokens_exam.py. The judge builds twelve frames from named field values and requires a session to decode each to the values it was built from. It requires the encoder to write four messages byte for byte as the host reference does, five scenarios of the session tables, and sixteen refusals by name and class. Eight of the twelve frames carry bytes the eclipse-zenoh 1.0.0 encoder wrote. The recipe fails until zenoh-peer-tokens lands a Rust test named zenoh_tokens::the_peer_tokens_exam. It adds no decoder.")
+  "An exam for a Profile 0 session that takes peer token declarations, judged from what the Rust test prints"
+  "zenoh-peer-tokens names zenoh_session_check and zenoh_xcheck_check for requirements those recipes do not grade. This item adds the recipe zenoh_tokens_check and its judge scripts/lib/zenoh_tokens_exam.py. The judge builds six frames from named field values and requires a session to decode each to the values it was built from. It requires three scenarios of the session's token table and eight refusals by name and class. Two of the six frames carry bytes the eclipse-zenoh 1.0.0 encoder wrote. INTEREST is not graded: a client-role session reads and answers it, and zenoh_liveliness_check judges that. The recipe fails until zenoh-peer-tokens lands a Rust test named zenoh_tokens::the_peer_tokens_exam. It adds no decoder.")
   with {
     intent = #planned;
     depends = {
@@ -15,35 +15,38 @@ item :: s.Item = (h.task "01a21b8f-6229-7556-b496-0627c93c69a9" "zenoh-peer-toke
       "just/hardware.just";
     };
     nonGoals = {
-      h.nonGoal "A decoder, an encoder or a session table for tokens or INTEREST. zenoh-peer-tokens owns them." h.agentDefault;
+      h.nonGoal "A decoder or a session table for tokens. zenoh-peer-tokens owns them." h.agentDefault;
+      h.nonGoal "INTEREST and the encoder's bytes. zenoh-liveliness-roles reads and answers an INTEREST in a client-role session and its exam judges that. A plain session keeps refusing an INTEREST." h.agentDefault;
       h.nonGoal "The xcheck harness in verification/zenoh-xcheck and its declarations line. The comparison with the upstream crates belongs to zenoh-peer-tokens." h.agentDefault;
       h.nonGoal "The scenario refuse-token-declaration in the queries exam and its generated constants. No single pull request class may carry both." h.agentDefault;
     };
     requirements = {
       h.req "reference-reproduces-upstream"
-        "Before it judges a transcript, the judge builds each of the eight upstream frames from its field values and requires the bytes the eclipse-zenoh 1.0.0 encoder wrote. It refuses a frame name or a frame byte string used twice."
+        "Before it judges a transcript, the judge builds each of the two upstream frames from its field values and requires the bytes the eclipse-zenoh 1.0.0 encoder wrote. It refuses a frame name or a frame byte string used twice."
         { "zenoh_tokens_check"; };
       h.req "frames-decode-to-their-values"
-        "The Rust test decodes twelve frames the judge hands it: a token in the plain and the network QoS form and with a wide id, three undeclaration forms, and six INTEREST frames. It prints the values it read, and the judge requires each to equal the values the frame was built from."
-        { "zenoh_tokens_check"; };
-      h.req "encoder-writes-the-reference-bytes"
-        "The Rust test writes four messages with the encoder and prints ok for each only when the bytes equal the ones the judge built: a token, a token undeclaration, a restricted INTEREST and a final INTEREST."
+        "The Rust test decodes six frames the judge hands it: a token in the plain and the network QoS form and with a wide id, and three undeclaration forms. It prints the values it read, and the judge requires each to equal the values the frame was built from."
         { "zenoh_tokens_check"; };
       h.req "session-scenarios"
-        "Five scenarios are reported in this order: a token held by id, a current INTEREST not held, a standing INTEREST held until its final, a frame refused midway that undoes its declarations, and a close that forgets them."
+        "Three scenarios are reported in this order: a token held by id, a frame refused midway that undoes its declarations, and a close that forgets them."
         { "zenoh_tokens_check"; };
-      h.req "refuses-sixteen-variants"
-        "The session refuses 16 named variants with the class the judge fixes for each: eleven decoder refusals and five session refusals, a token past the limit, a token under a held id, an INTEREST past the limit, an undeclaration of a token not held, and a final INTEREST not held."
+      h.req "refuses-eight-variants"
+        "The session refuses 8 named variants with the class the judge fixes for each: five decoder refusals (a token with an extension, a token through an alias, a wildcard token key, an undeclaration with a reserved flag, and an unnamed undeclaration with a suffix) and three session refusals (a token past the limit, a token under a held id, and an undeclaration of a token not held)."
         { "zenoh_tokens_check"; };
       h.req "judge-refuses-corruption"
-        "The judge refuses a transcript that drops, duplicates, reorders or invents a frame, message, scenario or refusal, misreads a value, reports a refusal with another class, or has a line of a recognised kind that is incomplete or has extra fields. The count is exact."
+        "The judge refuses a transcript that drops, duplicates, reorders or invents a frame, scenario or refusal, misreads a value, reports a refusal with another class, or has a line of a recognised kind that is incomplete or has extra fields. The count is exact."
         { "zenoh_tokens_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_tokens_check" {
-        h.count "casesObserved" 37;
-        h.count "negativeControlsRefused" 80;
+        h.count "casesObserved" 17;
+        h.count "negativeControlsRefused" 43;
       };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_tokens_check"
+        "The floor on negativeControlsRefused drops from 80 to 43 because the exam no longer grades INTEREST or the encoder's bytes. A client-role session reads and answers an INTEREST, and zenoh_liveliness_check judges it against the upstream encoder's bytes, so the 37 controls that went with those rows are covered there. The exam keeps no control of its own for a plain session's INTEREST refusal."
+        h.agentDefault;
     };
     decisions = {
       h.decided "values-not-bytes"
@@ -56,6 +59,11 @@ item :: s.Item = (h.task "01a21b8f-6229-7556-b496-0627c93c69a9" "zenoh-peer-toke
         "verification/zenoh-xcheck is verification code an implementation pull request may change, and the judge's line for it needs the harness to print it"
         h.agentDefault
         { "reference-reproduces-upstream"; };
+      h.decided "match-main-after-liveliness"
+        "The exam grades token declarations and undeclarations only, and leaves INTEREST to the liveliness exam"
+        "zenoh-liveliness-roles landed an INTEREST decoder for a client-role session, for tokens, with a prefix key, so the plain-session INTEREST rows this item first asked for contradict main"
+        h.agentDefault
+        { "frames-decode-to-their-values"; "refuses-eight-variants"; };
     };
   };
 

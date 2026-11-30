@@ -1,0 +1,36 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a22bfe-37fc-738d-8449-74f084bfa6a9" "zenoh-peer-tokens-exam-fit" "zenoh-transport"
+  "The tokens exam fits the INTEREST decoder that main already has"
+  "zenoh-peer-tokens-session-exam asked a plain session to decode an INTEREST of every kind and mode. zenoh-liveliness-roles landed first and reads an INTEREST only in a client-role session, for tokens, with a prefix key, so the two contradict. This item changes the judge scripts/lib/zenoh_tokens_exam.py so that it grades peer token declarations and undeclarations only. It removes the INTEREST frames, the encoder messages and the INTEREST refusals, and it makes the judge's own pin of the item's counts read the item's multi-line block. It adds no decoder.")
+  with {
+    intent = #planned;
+    depends = {
+      "01a21b8f-6229-7556-b496-0627c93c69a9";
+    };
+    owns = {
+      "scripts/lib/zenoh_tokens_exam.py";
+    };
+    nonGoals = {
+      h.nonGoal "A decoder, an encoder or a session table for tokens. zenoh-peer-tokens owns them." h.agentDefault;
+      h.nonGoal "INTEREST in any session. zenoh-liveliness-roles owns it." h.agentDefault;
+    };
+    requirements = {
+      h.req "judge-grades-tokens-only"
+        "The judge builds six token frames, requires three scenarios and eight refusals, and holds the counts 17 cases and 43 controls. It has no INTEREST frame, no encoder message and no INTEREST refusal."
+        { "zenoh_tokens_check"; };
+    };
+    acceptance = {
+      h.observed "zenoh_tokens_check";
+    };
+    decisions = {
+      h.decided "fit-main"
+        "The judge follows the INTEREST decoder that main has, and does not ask a plain session for a second one"
+        "a second decoder in a plain session would contradict the client-role decoder that the liveliness exam pins against 23 upstream batches"
+        h.agentDefault
+        { "judge-grades-tokens-only"; };
+    };
+  };
+
+item
