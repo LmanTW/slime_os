@@ -5,7 +5,7 @@ item :: s.Item = (h.bug "01a229ff-7c15-7615-af32-ab133a9b6990" "crypto-advisory-
   "The release-trust signature check resolves a curve25519-dalek that RUSTSEC-2026-0620 names, so cargo-deny refuses the graph"
   "RustSec published RUSTSEC-2026-0620 against curve25519-dalek 1.1.0 to 5.0.0. On the AVX-512 backend, a scalar multiplication on a point an attacker chooses can return a wrong result. Cargo.lock resolves curve25519-dalek 4.1.3 through ed25519-dalek 2.2.0, which boot-contracts enables under release-crypto and slime-root links. On 4.1.3 a nightly build selects the AVX-512 backend at run time on a CPU with avx512ifma. The workspace and the seL4 root build with nightly toolchains. ed25519-dalek 2.2.0 requires curve25519-dalek ^4, and no 4.x release is outside the affected range. Since 2026-11-29, `just deny` fails on main and the CI job cargo-deny and machete fails on every pull request.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "Cargo.lock";
       "boot-contracts/Cargo.toml";

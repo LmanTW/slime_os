@@ -2,7 +2,7 @@
 //! hand-written compression function. This module is the one place the rest
 //! of the workspace names a hasher, so every caller keeps its streaming
 //! `Sha256::{new,update,finalize}` shape and a plain `[u8; 32]` output with no
-//! `GenericArray` in its public surface.
+//! digest array type in its public surface.
 
 use sha2::{Digest, Sha256 as Inner};
 
