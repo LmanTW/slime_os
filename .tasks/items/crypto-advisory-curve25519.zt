@@ -1,0 +1,68 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.bug "01a229ff-7c15-7615-af32-ab133a9b6990" "crypto-advisory-curve25519" "planes-mechanism"
+  "The release-trust signature check resolves a curve25519-dalek that RUSTSEC-2026-0620 names, so cargo-deny refuses the graph"
+  "RustSec published RUSTSEC-2026-0620 against curve25519-dalek 1.1.0 to 5.0.0. On the AVX-512 backend, a scalar multiplication on a point an attacker chooses can return a wrong result. Cargo.lock resolves curve25519-dalek 4.1.3 through ed25519-dalek 2.2.0, which boot-contracts enables under release-crypto and slime-root links. On 4.1.3 a nightly build selects the AVX-512 backend at run time on a CPU with avx512ifma. The workspace and the seL4 root build with nightly toolchains. ed25519-dalek 2.2.0 requires curve25519-dalek ^4, and no 4.x release is outside the affected range. Since 2026-11-29, `just deny` fails on main and the CI job cargo-deny and machete fails on every pull request.")
+  with {
+    intent = #planned;
+    owns = {
+      "Cargo.lock";
+      "boot-contracts/Cargo.toml";
+      "boot-contracts/src/sha256.rs";
+      "verification/zenoh-live/Cargo.lock";
+      "verification/zenoh-xcheck/Cargo.lock";
+    };
+    nonGoals = {
+      h.nonGoal "An ignore entry or any other change to deny.toml. The decision upgrade-over-ignore gives the reason." h.agentDefault;
+      h.nonGoal "A change to the release format, the trust-root rotation, or which signatures verify_ed25519 accepts." h.agentDefault;
+      h.nonGoal "The x86-64 root lint. The default host class has no pc99 seL4 prefix." h.agentDefault;
+    };
+    requirements = {
+      h.req "deny-admits-the-graph"
+        "cargo-deny check reports no advisory, ban, license or source error for the workspace graph."
+        { "deny"; };
+      h.req "host-tests-pass"
+        "The boot-contracts tests with every feature pass, including the published SHA-256 vectors."
+        { "test_host"; };
+      h.req "release-trust-holds"
+        "release_trust_check passes: verify_release accepts the signed release, and refuses every threshold, replay and rotation case the checker builds."
+        { "release_trust_check"; };
+      h.req "zenoh-xcheck-locked-build"
+        "zenoh_xcheck_check passes, including its locked build of verification/zenoh-xcheck."
+        { "zenoh_xcheck_check"; };
+    };
+    acceptance = {
+      h.observed "deny";
+      h.observed "test_host";
+      h.observed "release_trust_check";
+      h.observed "zenoh_xcheck_check";
+    };
+    invariants = {
+      h.invariant "strict-verification-kept"
+        "verify_ed25519 keeps calling verify_strict. The upgrade changes no rule of which key, payload and signature it accepts."
+        h.agentDefault;
+      h.invariant "one-sha2"
+        "Cargo.lock resolves one sha2 version, so boot-contracts SHA-256 and ed25519-dalek SHA-512 come from one crate."
+        h.agentDefault;
+    };
+    decisions = {
+      h.decided "upgrade-over-ignore"
+        "The fix moves boot-contracts to ed25519-dalek 3.0.0, which resolves curve25519-dalek 5.1.0. deny.toml ignores no advisory."
+        "the root links the affected crate, and both toolchains are nightly. Zen 5, the Framework CPU, has avx512ifma. An ignore entry would rest on a claim no gate checks"
+        (h.fromHuman "Upgrade the crypto crates" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-30, choosing the upgrade over an ignore entry in deny.toml")
+        { "deny-admits-the-graph"; };
+      h.decided "sha2-moves-with-it"
+        "boot-contracts moves its sha2 dependency from 0.10 to 0.11 in the same change."
+        "ed25519-dalek 3.0.0 depends on sha2 0.11. Keeping 0.10 links two sha2 crates and two digest stacks into the root. The sha256 facade compiles unchanged against 0.11"
+        h.agentDefault
+        { "host-tests-pass"; };
+      h.decided "standalone-lockfiles-move-with-it"
+        "The change updates the lockfiles of verification/zenoh-xcheck and verification/zenoh-live, the two standalone workspaces that resolve boot-contracts."
+        "both hold sha2 0.10.9 through slime-components and boot-contracts, and cargo metadata --locked refuses each after the sha2 move. zenoh_xcheck_check builds with --locked. The zenoh-live build is not locked, and would rewrite its tracked lockfile in an operator's checkout"
+        h.agentDefault
+        { "zenoh-xcheck-locked-build"; };
+    };
+  };
+
+item
