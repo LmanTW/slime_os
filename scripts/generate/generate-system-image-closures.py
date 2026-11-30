@@ -277,6 +277,9 @@ ROOT_PARAMETERS: dict[str, tuple[str, ...]] = {
     "sel4-pwm": ("qemuKeyboard",),
     # IO9: the product graph plus the serial driver and the heartbeat producer.
     "sel4-mavlink": ("qemuKeyboard",),
+    # The product graph plus a PL011 driver on the second serial port is the same
+    # interactive plane: the arm types `(+ 1 1)` at Slisp over the emulated keyboard.
+    "sel4-serial": ("qemuKeyboard",),
 }
 
 
