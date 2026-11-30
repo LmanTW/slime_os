@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a22be4-8488-740b-b419-dc3e09095875" "zenoh-stack-com
   "The stack line of the Zenoh service is judged in the plain and the faulting-holder compositions"
   "The Zenoh service prints a stack line in every composition that runs it. `zenoh_stack_boot_check` judges that line in the four-holder composition only. `sel4-zenoh-service` and `sel4-zenoh-service-fault` print it too, and no gate judges its number there. A change that stops the line, or lets the depth pass the declared 32768 bytes in those two compositions, passes every gate.")
   with {
+    intent = #active;
     owns = {
       "components/services/zenoh-service/**";
     };
