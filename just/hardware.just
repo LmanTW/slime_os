@@ -495,6 +495,14 @@ zenoh_service_fault_check:
 zenoh_stack_boot_check:
     python3 scripts/check/check-zenoh-profile0.py --slice stack-boot
 
+# Judges the stack line that the Zenoh service prints in `sel4-zenoh-service` and in `sel4-zenoh-service-fault`. It boots each
+# composition and requires the line to be the last line of the service, with a depth above the unpainted part and at most the
+# declared 32768 bytes. Each transcript must also pass the judge of its composition, so the line weakens neither. The expectation
+# is scripts/lib/zenoh_stack_compositions_exam.py. The recipe is in no aggregate. The service already prints the line.
+[group('hardware')]
+zenoh_stack_compositions_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice stack-compositions
+
 # Judges that the Zenoh service builds its session parameters from a configuration of `contracts/zenoh-link-limits/v3`. The judge
 # requires the link type with 2 aliases, the module of the reader, and the service's call of it, and requires the literal
 # `local: 3` to be gone. A Rust test prints the configuration, the stack it requires and the parameters it derives, and the

@@ -1,0 +1,49 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a22be4-8488-740b-b419-dc3e09095875" "zenoh-stack-compositions" "zenoh-service-core"
+  "The stack line of the Zenoh service is judged in the plain and the faulting-holder compositions"
+  "The Zenoh service prints a stack line in every composition that runs it. `zenoh_stack_boot_check` judges that line in the four-holder composition only. `sel4-zenoh-service` and `sel4-zenoh-service-fault` print it too, and no gate judges its number there. A change that stops the line, or lets the depth pass the declared 32768 bytes in those two compositions, passes every gate.")
+  with {
+    owns = {
+      "components/services/zenoh-service/**";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the service. It already prints the line, so this item needs no implementation pull request. The pull request that sets the item `#active` changes its `intent` only." h.agentDefault;
+      h.nonGoal "A pin of the number. The two compositions may print another depth than the four-holder composition, and a change that stays within 32768 passes." h.agentDefault;
+      h.nonGoal "A new composition, a holder that faults another way than a null write, and a fault during an exchange. This item reads two boots that exist." h.agentDefault;
+      h.nonGoal "A change to `zenoh_stack_boot_exam`, `zenoh_service_peer_exam` or `zenoh_service_fault_exam`. The new judge calls them and edits none." h.agentDefault;
+      h.nonGoal "A second boot of each composition and a build profile other than the image's release profile." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-plain-boot-is-judged"
+        "In `sel4-zenoh-service` the service prints one stack line, after its last other line. `used` exceeds `above` and is at most 32768. The transcript also passes `zenoh_service_peer_exam`."
+        { "zenoh_stack_compositions_check"; };
+      h.req "the-fault-boot-is-judged"
+        "In `sel4-zenoh-service-fault` the service prints one stack line, after its last other line. `used` exceeds `above` and is at most 32768. The transcript also passes `zenoh_service_fault_exam`."
+        { "zenoh_stack_compositions_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 22 inputs. 11 corrupt an honest transcript of the plain composition, and 11 corrupt one of the faulting-holder composition."
+        { "zenoh_stack_compositions_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_stack_compositions_check" {
+        h.count "casesObserved" 2;
+        h.count "negativeControlsRefused" 22;
+      };
+    };
+    decisions = {
+      h.decided "the-line-is-judged-beside-each-composition"
+        "The judge gives each transcript to the judge of its composition and to the judge of the stack line. It accepts a transcript only when both accept it."
+        "the line must not weaken the rules a composition already holds. A transcript with the line first is refused by both judges. A missing line is refused by the stack judge alone"
+        h.agentDefault
+        { "the-plain-boot-is-judged"; "the-fault-boot-is-judged"; };
+      h.decided "no-implementation-pull-request"
+        "The planning pull request lands the item as `#planned`. A second pull request sets `intent = #active` and changes nothing else."
+        "the product already prints the line, so no path under `owns` changes. The devloop classes an intent-only edit of an item as an implementation and the judge accepts it"
+        h.agentDefault
+        { "the-plain-boot-is-judged"; "the-fault-boot-is-judged"; };
+    };
+  };
+
+item
