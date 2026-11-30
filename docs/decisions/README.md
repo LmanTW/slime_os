@@ -96,6 +96,9 @@ readable and link to the decision that replaced them.
 - [Zenoh links over TLS and over a serial line](zenoh-link-transports.md) — proposed;
   a TLS 1.3 client link over TCP first, then a `z-serial` framed link over a UART, each judged
   against a stock peer, with the session left unchanged and vsock dropped.
+- [Zenoh Profile 0 bounding the frames a link holds for send](zenoh-send-window.md) — proposed;
+  a send window of unflushed frames, which is back-pressure from the stream and not a credit from the peer, with
+  a window of 1 as the link is today.
 - [System-image closures commit sources, not in-tree digests](system-image-closures-as-derivations.md) —
   proposed; closures record locators, each checkout computes their identities, and attestations
   live in git notes.
