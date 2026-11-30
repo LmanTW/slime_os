@@ -190,6 +190,14 @@ zenoh_rmw_entity_check:
 zenoh_rmw_nodes_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-nodes
 
+# A client-role Profile 0 link writes three rounds of Puts on four topics of four std_msgs types: /counter (Int32),
+# /ratio (Float64), /flag (Bool) and /robot/chatter (String). Each topic's publisher numbers its own messages from 1. The
+# frames equal what scripts/lib/zenoh_wire.py writes, with each type's hash from the std_msgs package. No router runs here.
+# The expectation is scripts/lib/zenoh_rmw_topics_exam.py. Nothing needs a registry or a ROS install.
+[group('hardware')]
+zenoh_rmw_topics_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-topics
+
 # A Profile 0 graph link that declares its owner's subscription, writes its owner's Puts and holds the samples
 # it receives in a bounded queue. The two captured data sessions of an rmw_zenoh_cpp peer are written to it
 # whole, one byte at a time and all at once. A talker's 11 samples reach the queue in order and 28 other pushes
