@@ -1,0 +1,139 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-keyboard" "planes-mechanism"
+  "The xHCI driver reads one boot keyboard's press and release on qemu-arm-virt"
+  "The xHCI driver addresses the one attached device, reads its 18-byte device descriptor, and halts. No component reads a configuration, configures an endpoint other than endpoint 0, or completes an interrupt transfer. H3's keyboard input starts with one boot keyboard report.")
+  with {
+    intent = #planned;
+    supersedes = { "01a212d1-0158-764f-8841-0497ad8f73d0"; };
+    owns = {
+      "components/services/xhci-driver/**";
+      "contracts/component-spec/v1/components/xhci-driver.zti";
+      "contracts/system-spec/v1/systems/sel4-usb-xhci.zti";
+      "contracts/composition-inventory/v1/inventory.zti";
+    };
+    nonGoals = {
+      h.nonGoal "The seat service, a Zutai input contract, and any component other than the driver that receives a key. The decision report-before-seat gives the reason." h.agentDefault;
+      h.nonGoal "Pointer and tablet reports, the HID report descriptor and the report protocol. The driver uses the boot protocol only." h.agentDefault;
+      h.nonGoal "SET_IDLE, output reports such as the LEDs, modifier keys, more than one key at a time, and key repeat." h.agentDefault;
+      h.nonGoal "Hubs, more than one device, hotplug, disconnect and SuperSpeed devices. Each boot attaches one full- or high-speed device to one root port before the guest starts." h.agentDefault;
+      h.nonGoal "Refusal of malformed, short or inconsistent descriptors. QEMU's device models return well-formed descriptors, and no QEMU device can return a malformed one." h.agentDefault;
+      h.nonGoal "Command or transfer timeouts, recovery from an endpoint stall, and a controller restart." h.agentDefault;
+      h.nonGoal "MSI and MSI-X. The root routes INTx only, and the driver leaves both disabled." h.agentDefault;
+      h.nonGoal "PCI or xHCI on x86 q35, riscv-virt or the Framework." h.agentDefault;
+      h.nonGoal "A change to `slime-root`, the `sel4-usb-xhci` composition or its DMA budget. The driver places the endpoint 1 ring and the new buffers in its four DMA pages." h.agentDefault;
+      h.nonGoal "The update of `docs/architecture/io-substrate.md` and `docs/reference/just-targets.md`, and the retirement of the alias `usb_xhci_descriptor_check`. The devloop judge gives `docs/` the process class, so a documentation PR after the implementation carries them." h.agentDefault;
+    };
+    invariants = {
+      h.invariant "only-the-root-writes-configuration"
+        "No component receives a capability to ECAM or to any configuration register. Only `slime-root` reads and writes PCI configuration space."
+        h.agentDefault;
+      h.invariant "driver-holds-only-its-own-bus-addresses"
+        "The driver writes into controller registers, rings and contexts only the device addresses its own DMA mappings returned. It receives no bus, device or function number and no IRQ number."
+        h.agentDefault;
+      h.invariant "usb-semantics-stay-in-userspace"
+        "The root parses no xHCI register, ring, context, USB descriptor or HID report. Every xHCI, USB and HID structure lives in the driver."
+        h.agentDefault;
+    };
+    requirements = {
+      h.req "descriptor-stage-holds"
+        "In each of three boots, the descriptor stage holds. The root binds the function with bus mastering. The driver resets and runs the controller once, resets the one connected port, enables one slot and addresses the device. Its first transfer reads the 18-byte device descriptor, its events arrive by interrupt, and it halts before it exits. The root's exit reclaim leaves no charge."
+        { "usb_hid_keyboard_check"; };
+      h.req "reads-the-configuration"
+        "After the device descriptor, the driver issues GET_DESCRIPTOR(CONFIGURATION) for 9 bytes, then for the wTotalLength those bytes state. The device's capture holds both requests and their successful completions. The bytes the driver reports equal the capture and the pinned configuration of each QEMU model."
+        { "usb_hid_keyboard_check"; };
+      h.req "selects-the-boot-keyboard"
+        "The driver configures the device only when its configuration holds an interface of class 3, subclass 1 and protocol 1 with an interrupt IN endpoint. In the tablet boot the driver reports no boot keyboard. QEMU records no Configure Endpoint, no NAK, no doorbell other than endpoint 0's, and no transfer after the configuration read."
+        { "usb_hid_keyboard_check"; };
+      h.req "configures-the-endpoint"
+        "For a boot keyboard, the driver issues one Configure Endpoint for its slot after the configuration read and before SET_CONFIGURATION. QEMU's trace records that command once, and it enables only device context index 3, endpoint 1 IN."
+        { "usb_hid_keyboard_check"; };
+      h.req "sets-configuration-and-boot-protocol"
+        "The driver then issues SET_CONFIGURATION with the configuration's value 1, and SET_PROTOCOL(boot) to interface 0. The capture holds the two requests in that order, each with a successful completion."
+        { "usb_hid_keyboard_check"; };
+      h.req "waits-for-the-key"
+        "The driver rings endpoint 1 IN's doorbell only after SET_PROTOCOL completes, then reports that the keyboard is ready. The harness sends the key through the monitor only after that line. QEMU NAKs the queued transfer at least once before the first report."
+        { "usb_hid_keyboard_check"; };
+      h.req "reads-press-and-release"
+        "Exactly two 8-byte interrupt IN transfers complete. The capture holds the press report, with the boot's usage in byte 2 and no modifier, then the empty release report, each after one or more identical submissions and nothing after the release. The driver reports both reports and the usage: 0x04 for `a` in the full-speed keyboard boot, 0x1d for `z` in the high-speed keyboard boot."
+        { "usb_hid_keyboard_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 336 inputs: 8 corrupted manifests and, in each of the three boots, corrupted serial transcripts, monitor replies, traces, device captures and the judge's model of the interrupt routes."
+        { "usb_hid_keyboard_check"; };
+    };
+    acceptance = {
+      h.observedWhere "usb_hid_keyboard_check" {
+        h.count "casesObserved" 335;
+        h.count "negativeControlsRefused" 336;
+      };
+    };
+    decisions = {
+      h.decided "report-before-seat"
+        "This item stops at one boot keyboard's press and release in the driver. The seat service and its contract follow in a later item."
+        "one report proves the configuration read, a second endpoint and an interrupt transfer without a new service contract"
+        (h.fromHuman "Yes, plan that" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-30, choosing one boot keyboard report in the driver over including the seat service")
+        { "reads-press-and-release"; "waits-for-the-key"; };
+      h.decided "one-driver-one-exam"
+        "The driver goes on into HID in the `sel4-usb-xhci` composition, and `scripts/check/check-usb-xhci-descriptor.py` gains the HID stage."
+        "the verification-checkers rule extends the checker that owns the mechanism, and a second composition would select the driver's behaviour through a grant whose only job is the mode"
+        (h.fromHuman "One driver, extend checker (Recommended)" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-30, choosing to continue the driver into HID and extend the xHCI checker over a second composition")
+        { "descriptor-stage-holds"; "reads-the-configuration"; };
+      h.decided "supersede-the-descriptor-item"
+        "This item supersedes usb-xhci-device-descriptor. `usb_xhci_descriptor_check` runs this item's exam until a documentation PR retires it."
+        "a driver that goes on into HID waits for a key, so a boot without one never finishes, and the descriptor item's exam requires one transfer. Every assertion of that exam stays: the descriptor stage keeps it, or the HID stage replaces it with an exact list of transfers, doorbells and records"
+        (h.fromHuman "Yes, supersede and push" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-30, accepting that usb-hid-boot-keyboard supersedes usb-xhci-device-descriptor and that usb_xhci_descriptor_check becomes an alias")
+        { "descriptor-stage-holds"; };
+      h.decided "contract-texts-move-with-it"
+        "The implementation PR rewrites the xhci-driver component spec's test condition, the `sel4-usb-xhci` system spec's deployment constraint and acceptance criteria, and the inventory's `owningGate` for this exam and `usb_hid_keyboard_check`."
+        "after the implementation those texts would state that the driver halts after the descriptor in two boots, and the implementation PR may change only paths `owns` covers"
+        (h.fromHuman "Accept both" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-30, accepting the review findings on #1306 that add two controls and move the contract texts with the implementation")
+        { "descriptor-stage-holds"; };
+      h.decided "qemu-records-are-the-judge"
+        "The exam judges the driver against QEMU's `usb_xhci_*` and GIC trace events, the device's `pcap=` capture, and monitor reads after the guest finishes, as the descriptor exam did."
+        "a driver can print a report it never read, while QEMU writes the trace and the capture from the controller and the device model"
+        h.agentDefault
+        { "reads-the-configuration"; "configures-the-endpoint"; "sets-configuration-and-boot-protocol"; "waits-for-the-key"; "reads-press-and-release"; };
+      h.decided "retried-submissions"
+        "The exam accepts one or more identical interrupt submissions before each report, and counts its assertions independently of their number."
+        "QEMU 11.0.1 resets a NAKed packet's status before each retry, so `usb_process_one` records a submission at every retry; their number depends on when the key arrives"
+        h.agentDefault
+        { "reads-press-and-release"; };
+      h.decided "three-boots"
+        "One image boots three times. A full-speed `usb-kbd` on physical port 2 receives `a`, a high-speed `usb-tablet` on physical port 4 receives nothing, and a high-speed `usb-kbd` on physical port 3 receives `z`."
+        "a driver that prints one port, one configuration or one key as a constant fails one boot, and the tablet holds a HID interface that is not a boot keyboard"
+        h.agentDefault
+        { "selects-the-boot-keyboard"; "reads-press-and-release"; };
+      h.decided "configuration-read-twice"
+        "The driver reads the 9-byte configuration header, then the whole configuration at its wTotalLength."
+        "the header states the length, so the driver needs no assumed maximum, and the exam judges one fixed sequence"
+        h.agentDefault
+        { "reads-the-configuration"; };
+      h.decided "endpoint-before-set-configuration"
+        "Configure Endpoint precedes SET_CONFIGURATION, and SET_PROTOCOL follows SET_CONFIGURATION."
+        "the controller then holds endpoint 1 before the device activates it, and one fixed order lets the exam judge it"
+        h.agentDefault
+        { "configures-the-endpoint"; "sets-configuration-and-boot-protocol"; };
+      h.decided "key-after-ready"
+        "The harness switches the serial mux to the monitor after the driver's ready line, sends `sendkey`, and switches back. The register reads follow the guest's last line, read from the ready line on."
+        "the driver's port reset empties usb-kbd's event queue, so a key sent earlier is lost, and the monitor prints its banner only on the first switch. The mux writes guest output whatever its focus, so the judge removes a monitor prompt that begins a driver line"
+        h.agentDefault
+        { "waits-for-the-key"; };
+    };
+    knownLimits = {
+      h.knownLimit "usb_hid_keyboard_check"
+        "The exam reads no endpoint context, so it does not judge endpoint 1's maximum packet size or interval. A completed transfer shows that QEMU accepted the endpoint."
+        h.agentDefault;
+      h.knownLimit "usb_hid_keyboard_check"
+        "The pinned descriptors, usages, trace event names and formats, and the GIC's IRQ numbering are those of QEMU 11.0.1. A change of the QEMU pin needs a planning PR that checks them again."
+        h.agentDefault;
+      h.knownLimit "usb_hid_keyboard_check"
+        "The key's echo and the guest's lines share one serial stream. The exam orders them by their position in the transcript."
+        h.agentDefault;
+      h.knownLimit "usb_hid_keyboard_check"
+        "The interrupt count is the driver's own report. The GIC trace shows that the CPU took the line at least once while the controller ran."
+        h.agentDefault;
+    };
+  };
+
+item

@@ -11,8 +11,13 @@ io_pci_binding_check: sel4_pin_check
     python3 scripts/check/check-io-pci-binding.py
 
 [group('planes / mechanism')]
-usb_xhci_descriptor_check: sel4_pin_check
+usb_hid_keyboard_check: sel4_pin_check
     python3 scripts/check/check-usb-xhci-descriptor.py
+
+# The descriptor read is the first stage of the boot keyboard exam, which
+# supersedes usb-xhci-device-descriptor.
+[group('planes / mechanism')]
+usb_xhci_descriptor_check: usb_hid_keyboard_check
 
 [group('planes / mechanism')]
 io_interrupt_wait_check: sel4_pin_check
