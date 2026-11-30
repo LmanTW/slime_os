@@ -667,10 +667,10 @@ with node id 1 and the namespace `/robot`. The key writes the namespace as `%rob
 
 The link withdraws a token by its wire id. It does not read the entity id in a key, and it cannot tell the two numbers apart.
 The first node's publisher and the second node's node both have entity id 1, so a withdrawal by entity id would be ambiguous.
-The exam withdraws the second publisher's entity id, 2, and the link refuses it as `unknown-token` because no token holds
-that wire id. A token declared under wire id 2 would be withdrawn. The exam then withdraws the second publisher by its wire id,
-and the `held` line prints the other three tokens, read from the link. It judges 28 cases and refuses 92 corrupted records.
-No router runs in it.
+Each of the six sessions withdraws the second publisher by its wire id, 21. The `held` line prints the other three tokens,
+read from the link. A separate link then holds all four tokens and is asked to withdraw the second publisher's entity id, 2. It
+refuses that as `unknown-token` because no token holds that wire id. A token declared under wire id 2 would be withdrawn. The
+exam judges 28 cases and refuses 92 corrupted records. No router runs in it.
 
 A probe with a throwaway edit of the Rust link declared these four tokens through a live `rmw_zenohd`. `ros2 node list` printed
 `/robot/other_node` and `/slime_node`. `ros2 topic info /robot/chatter -v` printed the node name `other_node` and the namespace
