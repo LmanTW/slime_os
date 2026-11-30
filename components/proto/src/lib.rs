@@ -39,6 +39,7 @@ pub mod recording_stream;
 pub mod ring;
 pub mod sample_descriptor;
 pub mod serial_device;
+pub mod serial_device_v2;
 pub mod spawn;
 pub mod spawn_arguments;
 pub mod store;
@@ -331,6 +332,50 @@ pub fn valid_serial_reply(reply: &serial_device::WireSerialReply) -> bool {
                 | serial_device::STATUS_TIMEOUT
                 | serial_device::STATUS_MALFORMED
         )
+}
+
+/// Structural validity of a serial-device v2 request: the protocol identity,
+/// one of the two operations, no flags, a length that operation allows, zeroed
+/// reserved storage and unused payload. A read carries no payload, so its
+/// payload is all zero.
+pub fn valid_serial_v2_request(request: &serial_device_v2::WireSerialRequest) -> bool {
+    let length = request.length as usize;
+    let length_ok = match request.op {
+        serial_device_v2::OP_WRITE => {
+            (1..=serial_device_v2::MAX_PAYLOAD).contains(&length)
+                && request.payload[length..].iter().all(|byte| *byte == 0)
+        }
+        serial_device_v2::OP_READ => {
+            (1..=serial_device_v2::MAX_READ).contains(&length)
+                && request.payload.iter().all(|byte| *byte == 0)
+        }
+        _ => false,
+    };
+    request.magic == serial_device_v2::SERIAL_MAGIC
+        && request.version == serial_device_v2::FORMAT_VERSION
+        && request.flags & !serial_device_v2::KNOWN_REQUEST_FLAGS == 0
+        && length_ok
+        && request.reserved.iter().all(|byte| *byte == 0)
+}
+
+/// A serial-device v2 reply carries the protocol identity, one of its statuses,
+/// a byte count within the data area, and zero in every data byte past the
+/// count. A refused call moves no bytes.
+pub fn valid_serial_v2_reply(reply: &serial_device_v2::WireSerialReply) -> bool {
+    let count = reply.count as usize;
+    reply.magic == serial_device_v2::SERIAL_MAGIC
+        && reply.version == serial_device_v2::FORMAT_VERSION
+        && count <= serial_device_v2::MAX_READ
+        && reply.data[count..].iter().all(|byte| *byte == 0)
+        && match reply.status {
+            serial_device_v2::STATUS_OK | serial_device_v2::STATUS_TIMEOUT => true,
+            serial_device_v2::STATUS_BAD_LENGTH
+            | serial_device_v2::STATUS_BAD_OP
+            | serial_device_v2::STATUS_NO_DEVICE
+            | serial_device_v2::STATUS_DEVICE_ERROR
+            | serial_device_v2::STATUS_MALFORMED => count == 0,
+            _ => false,
+        }
 }
 
 /// Validate a versioned sample descriptor before a receiver maps the loaned
