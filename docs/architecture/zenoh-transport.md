@@ -108,8 +108,10 @@ generation is refused first, as `SendAfterClose` or `StaleHandle`. Three more re
 A link that is not open yet is `NotOpen`. An open link whose peer did not offer the QoS unit extension is
 `unexpected-message`, because upstream reads a best-effort `FRAME` only on a connection that negotiated it, and the
 link does not send the publication on the reliable default lane instead. A Put too large for one `FRAME` is
-`needs-fragments`: no best-effort fragment is written, because it would need a run and fragment numbers of its own.
-`publish_best_effort` writes into the one send slot and has no queue.
+refused whole, and no best-effort fragment is written, because it would need a run and fragment numbers of its own.
+A link that reassembles, built from a heap configuration, refuses it as `needs-fragments`, as `Link::publish` does.
+A fixed link refuses it as `over-bound`, and the exam pins the first. `publish_best_effort` writes into the one
+send slot and has no queue.
 
 Bounds are enforced before any byte is taken. The first release's are the demo
 contract's: a 512-byte batch, 129-byte key expression, 33-byte attachment, 12-byte
@@ -786,7 +788,8 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   `scripts/lib/zenoh_lanes_exam.py` and `scripts/lib/zenoh_wire.py` byte for byte, among them the second frame of a
   lane, the first of another and the frame after a discard, the reliable lane of priority 2 still counting from the
   `OPEN` number, 2 counts of discarded publications, and 4 refusals by name and class (a busy Block publication, a
-  link without lanes, a closed link and a Put that needs fragments). The judge refuses 59 corrupted records;
+  link without lanes, a closed link and, on a link that reassembles, a Put that needs fragments). The judge refuses
+  59 corrupted records;
 - `just zenoh_queries_check` — the 14 batches two stock eclipse-zenoh 1.0.0 peers sent, one answering a query and one
   asking it, replayed into sessions of ours, with the host reference `scripts/lib/zenoh_queries_exam.py`
   reproducing the queryable declaration, request, both responses, final response and undeclaration byte for byte,
