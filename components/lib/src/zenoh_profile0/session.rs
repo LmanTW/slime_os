@@ -2398,11 +2398,8 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         qos: Qos,
         out: &mut [u8],
     ) -> Result<Outcome<'a, E>, SessionError> {
-        if !self.lanes() {
-            return Err(SessionError::UnexpectedMessage);
-        }
+        self.check_whole_put_best_effort(key, attachment, payload.len(), qos.priority())?;
         let priority = qos.priority();
-        self.check_whole_put_lane(key, attachment, payload.len(), priority, false)?;
         let bounds = self.send_bounds();
         let at = usize::from(priority);
         let sn = self.lane_tx_be[at];
@@ -2423,6 +2420,11 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         payload_len: usize,
         priority: u8,
     ) -> Result<(), SessionError> {
+        // A session that is not open has not met its peer's INIT, so it cannot yet say whether the peer offers lanes:
+        // that is `NotOpen`, and only an open session without lanes is `UnexpectedMessage`.
+        if self.state != State::Open {
+            return Err(SessionError::NotOpen);
+        }
         if !self.lanes() {
             return Err(SessionError::UnexpectedMessage);
         }

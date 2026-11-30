@@ -10,7 +10,7 @@ use crate::zenoh_link::{ByteLink, Error, LinkError, LinkHandle, LinkOf, Publishe
 use crate::zenoh_profile0::lane::{Lane, decode_lane_frame};
 use crate::zenoh_profile0::limits::HEAP;
 use crate::zenoh_profile0::priority_queue::PriorityQueue;
-use crate::zenoh_profile0::session::{Config, MAX_EVENTS, Params, Role};
+use crate::zenoh_profile0::session::{Config, MAX_EVENTS, Params, Role, SessionError};
 use crate::zenoh_profile0::{
     Bounds, MAX_BATCH_BYTES, MAX_KEY_BYTES, MAX_PAYLOAD_BYTES, Network, Qos, STREAM_LENGTH_BYTES,
     encode, frame_of,
@@ -311,6 +311,30 @@ fn heap_rig() -> (Heap, LinkHandle) {
     (ours, handle)
 }
 
+/// A link that has not finished its handshake has not met its peer's INIT, so it answers `not-open`: only an open
+/// link without lanes answers `unexpected-message`.
+#[test]
+fn a_link_that_is_not_open_yet_is_refused_as_not_open() {
+    let (io, _peer) = ends();
+    let mut link = Node::<2>::with_lanes(
+        io,
+        Role::Connector,
+        &config(&[0xa1, 0xa2], b"", FIRST_SN),
+        Params::DEMO,
+        2,
+        1,
+    )
+    .expect("connector");
+    let handle = link.handle();
+    link.open(handle, 0).expect("open");
+    link.pump(handle, 1).expect("pump");
+    assert!(!link.is_open() && !link.send_pending());
+    assert_eq!(
+        link.publish_best_effort(handle, KEY, &attachment(1), &PAYLOAD, qos(2, false)),
+        Err(Error::Session(SessionError::NotOpen))
+    );
+}
+
 #[test]
 fn the_best_effort_exam() {
     let mut rig = Rig::<2>::new();
@@ -418,12 +442,16 @@ fn the_best_effort_exam() {
         .ours
         .publish(handle, KEY, &attachment(2), &PAYLOAD)
         .expect("a publication that holds the slot");
+    let spent = single.ours.session().next_tx_sn();
+    let held = single.ours.last_sent_batch().to_vec();
     assert_eq!(
         single.best_effort(3, qos(2, false)),
         Err(refused),
         "a busy slot does not change the refusal"
     );
     assert_eq!(single.ours.dropped(), 0);
+    assert_eq!(single.ours.session().next_tx_sn(), spent);
+    assert_eq!(single.ours.last_sent_batch(), &held[..]);
     line(
         "refused",
         &format!("best-effort-without-lanes {}", class(refused)),
