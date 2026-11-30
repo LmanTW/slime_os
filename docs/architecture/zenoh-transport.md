@@ -383,8 +383,11 @@ because the entry code loads that value into the stack pointer. A first prototyp
 In one boot of `sel4-zenoh-service-four` the line read `used=20176`, against the 32768 declared. Three boots of an earlier build
 read 19840. `just zenoh_stack_boot_check` judges the line: `used` must exceed `above` and must not exceed the declared stack. The
 judge does not pin the number. The image builds in release with `opt-level = "s"`, so the figure is not the host test's figure.
-The service prints the line in every composition that runs it. The judges of those compositions list the line and read no
-number from it. Only the four-holder composition was booted with the line.
+The service prints the line in every composition that runs it. `just zenoh_stack_compositions_check` boots
+`sel4-zenoh-service` and `sel4-zenoh-service-fault` and judges the line in each. It requires the line to be the last line of the
+service and requires each transcript to pass the judge of its composition as well. In one boot of each of those two compositions
+on an earlier base the line read `used=20176`. The run of the recipe on a later base read `used=21312` in both. The base moved
+between the runs, so the two figures are not comparable. The judge does not pin the number.
 
 The composition `sel4-zenoh-service-fault` (generation 175) runs a holder that faults. A supervision handle must come from the
 instance that owns the holder, and `root` is not an instance a binding can name. A component `zenoh-supervisor` therefore owns
@@ -410,9 +413,9 @@ server and the arrays of `main`.
 What is not shown: a second boot, a boot with more than four holders, a malformed request from a holder component, or a stalled
 link under QEMU. No boot has a holder that faults during an exchange, because the supervisor spawns `alpha` after it has read the
 fault. No boot has a fault of another kind than a null write. The release of a reclaimed holder's
-loans, ring and data page is not graded. The stack depth on seL4 is measured in one run of the four-holder composition, with
-four samples. A fault, a stalled link or more rows can need more. A run that overflows the stack prints no line. The host test
-does not cover the network attachment, `holders::serve` or `holders::drive`. The seL4 line counts them, in that one run.
+loans, ring and data page is not graded. The stack depth on seL4 is measured in one run of each of three compositions, with
+four samples each. A fault during an exchange, a stalled link or more rows can need more. A run that overflows the stack prints no line. The host test
+does not cover the network attachment, `holders::serve` or `holders::drive`. The seL4 line counts them, in those runs.
 
 Known limits of the component:
 
