@@ -40,14 +40,21 @@ runs:
     # hook installs both pinned toolchains on first entry, and the seL4 build
     # is deliberately `--offline`, so without these every job re-downloads two
     # nightlies and then fails to resolve a dependency.
+    #
+    # An entry under the `slime-v2-` prefix holds the dev shell's whole
+    # closure, because `Enter the dev shell` roots it before the post-job
+    # collection. A restore never falls back to an entry of an older prefix.
+    # `nix/zutai.nix` is a key input because the shell builds zutai-toolchain
+    # from it, and a primary-key hit saves nothing.
     - uses: nix-community/cache-nix-action@v7
       with:
         primary-key: >-
-          slime-${{ runner.os }}-${{ runner.arch }}-${{
-            hashFiles('flake.lock', 'flake.nix', 'sel4/pins.toml',
-                      'rust-toolchain.toml', '**/Cargo.lock')
+          slime-v2-${{ runner.os }}-${{ runner.arch }}-${{
+            hashFiles('flake.lock', 'flake.nix', 'nix/zutai.nix',
+                      'sel4/pins.toml', 'rust-toolchain.toml',
+                      '**/Cargo.lock')
           }}
-        restore-prefixes-first-match: slime-${{ runner.os }}-${{ runner.arch }}-
+        restore-prefixes-first-match: slime-v2-${{ runner.os }}-${{ runner.arch }}-
         gc-max-store-size-linux: 5G
         paths: |
           ~/.rustup
@@ -172,9 +179,12 @@ runs:
 
     # Realize the shell and run its toolchain hook once, so a later step's
     # failure is the gate's failure rather than an environment download.
+    # The profile is a garbage collector root for the shell's closure,
+    # zutai-toolchain included, so cache-nix-action's collection before its
+    # save keeps it. The root must live until the post-job save runs.
     - name: Enter the dev shell
       shell: bash
-      run: nix develop --command just --version
+      run: nix develop --profile "$RUNNER_TEMP/slime-profile" --command just --version
 
     # `build-sel4.py` builds every crate `--locked --offline`, deliberately: a
     # build that may reach the network is not the pinned build the observed

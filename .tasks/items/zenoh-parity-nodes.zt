@@ -1,0 +1,66 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a22c2b-01af-77e2-8506-3a971dac6320" "zenoh-parity-nodes" "zenoh-transport"
+  "A client-role link declares the tokens of a second node that has a node id and a namespace of its own"
+  "`rmw_zenoh_cpp` gives each node of a session a node id and writes its namespace with `/` replaced by `%`. The client-role link's exams judge one node, with node id 0 and namespace `/`. A live probe with this link declared a second node, `other_node`, with node id 1 in `/robot`, and a publisher in it. `rmw_zenohd` and `ros2` took both. `ros2 node list` showed `/robot/other_node` and `/slime_node`.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_profile0/**";
+      "components/lib/src/zenoh_link.rs";
+      "components/lib/src/zenoh_link/**";
+    };
+    nonGoals = {
+      h.nonGoal "A live router, a ROS install or a registry. This item judges the bytes the link writes, and a later item runs `ros2` against them." h.agentDefault;
+      h.nonGoal "A component, a composition, a system spec, a QEMU gate or a NIC. This item judges the link on the host over a scripted byte stream." h.agentDefault;
+      h.nonGoal "A change to the library. The link writes any token key, and the probe needed no code change. This item adds the Rust test that the exam judges." h.agentDefault;
+      h.nonGoal "An enclave other than `/`, a domain other than 0, and more than two nodes in one session." h.agentDefault;
+      h.nonGoal "Subscription and service tokens of the second node. `zenoh-parity-tokens` judged those kinds on the first node." h.agentDefault;
+    };
+    requirements = {
+      h.req "client-link-declares-a-second-node"
+        "A link with the client role, open with a router, declares four tokens. They are the node `slime_node` and a publisher in it. Then they are the node `other_node`, with node id 1 in the namespace `/robot`, and a publisher in it on `/robot/chatter`. Each is one FRAME equal to the bytes the exam builds from `build_token`."
+        { "zenoh_rmw_nodes_check"; };
+      h.req "the-namespace-is-mangled"
+        "The key writes the namespace `/robot` as `%robot` and the topic `/robot/chatter` as `%robot%chatter`. Each key parses back to the entity it was built from, with its node id, namespace and node name."
+        { "zenoh_rmw_nodes_check"; };
+      h.req "client-link-withdraws-by-wire-id"
+        "The link withdraws the publisher of `other_node` by its wire id. The transcript prints the tokens the link holds afterwards, read from the link, as the other three in the order declared."
+        { "zenoh_rmw_nodes_check"; };
+      h.req "client-link-refuses-what-it-must"
+        "The link refuses a withdrawal by the entity id in a key, which no token holds, as `unknown-token`. It refuses a token declared under a wire id already held as `token-limit`."
+        { "zenoh_rmw_nodes_check"; };
+      h.req "client-link-closes-on-request"
+        "A local close writes a `CLOSE` and nothing for the tokens. The link then holds none, and reports the close with reason 0."
+        { "zenoh_rmw_nodes_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 92 corrupted records before it judges the run."
+        { "zenoh_rmw_nodes_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_nodes_check" {
+        h.count "casesObserved" 28;
+        h.count "negativeControlsRefused" 92;
+      };
+    };
+    decisions = {
+      h.decided "the-wire-id-is-not-the-entity-id"
+        "A token is withdrawn by the wire id the link declared it under. The entity id inside its key is a separate number."
+        "the first node's publisher and the second node's node both have entity id 1. A withdrawal by entity id would be ambiguous"
+        h.agentDefault
+        { "client-link-withdraws-by-wire-id"; };
+      h.decided "the-second-node-is-in-slash-robot"
+        "The exam names the second node `other_node`, its node id 1, and its namespace `/robot`."
+        "a namespace is the field a node id alone does not exercise, and the probe used these values"
+        h.agentDefault
+        { "the-namespace-is-mangled"; };
+      h.decided "the-held-line-is-read-from-the-link"
+        "The Rust test prints the held tokens from the link's own token set and does not type them."
+        "the exam compares text, and a typed line would pass for any link"
+        h.agentDefault
+        { "client-link-withdraws-by-wire-id"; };
+    };
+  };
+
+item
