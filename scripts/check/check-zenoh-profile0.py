@@ -189,6 +189,7 @@ import zenoh_qos_exam
 import zenoh_stock_peer
 import zenoh_subscribers_exam
 import zenoh_queries_exam
+import zenoh_tokens_exam
 import zenoh_undeclare_exam
 import zenoh_wire
 import zutai_cli
@@ -1977,6 +1978,64 @@ def queries_main(controls_only: bool) -> int:
     print(f"[zenoh-profile0] slice=queries cases={cases} refusals={refusals} controls={refused_controls}")
     devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
     print("zenoh profile 0 queries check: the session carried the queries a stock Zenoh peer sends and answers, and refused every variant of them the profile must")
+    return 0
+
+
+TOKENS_FILTER = "zenoh_tokens::"
+# The exam's own Rust tests, by name: a filter that matches nothing passes silently.
+TOKENS_TESTS = tuple(f"zenoh_tokens::{name}" for name in (
+    "the_peer_tokens_exam",
+))
+
+
+def run_tokens() -> list[str]:
+    # The pinned corpus is judged on this path too: an implementation that takes a token by loosening the
+    # decoder could otherwise move a pinned refusal while the tokens test passes.
+    if not STOCK_CORPUS.is_file():
+        fail(f"{STOCK_CORPUS.relative_to(ROOT)} is missing")
+    judge_stock_corpus(STOCK_CORPUS.read_text())
+    try:
+        zenoh_tokens_exam.reference_agrees()
+    except zenoh_tokens_exam.TokensError as error:
+        fail(str(error))
+    environment = {**_os.environ, zenoh_tokens_exam.FRAMES_VARIABLE: zenoh_tokens_exam.handoff()}
+    stdout, output = cargo_tests((TOKENS_FILTER,), environment)
+    passed = tests_passed(output)
+    missing = [name for name in TOKENS_TESTS if name not in passed]
+    if missing:
+        fail(f"tokens: the exam's tests did not run and pass ({len(missing)} of {len(TOKENS_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines(stdout)
+
+
+def tokens_main(controls_only: bool) -> int:
+    stock_controls()
+    sample = "\n".join(f"test {name} ... ok" for name in TOKENS_TESTS[1:])
+    if all(name in tests_passed(sample) for name in TOKENS_TESTS):
+        fail("control: a run with a tokens exam test missing was read as complete")
+    try:
+        refused_controls = zenoh_tokens_exam.all_controls()
+        item_cases, item_controls = zenoh_tokens_exam.item_pins()
+        positive, refusals = zenoh_tokens_exam.judge(zenoh_tokens_exam.good_lines())
+    except zenoh_tokens_exam.TokensError as error:
+        fail(str(error))
+    if positive + refusals != zenoh_tokens_exam.PINNED_CASES:
+        fail(f"tokens: an honest transcript is {positive + refusals} cases, the checker pins {zenoh_tokens_exam.PINNED_CASES}")
+    if refused_controls != zenoh_tokens_exam.PINNED_CONTROLS:
+        fail(f"tokens: {refused_controls} controls, the checker pins {zenoh_tokens_exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != zenoh_tokens_exam.PINNED_CASES:
+        fail(f"tokens: the admitted item fixes {item_cases} cases, the checker pins {zenoh_tokens_exam.PINNED_CASES}")
+    if item_controls and item_controls != zenoh_tokens_exam.PINNED_CONTROLS:
+        fail(f"tokens: the admitted item requires {item_controls} controls, the checker pins {zenoh_tokens_exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 tokens judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = zenoh_tokens_exam.judge(run_tokens())
+    except zenoh_tokens_exam.TokensError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=tokens cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 tokens check: the session decoded the token declarations and INTERESTs a stock Zenoh peer writes, tracked them by id, and refused every variant of them the profile must")
     return 0
 
 
@@ -4552,7 +4611,7 @@ def lost_holder_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -4597,6 +4656,8 @@ def main() -> int:
         return rmw_link_main(arguments.controls_only)
     if arguments.slice == "queries":
         return queries_main(arguments.controls_only)
+    if arguments.slice == "tokens":
+        return tokens_main(arguments.controls_only)
     if arguments.slice == "subscribers":
         return subscribers_main(arguments.controls_only)
     if arguments.slice == "liveliness":

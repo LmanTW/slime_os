@@ -16,6 +16,9 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";
+      "components/lib/src/zenoh_tokens.rs";
+      "components/lib/src/zenoh_tokens/**";
+      "components/lib/src/lib.rs";
       "components/lib/src/zenoh_link.rs";
       "components/lib/src/zenoh_stock*";
       "components/lib/src/zenoh_undeclare.rs";
@@ -38,16 +41,16 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
     requirements = {
       h.req "decodes-the-upstream-bytes"
         "The decoder reads a token declaration, both token undeclaration forms (a null or restating wire-expression extension, and the bare form behind the network QoS extension), and an INTEREST in every mode, with and without a restricting key, exactly as the upstream encoder wrote them. Each decoded field equals the value upstream was asked to encode."
-        { "zenoh_xcheck_check"; };
+        { "zenoh_xcheck_check"; "zenoh_tokens_check"; };
       h.req "encodes-the-same-bytes"
         "The encoder writes each of those messages byte for byte as the upstream encoder does, and the host reference scripts/lib/zenoh_wire.py reproduces the same bytes before it judges any frame."
-        { "zenoh_xcheck_check"; "zenoh_encoder_check"; };
+        { "zenoh_xcheck_check"; "zenoh_encoder_check"; "zenoh_tokens_check"; };
       h.req "tracks-by-id"
         "The session holds a token by id alone, and a standing interest (mode future or current-future) by id until a final interest ends it. A declaration under a held id or past the table is declaration-limit. An undeclaration or final interest for an id not held is unknown-declaration. A frame refused midway leaves both tables as they were, and closing the session empties them."
-        { "zenoh_session_check"; };
+        { "zenoh_session_check"; "zenoh_tokens_check"; };
       h.req "refuses-what-stays-out"
         "The decoder refuses by name and class: the aggregate bit, an INTEREST with no kind, an unrestricted INTEREST that sets the named or mapping bit, a key alias in a token or INTEREST, a wildcard key, a token with an extension, and an undeclaration with a reserved flag."
-        { "zenoh_session_check"; "zenoh_stock_check"; };
+        { "zenoh_session_check"; "zenoh_stock_check"; "zenoh_tokens_check"; };
       h.req "stock-exam-takes-tokens"
         "The stock-peer exam keeps every refusal it pins except declare_token and frame_network_interest, which leave the pinned refused set because the profile now takes them. The other pinned refused vectors keep their name, class and bytes, the accepted batches and stream rows are unchanged, and no accepted row is added to the corpus."
         { "zenoh_stock_check"; };
@@ -56,6 +59,7 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
         { "zenoh_encoder_check"; "zenoh_session_check"; "zenoh_stock_check"; "zenoh_links_check"; "zenoh_undeclare_check"; "zenoh_transport_check"; };
     };
     acceptance = {
+      h.observed "zenoh_tokens_check";
       h.observed "zenoh_xcheck_check";
       h.observed "zenoh_encoder_check";
       h.observed "zenoh_session_check";
