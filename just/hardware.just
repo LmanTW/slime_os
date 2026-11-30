@@ -221,11 +221,11 @@ zenoh_rmw_link_check:
 zenoh_queries_check:
     python3 scripts/check/check-zenoh-profile0.py --slice queries
 
-# A Zenoh Profile 0 session that takes a token declaration, a token undeclaration and an INTEREST: twelve
-# frames decoded to the values they were built from, four messages the encoder writes byte for byte, five
-# scenarios of the session's tables by id, and sixteen variants refused by name and class
-# (scripts/lib/zenoh_tokens_exam.py). Eight of the frames carry bytes the eclipse-zenoh 1.0.0 encoder wrote.
-# Nothing here needs a registry. Fails until the session takes tokens.
+# A Zenoh Profile 0 session that takes a peer's token declaration and token undeclaration: six frames decoded
+# to the values they were built from, three scenarios of the session's token table by id, and eight variants
+# refused by name and class (scripts/lib/zenoh_tokens_exam.py). Two of the frames carry bytes the eclipse-zenoh
+# 1.0.0 encoder wrote. INTEREST is judged by zenoh_liveliness_check. Nothing here needs a registry. Fails until
+# the session takes tokens.
 [group('hardware')]
 zenoh_tokens_check:
     python3 scripts/check/check-zenoh-profile0.py --slice tokens
