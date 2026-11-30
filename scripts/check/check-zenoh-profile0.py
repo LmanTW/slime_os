@@ -184,6 +184,7 @@ import zenoh_limits_exam
 import zenoh_service_exam
 import zenoh_service_link_exam
 import zenoh_stack_boot_exam
+import zenoh_stack_compositions_exam
 import zenoh_stack_exam
 import zenoh_qos_exam
 import zenoh_stock_peer
@@ -4099,6 +4100,49 @@ def stack_boot_main(controls_only: bool) -> int:
     return 0
 
 
+SERVICE_STACK_COMPOSITIONS_CONTROLS = 22
+
+
+def _boot_arm(arm_name: str, pattern: re.Pattern[str]) -> list[str]:
+    """Boot one arm of the network plane checker and return the lines of the components the judge reads."""
+    with tempfile.TemporaryDirectory() as scratch:
+        transcript = _Path(scratch) / "transcript.txt"
+        arm = subprocess.run(
+            [_sys.executable, str(ROOT / "scripts" / "check" / "check-sel4-io-network-plane.py"), "--arm", arm_name, "--transcript", str(transcript)],
+            cwd=ROOT, capture_output=True, text=True, env={**_os.environ},
+        )
+        if arm.returncode != 0:
+            _sys.stderr.write((arm.stdout + arm.stderr)[-4000:])
+            fail(f"stack-compositions: the {arm_name} arm exited {arm.returncode}")
+        return [line.strip() for line in transcript.read_text(encoding="utf-8").splitlines() if pattern.match(line.strip())]
+
+
+def stack_compositions_main(controls_only: bool) -> int:
+    """The stack line in the compositions of the plain service and of the faulting holder. The controls run first. The two arms then
+    boot under QEMU, and each transcript goes to the judge of its composition and to the judge of the stack line."""
+    exam = zenoh_stack_compositions_exam
+    try:
+        refusals = exam.controls()
+    except exam.StackCompositionsError as error:
+        fail(f"stack-compositions: {error}")
+    if refusals != SERVICE_STACK_COMPOSITIONS_CONTROLS:
+        fail(f"stack-compositions: {refusals} controls, the checker pins {SERVICE_STACK_COMPOSITIONS_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 stack-compositions judge: refused {refusals} corrupted inputs")
+        return 0
+    plain = _boot_arm("zenoh-service", PEER_LINE)
+    faulted = _boot_arm("zenoh-service-fault", FAULT_LINE)
+    try:
+        used_plain = exam.judge_plain(plain)
+        used_fault = exam.judge_fault(faulted)
+    except exam.StackCompositionsError as error:
+        fail(f"stack-compositions: {error}")
+    print(f"[zenoh-profile0] slice=stack-compositions plain={used_plain} fault={used_fault} controls={refusals}")
+    devloop_observations.record(casesObserved=2, negativeControlsRefused=refusals)
+    print("zenoh profile 0 stack-compositions check: the service ran in two more compositions in less stack than it declares")
+    return 0
+
+
 GRANTS_TABLE_TEST = "every_table_decodes_to_its_rows_or_is_refused"
 TABLE_LINE = re.compile(r"\[zenoh-exam\] (grantstable .*)$")
 
@@ -4611,7 +4655,7 @@ def lost_holder_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "stack-compositions", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -4702,6 +4746,8 @@ def main() -> int:
         return service_fault_main(arguments.controls_only)
     if arguments.slice == "stack-boot":
         return stack_boot_main(arguments.controls_only)
+    if arguments.slice == "stack-compositions":
+        return stack_compositions_main(arguments.controls_only)
     if arguments.slice == "service-four":
         return service_four_main(arguments.controls_only)
     if arguments.slice == "service-peer":
