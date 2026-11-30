@@ -93,9 +93,23 @@ negotiated lanes (`Session::lanes`) then sends it in a `FRAME` of lane (priority
 has no extension for priority 5 and the mandatory transport QoS extension `31 <priority>` for any other,
 as `zenoh-codec` 1.0.0 writes it, and each priority counts its own numbers from the one the connector's
 `OPEN` announced. A session without lanes sends every `FRAME` on the default lane with one counter,
-whatever the priority, and numbers them in the order they leave the queue. Every lane this code writes is
-reliable, and `publish_part` still writes the default lane, so a Put too large for one `FRAME` is sent as
+whatever the priority, and numbers them in the order they leave the queue. `Link::drain` writes reliable
+lanes only, and `publish_part` still writes the default lane, so a Put too large for one `FRAME` is sent as
 before.
+
+A publication that may be lost goes through `Link::publish_best_effort`, which writes a `FRAME` of lane
+(priority, best-effort). The header is the one of the reliable lane with the reliable flag, bit 5, clear, so a
+priority other than 5 still carries `31 <priority>`. Each priority has a best-effort send counter of its own,
+apart from the reliable counter of the same priority, and each counts from the number the connector's `OPEN`
+announced. A best-effort number is spent only when the frame is built. The congestion control is the one of
+`publish_qos`: with the send slot busy, a Block publication is refused as `SendBusy` and any other is discarded and
+counted by `Link::dropped`, and a discarded publication spends no number. A closed link or a handle of an earlier
+generation is refused first, as `SendAfterClose` or `StaleHandle`. Three more refusals do not depend on the slot.
+A link that is not open yet is `NotOpen`. An open link whose peer did not offer the QoS unit extension is
+`unexpected-message`, because upstream reads a best-effort `FRAME` only on a connection that negotiated it, and the
+link does not send the publication on the reliable default lane instead. A Put too large for one `FRAME` is
+`needs-fragments`: no best-effort fragment is written, because it would need a run and fragment numbers of its own.
+`publish_best_effort` writes into the one send slot and has no queue.
 
 Bounds are enforced before any byte is taken. The first release's are the demo
 contract's: a 512-byte batch, 129-byte key expression, 33-byte attachment, 12-byte
@@ -768,6 +782,11 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   each compared with the host reference `scripts/lib/zenoh_lanes_exam.py` and `scripts/lib/zenoh_wire.py` byte for
   byte, 2 frames on a link without lanes, 2 frames that leave a queue, the drain orders `4,2,3,1,5` and `12,11`, 2
   counts of a full queue, and 3 refusals by name and class. The judge refuses 88 corrupted records;
+- `just zenoh_best_effort_check` — 4 best-effort frames and one reliable frame, each compared with the host references
+  `scripts/lib/zenoh_lanes_exam.py` and `scripts/lib/zenoh_wire.py` byte for byte, among them the second frame of a
+  lane, the first of another and the frame after a discard, the reliable lane of priority 2 still counting from the
+  `OPEN` number, 2 counts of discarded publications, and 4 refusals by name and class (a busy Block publication, a
+  link without lanes, a closed link and a Put that needs fragments). The judge refuses 59 corrupted records;
 - `just zenoh_queries_check` — the 14 batches two stock eclipse-zenoh 1.0.0 peers sent, one answering a query and one
   asking it, replayed into sessions of ours, with the host reference `scripts/lib/zenoh_queries_exam.py`
   reproducing the queryable declaration, request, both responses, final response and undeclaration byte for byte,
