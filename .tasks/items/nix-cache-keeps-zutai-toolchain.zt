@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a20cfb-a941-7973-b0ac-73ed3d441495" "nix-cache-keeps
   "Both Nix cache entries keep the zutai-toolchain output, so no job that runs slime-env builds it again"
   "slime-env saves one Nix cache entry per runner architecture. The ARM64 entry serves the CI seL4 jobs and the aarch64 Evidence jobs. The X64 entry serves the x86-64 Evidence jobs and the spec judge. Before cache-nix-action saves the Nix store, it collects garbage down to 5 GB. `nix develop` registers no garbage collector root, so the collection may delete the dev shell and zutai-toolchain. The ARM64 entry saved on 2026-11-23 at 15:11:35 UTC came from an 8.1 GB store that this collection cut to 5.3 GB. Every job that restores it builds zutai-toolchain from source: in main run 1626 the step `Enter the dev shell` took 109 to 121 s, and that build took 95 to 103 s of it. The X64 entry held the toolchain in Evidence run 45346660799, but the collection decides that again at each save. A primary-key hit saves nothing, so every job restores an entry until its key changes.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       ".github/actions/slime-env/**";
       ".github/workflows/**";
