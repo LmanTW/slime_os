@@ -238,7 +238,10 @@ pub const LISTS: [(&str, &str); 13] = [
 ];
 
 pub const REFUSE: [(&str, &str); 11] = [
-    ("refuse-rmw-default-queryable", "2599c0cd4d9e2108046302"),
+    (
+        "refuse-rmw-default-request-undeclared",
+        "2599c0cd4d9c0101a10d26b8172303",
+    ),
     ("refuse-rmw-default-token", "2599c0cd4d9e2108066203"),
     (
         "refuse-rmw-default-push-undeclared",

@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2173c-91c1-72ab-88a2-9fbbff5299ed" "zenoh-rmw-exam-
   "Repair the rmw exam's queryable refusal so a default session is graded against what it does now"
   "The exam of `zenoh-rmw-session` pins `refuse-rmw-default-queryable` as refused with class `unsupported-message` by the default session. `zenoh-queryables` landed in #1231 and the default session now takes a queryable declaration. It reads the captured alias scope as an unknown alias and refuses it as `invalid-keyexpr`. Five slices fail on `main`: `rmw`, `rmw-graph`, `rmw-link`, `rmw-data` and `rmw-data-link`.")
   with {
+    intent = #active;
     owns = {
       "scripts/lib/zenoh_rmw_exam.py";
       "components/lib/src/zenoh_rmw/fixtures.rs";
