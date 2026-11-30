@@ -544,6 +544,47 @@ impl<
         Ok(Published::Queued)
     }
 
+    /// [`publish_qos`](Self::publish_qos) on the best-effort lane of the priority `qos` states: a FRAME of lane
+    /// `(priority, best-effort)`, with a sequence counter of its own. A link whose peer did not offer the QoS unit
+    /// extension refuses it as [`SessionError::UnexpectedMessage`], and so does it refuse a Put that needs fragments as
+    /// [`Error::NeedsFragments`]; both are judged before the slot, so a busy slot does not change them. With the slot
+    /// busy the congestion control decides, as for `publish_qos`: a Block publication is refused as
+    /// [`Error::SendBusy`] and any other is discarded and counted by [`dropped`](Self::dropped), and a discarded
+    /// publication builds no frame, so the lane spends no number.
+    pub fn publish_best_effort(
+        &mut self,
+        handle: LinkHandle,
+        key: &str,
+        attachment: &[u8],
+        payload: &[u8],
+        qos: Qos,
+    ) -> Result<Published, Error> {
+        self.check(handle)?;
+        match self.session.check_whole_put_best_effort(
+            key,
+            attachment,
+            payload.len(),
+            qos.priority(),
+        ) {
+            Err(SessionError::NeedsFragments) => return Err(Error::NeedsFragments),
+            other => other?,
+        }
+        if self.send_len != 0 {
+            if qos.block() {
+                return Err(Error::SendBusy);
+            }
+            self.dropped = self.dropped.saturating_add(1);
+            return Ok(Published::Dropped);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self
+            .session
+            .send_put_best_effort(key, attachment, payload, qos, &mut body)?;
+        let batch = outcome.batch(&body);
+        self.queue(batch)?;
+        Ok(Published::Queued)
+    }
+
     /// Writes the next publication of `queue` into the send slot and returns its priority, or `None` when the queue
     /// is empty. It writes one and stops. With the slot busy it writes nothing and is refused as
     /// [`Error::SendBusy`], and the publication stays queued. The publication takes its sequence number here, from

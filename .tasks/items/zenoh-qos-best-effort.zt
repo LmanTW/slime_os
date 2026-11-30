@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a216ef-7456-735f-8c6f-894825a08e20" "zenoh-qos-best-
   "A Profile 0 link sends a publication on a best-effort lane"
   "A Profile 0 link with lanes sends every publication on a reliable lane (zenoh-qos-priorities), and its receive side already takes a best-effort FRAME (zenoh-fragment-lanes). A publication that may be lost cannot say so on the wire: a stock peer reads the reliable flag of the FRAME header, and a reliable lane makes the peer refuse a gap in the numbers, where a best-effort lane takes a number ahead of the last and counts the gap. The change adds Link::publish_best_effort. When both INITs offered the QoS unit extension, it writes a FRAME of lane (p, best-effort): the header of the reliable lane with the reliable flag clear, and a sequence counter of its own for each priority, counting from the number the connector's OPEN announced. A link without lanes refuses it, because upstream reads a best-effort FRAME only on a connection that negotiated the extension. The congestion rule is the one of Link::publish_qos.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/session.rs";

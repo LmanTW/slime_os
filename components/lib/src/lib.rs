@@ -35,6 +35,8 @@ pub mod tick_clock;
 pub mod uart16550;
 pub mod virtio_mmio;
 #[cfg(test)]
+mod zenoh_best_effort;
+#[cfg(test)]
 mod zenoh_congestion;
 #[cfg(test)]
 mod zenoh_lanes;
