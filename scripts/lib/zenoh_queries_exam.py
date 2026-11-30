@@ -362,13 +362,12 @@ def _refusals() -> tuple[tuple[str, str, str], ...]:
             "wildcard-keyexpr",
         ),
         (
-            "refuse-token-declaration",
+            "refuse-token-through-alias",
             frame(
                 reply_sn,
-                bytes([zenoh_wire.ID_DECLARE, ID_D_TOKEN | zenoh_wire.FLAG_N])
+                bytes([zenoh_wire.ID_DECLARE, ID_D_TOKEN | zenoh_wire.FLAG_M])
                 + zenoh_wire.leb128(QUERYABLE_ID)
-                + zenoh_wire.leb128(0)
-                + zenoh_wire.prefixed(b"a/b"),
+                + zenoh_wire.leb128(10),
             ),
             "unsupported-message",
         ),

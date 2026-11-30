@@ -1,0 +1,41 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a22c46-e1c7-77ae-8403-271c59b10833" "zenoh-queries-token-swap" "zenoh-transport"
+  "The queries exam refuses a token through an alias, not a token declaration"
+  "zenoh_queries_check pins the scenario refuse-token-declaration, a token declaration under a full key, as unsupported-message. zenoh-peer-tokens makes a plain session take that frame, so the scenario cannot stay. This item replaces it with refuse-token-through-alias, a token declared under a key alias the session does not hold, which a session that takes tokens still refuses. The exam keeps 15 refusals, 34 cases and 113 controls. The generated constants in components/lib/src/zenoh_queries/fixtures.rs carry the old bytes, and the Rust test the_constants_are_the_handed_off_record compares them with the exam's record, so zenoh_queries_check fails on main from this pull request until the implementation of zenoh-peer-tokens regenerates them.")
+  with {
+    intent = #planned;
+    depends = {
+      "01a20e0a-ffa7-7721-a468-30b0e8c47190";
+    };
+    owns = {
+      "scripts/lib/zenoh_queries_exam.py";
+    };
+    nonGoals = {
+      h.nonGoal "A decoder or a session table for tokens. zenoh-peer-tokens owns them." h.agentDefault;
+      h.nonGoal "The generated constants in components/lib/src/zenoh_queries/fixtures.rs. They are product code, and V1 refuses one pull request that carries both classes. The implementation of zenoh-peer-tokens regenerates them." h.agentDefault;
+    };
+    requirements = {
+      h.req "token-refusal-stays"
+        "The queries exam names refuse-token-through-alias and no longer names refuse-token-declaration. The new scenario is a token declaration with the sender mapping bit clear and the alias flag, refused as unsupported-message. The exam keeps 15 refusals, 34 cases and 113 controls."
+        { "zenoh_queries_check"; };
+    };
+    acceptance = {
+      h.observed "zenoh_queries_check";
+    };
+    decisions = {
+      h.decided "red-between"
+        "zenoh_queries_check is red on main between this pull request and the implementation of zenoh-peer-tokens"
+        "the scenario's bytes are in a grader file and in generated product code, V1 and V3 forbid one pull request for both, and the human chose to land the exam first"
+        h.agentDefault
+        { "token-refusal-stays"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_queries_check"
+        "The recipe fails on main from the merge of this pull request until the implementation of zenoh-peer-tokens regenerates components/lib/src/zenoh_queries/fixtures.rs. The Rust constants test reads the exam's record and the stale constants differ from it."
+        h.agentDefault;
+    };
+  };
+
+item
