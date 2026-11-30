@@ -1,0 +1,110 @@
+-- Slime OS serial-device protocol, version 2.
+--
+-- Version 1 only writes. Version 2 adds a read and gives the reply a data area.
+-- A write request hands a serial driver up to `maxPayload` bytes to put on its
+-- line. A read request asks for up to `maxRead` bytes the line has received.
+-- Requests and replies are the kernel's 64-byte message bound, exchanged as one
+-- call over the driver's endpoint, so a client is parked on the reply rather
+-- than the driver on the client.
+--
+-- A read never waits. It returns the bytes the receiver holds at that moment,
+-- which may be none: `statusOk` with a count of zero.
+--
+-- The driver is byte-transparent: framing belongs to the client. Line
+-- configuration (clock, divisor, register stride) is the platform's and never
+-- travels in this protocol. Unused payload bytes, unused data bytes and
+-- reserved storage are zero, so every admissible encoding is canonical.
+
+formatVersion :: Int = 2;
+requestLen :: Int = 64;
+replyLen :: Int = 64;
+maxPayload :: Int = 52;
+maxRead :: Int = 48;
+
+opWrite :: Int = 1;
+opRead :: Int = 2;
+knownRequestFlags :: Int = 0;
+
+statusOk :: Int = 0;
+statusBadLength :: Int = -1;
+statusBadOp :: Int = -2;
+statusNoDevice :: Int = -3;
+statusDeviceError :: Int = -4;
+statusTimeout :: Int = -5;
+statusMalformed :: Int = -6;
+
+WireField :: type { name : Text; width : Int; signed : Bool; byteArray : Bool; };
+
+-- A write sends the `length` leading payload bytes, 1 to `maxPayload`
+-- inclusive. A read asks for up to `length` bytes, 1 to `maxRead` inclusive,
+-- and its payload is all zero.
+SerialRequest :: type {
+  magic : Int;
+  version : Int;
+  op : Int;
+  flags : Int;
+  length : Int;
+  reserved : Int;
+  payload : Int;
+};
+
+-- `count` is the number of bytes the call moved before the status was decided.
+-- For a write it counts bytes the line accepted: all of them on `statusOk`, the
+-- prefix on `statusTimeout`, zero otherwise. For a read it counts the leading
+-- `data` bytes that hold received bytes, and it is zero when the receiver is
+-- empty. `detail` is the line's transmitter-empty bits at completion. `data` is
+-- zero past `count`, and all zero in the reply to a write.
+SerialReply :: type {
+  magic : Int;
+  version : Int;
+  count : Int;
+  status : Int;
+  detail : Int;
+  data : Int;
+};
+
+requestSchema ::= schema SerialRequest;
+replySchema ::= schema SerialReply;
+
+requestLayout :: List WireField = {
+  { name = "magic"; width = 4; signed = false; byteArray = false; };
+  { name = "version"; width = 2; signed = false; byteArray = false; };
+  { name = "op"; width = 1; signed = false; byteArray = false; };
+  { name = "flags"; width = 1; signed = false; byteArray = false; };
+  { name = "length"; width = 2; signed = false; byteArray = false; };
+  { name = "reserved"; width = 2; signed = false; byteArray = true; };
+  { name = "payload"; width = 52; signed = false; byteArray = true; };
+};
+
+replyLayout :: List WireField = {
+  { name = "magic"; width = 4; signed = false; byteArray = false; };
+  { name = "version"; width = 2; signed = false; byteArray = false; };
+  { name = "count"; width = 2; signed = false; byteArray = false; };
+  { name = "status"; width = 4; signed = true; byteArray = false; };
+  { name = "detail"; width = 4; signed = false; byteArray = false; };
+  { name = "data"; width = 48; signed = false; byteArray = true; };
+};
+
+protocol ::= {
+  formatVersion =;
+  requestLen =;
+  replyLen =;
+  maxPayload =;
+  maxRead =;
+  opWrite =;
+  opRead =;
+  knownRequestFlags =;
+  statusOk =;
+  statusBadLength =;
+  statusBadOp =;
+  statusNoDevice =;
+  statusDeviceError =;
+  statusTimeout =;
+  statusMalformed =;
+  requestFields = requestSchema.fields ?? {;};
+  replyFields = replySchema.fields ?? {;};
+  requestLayout =;
+  replyLayout =;
+};
+
+protocol
