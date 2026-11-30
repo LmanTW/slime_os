@@ -123,6 +123,16 @@ zenoh_rmw_client_check:
 zenoh_rmw_router_link_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-router-link
 
+# Judges a Profile 0 graph link with the client role. The graph session reads a handshake through a decoder that takes a peer's
+# INIT_ACK and no other, so a graph link cannot open a session with a router. The Rust tests drive the link with the two runs of
+# rmw_zenohd that scripts/lib/zenoh_rmw_router_data.py captures, three ways: each batch whole, one byte at a time and all at
+# once. The link writes the same client INIT_SYN, OPEN_SYN and subscription the plain client-role link writes, and delivers the
+# four samples the router forwarded. The expectation is scripts/lib/zenoh_rmw_graph_client_exam.py. Nothing here needs a registry
+# or a ROS install. The recipe fails until the graph link takes the client role.
+[group('hardware')]
+zenoh_rmw_graph_client_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-graph-client
+
 # Judges the Put path of a Profile 0 link with the client role. A router declares no subscription to a client, and a link
 # with no role refuses a Put on a key its peer did not declare. A link with the role writes a Put on a valid key with no
 # such declaration. The Rust tests drive the link through the handshakes of two runs of rmw_zenohd, captured by

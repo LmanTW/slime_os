@@ -1,0 +1,91 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a22ca0-3a5f-7339-b545-7b1bd129bd31" "zenoh-rmw-graph-client" "zenoh-transport"
+  "A Profile 0 graph link takes the client role and subscribes through a router"
+  "The graph link wraps a graph session, and the graph session reads every handshake message through a decoder that takes a peer's INIT_ACK and no other. `rmw_zenohd` answers a client INIT with an INIT_ACK of `whatami` 0, so a graph link cannot open a session with a router, and the plain client-role link and the graph link are two separate code paths. The plain link takes the role through `LinkOf::with_client_role`, which the item zenoh-rmw-client and the item zenoh-rmw-router-link judged against two handshakes and four forwarded samples that `rmw_zenohd` wrote. The graph link has no such call. This item gives it the role for the handshake and for a subscription, and judges it against the same two captures.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_profile0/**";
+      "components/lib/src/zenoh_rmw_link.rs";
+      "components/lib/src/zenoh_rmw_link/**";
+    };
+    nonGoals = {
+      h.nonGoal "A Put the link writes to a router. `GraphSessionOf::send_put` writes a Put only on a key the peer declared a subscriber for, and a router declares none to a client. The plain client-role link lifts that check, and this item does not lift it on the graph link." h.agentDefault;
+      h.nonGoal "An INTEREST the link writes and the answer it reads. No capture shows a router answering a client's INTEREST, so the item that adds it needs a capture first." h.agentDefault;
+      h.nonGoal "A liveliness token the link writes. The graph link holds the tokens of its peer and writes none of its own." h.agentDefault;
+      h.nonGoal "A component, a composition, a system spec or a QEMU gate that runs the link. This item judges the link on the host." h.agentDefault;
+      h.nonGoal "A live router, a ROS install or a registry. The exam replays two runs that `rmw_zenohd` wrote." h.agentDefault;
+      h.nonGoal "A field on `Params` or on `Config`. About a dozen files build those by literal, and they are outside this item's `owns`." h.agentDefault;
+      h.nonGoal "Any change to what a graph session or a graph link with no client role writes or accepts, or to the plain session and the plain link." h.agentDefault;
+    };
+    requirements = {
+      h.req "graph-client-writes-the-client-form"
+        "A graph link with the client role writes the client INIT_SYN, the OPEN_SYN that echoes the router's cookie, and the FRAME that declares the owner's subscription on the chatter key. Each equals the bytes the plain client-role link writes, which `zenoh_rmw_router_link_exam` judges against `zenoh_wire`."
+        { "zenoh_rmw_graph_client_check"; };
+      h.req "graph-client-opens-with-a-router"
+        "That link takes each captured INIT_ACK of `whatami` 0 and the OPEN_ACK, is open, and delivers the four samples the router forwarded, with the sequence number and source timestamp of each attachment and its text. It does so with each batch written whole, with every byte read alone, and with every batch written at once. The Put's own timestamp is read and not delivered."
+        { "zenoh_rmw_graph_client_check"; };
+      h.req "graph-client-closes-clean"
+        "A local close writes a CLOSE with reason 0, and the link then holds no queued sample and no subscription."
+        { "zenoh_rmw_graph_client_check"; };
+      h.req "graph-client-refuses-what-it-must"
+        "A graph link with no client role refuses the router's INIT_ACK as `unsupported-whatami`. A graph link with the client role refuses an INIT_ACK of `whatami` 1 or 2 as `unsupported-whatami`, and a graph link built as a listener with the role is `invalid-config`."
+        { "zenoh_rmw_graph_client_check"; };
+      h.req "defaults-unchanged"
+        "A graph session and a graph link built as before decode and encode exactly as before. The captured rmw_zenoh sessions, the graph, the data path and the plain client-role link are reproduced unchanged."
+        { "zenoh_rmw_check"; "zenoh_rmw_graph_check"; "zenoh_rmw_link_check"; "zenoh_rmw_data_check"; "zenoh_rmw_client_check"; "zenoh_rmw_router_link_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 112 corrupted records before it judges the real run: 102 mutated transcripts and 10 corrupted captures."
+        { "zenoh_rmw_graph_client_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_graph_client_check" {
+        h.count "casesObserved" 54;
+        h.count "negativeControlsRefused" 112;
+      };
+      h.observed "zenoh_rmw_check";
+      h.observed "zenoh_rmw_graph_check";
+      h.observed "zenoh_rmw_link_check";
+      h.observed "zenoh_rmw_data_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_router_link_check";
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_rmw_graph_client_check"
+        "The exam holds the graph link to the plain client-role link's bytes. It builds its transcript from `zenoh_rmw_router_link_exam`, so a change to that reference changes this exam. The captures are two runs of `rmw_zenohd` 0.6.10-r1 on one host. The OPEN_SYN and the subscription FRAME are this side's, so they are not fixtures of the router."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_graph_client_check"
+        "A graph link with the client role can subscribe and receive. It cannot publish, because `send_put` needs a subscriber the peer declared, and it writes no token and no INTEREST. The link is not yet a way for a graph-session component to appear in `ros2 node list`."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_graph_client_check"
+        "The captured PUT header carries the timestamp flag. The graph decoder already read it, so the item adds no timestamp handling. A router that stamps a Put with a longer ID than 16 bytes is refused as over the bound, as it was."
+        h.agentDefault;
+    };
+    decisions = {
+      h.decided "the-role-is-a-call-on-the-session-and-the-link"
+        "The graph session and the graph link take the client role through a builder call on the connector, and `Params` and `Config` stay as they are."
+        "a new field on `Params` needs an edit in about a dozen files outside this item's `owns`, and zenoh-rmw-client took the role the same way"
+        h.agentDefault
+        { "graph-client-writes-the-client-form"; "graph-client-refuses-what-it-must"; };
+      h.decided "one-reference-for-both-links"
+        "The graph client exam builds its expected bytes from the plain client-role link's exam"
+        "the two links write the same client handshake and subscription, and two references would let them drift apart"
+        h.agentDefault
+        { "graph-client-writes-the-client-form"; "graph-client-opens-with-a-router"; };
+      h.decided "subscribe-only-first"
+        "This item gives the graph link the handshake and a subscription. Writing a Put, a token and an INTEREST are later items."
+        "the handshake and the receive path have two captures of the router, and the others have none or need a check on the graph session that this item does not own"
+        h.agentDefault
+        { "graph-client-opens-with-a-router"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the host exam and this item land in a planning pull request, and the implementation pull request changes only the paths in owns"
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "graph-client-writes-the-client-form"; };
+    };
+  };
+
+item
