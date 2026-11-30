@@ -74,9 +74,9 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
         "zenoh-liveliness-roles landed an INTEREST decoder for a client-role session, for tokens with a prefix key, and its exam judges it against 23 upstream batches; a second decoder in a plain session would contradict it"
         h.agentDefault
         { "refuses-what-stays-out"; "defaults-unchanged"; };
-      h.decided "queries-swap-in-the-implementation"
-        "The scenario refuse-token-declaration in the queries exam and its generated constants change in the implementation pull request, with a human-owner decision on V1 and V3"
-        "the scenario's bytes live in scripts/lib/zenoh_queries_exam.py and in components/lib/src/zenoh_queries/fixtures.rs, each breaks zenoh_queries_check alone, and V1 refuses one pull request that carries both classes"
+      h.decided "queries-swap-owned-by-its-item"
+        "The scenario in the queries exam and its generated constants belong to zenoh-queries-token-swap. This item's implementation pull request sets that item #active and regenerates components/lib/src/zenoh_queries/fixtures.rs"
+        "the scenario's bytes are in scripts/lib/zenoh_queries_exam.py, a grader file that the exam pull request changes, and in the generated constants, which an implementation pull request may change only under the owns of an item that is #active, and zenoh-queries-token-swap owns the file"
         h.agentDefault
         { "defaults-unchanged"; };
     };
