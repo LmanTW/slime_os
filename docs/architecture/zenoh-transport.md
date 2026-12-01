@@ -698,6 +698,33 @@ zenoh warning to stdout before its list. The program withdraws no token before i
 observes that. `scripts/lib/zenoh_rmw_discover_exam.py` judges 8 cases and refuses 39 corrupted transcripts. The target is an
 operator target, and one run on one host is not a signed record.
 
+### The graph link with the client role
+
+`GraphSessionOf::with_client_role` and `GraphLinkOf::with_client_role` give the graph session and the graph link the
+same role. The graph session reads a handshake message through its own decoder, which took an `INIT_ACK` of `whatami` 1
+and no other. A graph session with the role passes a flag to that decoder, and the decoder then takes `whatami` 0 only,
+as the plain decoder does. A `FRAME` is read the same way with or without the role. `Params` and `Config` do not carry the
+role.
+
+| Side | With no client role | With the client role |
+| --- | --- | --- |
+| `INIT_SYN` it writes | `whatami` 1 | `whatami` 2, from the encoder the plain link uses |
+| `INIT_ACK` it takes | `whatami` 1 | `whatami` 0 only |
+| `INIT_ACK` it refuses | `whatami` 0 and 2 | `whatami` 1 and 2, as `unsupported-whatami` |
+
+A listener, and a connector that has written its `INIT_SYN`, get `invalid-config` when they ask for the role. A graph link
+ends on any session refusal. A refused `INIT_ACK` therefore closes the graph link, where the plain client-role link stays
+awaiting its `INIT_ACK`.
+
+The graph link with the role writes the client `INIT_SYN`, the `OPEN_SYN` that echoes the router's cookie and the
+subscription of its owner, and delivers the samples a router forwards. It writes no Put, no token and no `INTEREST`.
+`GraphSessionOf::send_put` still needs a subscriber that the peer declared, and a router declares none to a client.
+
+`scripts/lib/zenoh_rmw_graph_client_exam.py` judges the link through the two handshakes of `zenoh_rmw_router_data`, fed
+whole, one byte at a time and all at once. It builds the expected bytes from `zenoh_rmw_router_link_exam`, so the plain
+client-role link and the graph link are held to one reference. The exam judges 50 cases and 4 refusals, and refuses 112
+corrupted records. No router runs in it.
+
 ### Answering an INTEREST
 
 A router asks a client which tokens it holds with an `INTEREST`. A session with the client role answers it. A session with
@@ -750,7 +777,8 @@ in any capture here.
 
 Known limits:
 
-- The plain session and the plain link take the role. The graph link and the graph session do not.
+- The plain session, the plain link, the graph session and the graph link take the role. The graph link subscribes and
+  receives under it, and writes no Put, token or `INTEREST`.
 - A third node, an enclave other than `/`, a domain other than 0, and a subscription or service token of the second node are
   not judged. The link has no alias writer. The token is in the plain form, and `ros2` accepted it in the run above.
 - A router writes nothing back, so the link cannot tell a matched Put from a dropped one.
