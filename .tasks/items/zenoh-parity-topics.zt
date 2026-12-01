@@ -18,6 +18,7 @@ item :: s.Item = (h.task "01a22d1c-7aea-7045-b543-9b5297fd0333" "zenoh-parity-to
       h.nonGoal "A payload over the link's declared bound of 32 bytes, and a payload that needs fragments. The probe did not cover them." h.agentDefault;
       h.nonGoal "A type importer or a generator of RIHS01 hashes. The exam takes each hash from the `std_msgs` package of the ROS install the probe used." h.agentDefault;
       h.nonGoal "A subscription on any of these topics, and a type outside `std_msgs`." h.agentDefault;
+      h.nonGoal "A publisher in the library that numbers its messages. The caller builds the attachment, so this item judges the sequence numbers the test passes to the link and the link copies to the wire." h.agentDefault;
     };
     requirements = {
       h.req "client-link-writes-puts-on-several-topics"
@@ -39,13 +40,13 @@ item :: s.Item = (h.task "01a22d1c-7aea-7045-b543-9b5297fd0333" "zenoh-parity-to
         "A local close writes a `CLOSE`. The link then holds no subscription, and reports the close with reason 0."
         { "zenoh_rmw_topics_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 84 corrupted records before it judges the run."
+        "The judge refuses 85 corrupted records before it judges the run."
         { "zenoh_rmw_topics_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_topics_check" {
         h.count "casesObserved" 25;
-        h.count "negativeControlsRefused" 84;
+        h.count "negativeControlsRefused" 85;
       };
     };
     decisions = {

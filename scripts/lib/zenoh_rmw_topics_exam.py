@@ -42,6 +42,8 @@ MODES = link.MODES
 INITIAL_SN = link.INITIAL_SN
 GID = put.GID
 PAYLOAD_BOUND = put.PAYLOAD_BOUND
+# The key bound the test link is declared with: the first release's `MAX_KEY_BYTES`.
+KEY_BOUND = 129
 ROUNDS = 3
 DOMAIN = 0
 
@@ -142,13 +144,14 @@ def check_runs() -> None:
     specs = schedule()
     _need(len(specs) == ROUNDS * len(TOPICS), "the schedule is not three rounds of four Puts")
     for spec in specs:
-        _need(len(spec.key.encode()) <= 253, f"the key {spec.key!r} is over the 253 bytes the link is declared with")
+        _need(len(spec.key.encode()) <= KEY_BOUND, f"the key {spec.key!r} is over the {KEY_BOUND} bytes the link is declared with")
         _need(len(spec.payload) <= PAYLOAD_BOUND, f"a payload of {len(spec.payload)} bytes is over the bound the link is declared with")
         _need(re.fullmatch(r"\d+/[\w/]+/std_msgs::msg::dds_::\w+_/RIHS01_[0-9a-f]{64}", spec.key) is not None, f"the key {spec.key!r} is not <domain>/<name>/<type>/<hash>")
     for topic, kind in TOPICS:
         numbers = [s.sequence for s in specs if s.key == key_of(topic, kind)]
         _need(numbers == list(range(1, ROUNDS + 1)), f"the publisher of {topic} does not number its own messages from 1: {numbers}")
     _need(len(put.cdr("x" * PAYLOAD_BOUND)) > PAYLOAD_BOUND, "the oversize payload fits the bound")
+    _need(len(key_of("/" + "k" * KEY_BOUND, "String").encode()) > KEY_BOUND, "the oversize key fits the bound")
 
 
 # -------------------------------------------------------------------------------------------- the transcript
@@ -259,6 +262,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a Put on another topic of the same type", sent_with(edited(lambda specs: [setattr(s, "key", s.key.replace("/counter/", "/count/", 1)) for s in specs]))),
         ("a namespaced topic written with a leading slash", sent_with(edited(lambda specs: [setattr(s, "key", s.key.replace("0/robot/chatter/", "0//robot/chatter/", 1)) for s in specs]))),
         ("a namespaced topic with its slashes mangled to `%`", sent_with(edited(lambda specs: [setattr(s, "key", s.key.replace("0/robot/chatter/", "0/%robot%chatter/", 1)) for s in specs]))),
+        ("a topic whose key is over the bound the link is declared with", sent_with(edited(lambda specs: setattr(specs[3], "key", key_of("/robot/" + "x" * 30, "String"))))),
         ("a Put on a topic the exam does not name", sent_with(edited(lambda specs: setattr(specs[0], "key", key_of("/other", "Int32"))))),
         ("an Int32 payload cut to three bytes of its value", sent_with(repayload(counter, lambda p: p[:-1]))),
         ("a Float64 payload cut to four bytes of its value", sent_with(repayload(ratio, lambda p: p[:8]))),
@@ -302,7 +306,7 @@ def all_controls() -> int:
 # What the item fixes, held here as well so the gate stays correct after the item moves to .tasks/terminal.
 PINNED_CASES = 25
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 84
+PINNED_CONTROLS = 85
 
 
 def item_pins() -> tuple[int, int]:
