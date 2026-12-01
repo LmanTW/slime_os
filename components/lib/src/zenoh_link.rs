@@ -224,12 +224,17 @@ pub struct LinkOf<
     const Q: usize,
     const E: usize = MAX_EVENTS,
     const R: usize = 1,
+    const W: usize = 1,
 > {
     io: L,
     session: SessionOf<K, S, B, E, R>,
     framer: StreamFramerOf<FRAMED>,
-    send: [u8; FRAMED],
-    send_len: usize,
+    /// The send window: `W` slots of one framed batch each, in the order the batches were framed. `send_head` is the
+    /// slot the stream is taking, `send_count` how many hold a batch, and `sent` how many bytes of the head it has taken.
+    send: [[u8; FRAMED]; W],
+    send_lens: [usize; W],
+    send_head: usize,
+    send_count: usize,
     sent: usize,
     stalls: u32,
     generation: u32,
@@ -286,7 +291,8 @@ impl<
     const Q: usize,
     const E: usize,
     const R: usize,
-> LinkOf<L, FRAMED, K, S, B, P, Q, E, R>
+    const W: usize,
+> LinkOf<L, FRAMED, K, S, B, P, Q, E, R, W>
 {
     /// The same link with the client role on its session: it announces itself as a client, takes the INIT_ACK of a
     /// router and takes the timestamp of a Put a router forwards. A listener, and a link that has begun its
@@ -317,7 +323,7 @@ impl<
         runs: usize,
         generation: u32,
     ) -> Result<Self, SessionError> {
-        if params.bounds.batch + STREAM_LENGTH_BYTES != FRAMED {
+        if W == 0 || params.bounds.batch + STREAM_LENGTH_BYTES != FRAMED {
             return Err(SessionError::InvalidConfig);
         }
         // The storage is exactly what the configuration declares. A fixed link copies each payload into its
@@ -332,8 +338,10 @@ impl<
             io,
             session: SessionOf::with_lanes(role, config, params, runs)?,
             framer: StreamFramerOf::new(),
-            send: [0; FRAMED],
-            send_len: 0,
+            send: [[0; FRAMED]; W],
+            send_lens: [0; W],
+            send_head: 0,
+            send_count: 0,
             sent: 0,
             stalls: 0,
             generation,
@@ -388,7 +396,17 @@ impl<
 
     /// Whether a framed batch is waiting to be sent.
     pub const fn send_pending(&self) -> bool {
-        self.send_len != 0
+        self.send_count != 0
+    }
+
+    /// How many slots of the send window hold no batch.
+    pub const fn send_free(&self) -> usize {
+        W - self.send_count
+    }
+
+    /// Whether the send window is full: every slot holds a framed batch the stream has not taken whole.
+    const fn full(&self) -> bool {
+        self.send_count >= W
     }
 
     /// Notices queued and not yet taken.
@@ -466,14 +484,15 @@ impl<
 
     /// Frames `batch` into the send slot, which must be free.
     fn queue(&mut self, batch: &[u8]) -> Result<(), Error> {
-        if self.send_len != 0 {
+        if self.full() {
             return Err(Error::SendBusy);
         }
+        let at = (self.send_head + self.send_count) % W;
         let written =
-            encode::stream_batch_max(&mut self.send, batch, FRAMED - STREAM_LENGTH_BYTES)?;
+            encode::stream_batch_max(&mut self.send[at], batch, FRAMED - STREAM_LENGTH_BYTES)?;
         self.tap_sent.keep(batch);
-        self.send_len = written;
-        self.sent = 0;
+        self.send_lens[at] = written;
+        self.send_count += 1;
         Ok(())
     }
 
@@ -497,7 +516,7 @@ impl<
         payload: &[u8],
     ) -> Result<(), Error> {
         self.check(handle)?;
-        if self.send_len != 0 {
+        if self.full() {
             return Err(Error::SendBusy);
         }
         let mut body = [0u8; FRAMED];
@@ -524,7 +543,7 @@ impl<
         qos: Qos,
     ) -> Result<Published, Error> {
         self.check(handle)?;
-        if self.send_len != 0 {
+        if self.full() {
             if qos.block() {
                 return Err(Error::SendBusy);
             }
@@ -573,7 +592,7 @@ impl<
             Err(SessionError::NeedsFragments) => return Err(Error::NeedsFragments),
             other => other?,
         }
-        if self.send_len != 0 {
+        if self.full() {
             if qos.block() {
                 return Err(Error::SendBusy);
             }
@@ -602,7 +621,7 @@ impl<
         queue: &mut PriorityQueue<D, KB, PB>,
     ) -> Result<Option<u8>, Error> {
         self.check(handle)?;
-        if self.send_len != 0 {
+        if self.full() {
             return Err(Error::SendBusy);
         }
         let Some((priority, entry)) = queue.next() else {
@@ -649,7 +668,7 @@ impl<
         at: usize,
     ) -> Result<Option<usize>, Error> {
         self.check(handle)?;
-        if self.send_len != 0 {
+        if self.full() {
             return Err(Error::SendBusy);
         }
         let mut body = [0u8; FRAMED];
@@ -670,7 +689,7 @@ impl<
         key: &str,
     ) -> Result<(), Error> {
         self.check(handle)?;
-        if self.send_len != 0 {
+        if self.full() {
             return Err(Error::SendBusy);
         }
         let mut body = [0u8; FRAMED];
@@ -683,7 +702,7 @@ impl<
     /// writes one.
     pub fn declare_token(&mut self, handle: LinkHandle, id: u32, key: &str) -> Result<(), Error> {
         self.check(handle)?;
-        if self.send_len != 0 {
+        if self.full() {
             return Err(Error::SendBusy);
         }
         let mut body = [0u8; FRAMED];
@@ -695,7 +714,7 @@ impl<
     /// Queues the withdrawal of the liveliness token `id`.
     pub fn withdraw_token(&mut self, handle: LinkHandle, id: u32) -> Result<(), Error> {
         self.check(handle)?;
-        if self.send_len != 0 {
+        if self.full() {
             return Err(Error::SendBusy);
         }
         let mut body = [0u8; FRAMED];
@@ -711,7 +730,7 @@ impl<
         key: &str,
     ) -> Result<(), Error> {
         self.check(handle)?;
-        if self.send_len != 0 {
+        if self.full() {
             return Err(Error::SendBusy);
         }
         let mut body = [0u8; FRAMED];
@@ -724,7 +743,7 @@ impl<
     /// batch is still waiting to be sent: a CLOSE that is never queued would leave the peer open.
     pub fn close(&mut self, handle: LinkHandle, reason: u8) -> Result<(), Error> {
         self.check(handle)?;
-        if self.send_len != 0 {
+        if self.full() {
             return Err(Error::SendBusy);
         }
         let mut body = [0u8; FRAMED];
@@ -864,7 +883,7 @@ impl<
         if let Ok(outcome) = self.session.close(0, &mut body) {
             self.absorb(&outcome, &mut []);
             let batch = outcome.batch(&body);
-            if self.send_len == 0 {
+            if !self.full() {
                 let _ = self.queue(batch);
             }
         }
@@ -874,8 +893,9 @@ impl<
 
     fn flush(&mut self) -> Result<usize, Error> {
         let mut total = 0;
-        while self.send_len != 0 {
-            let pending = self.send.get(self.sent..self.send_len).unwrap_or(&[]);
+        while self.send_count != 0 {
+            let len = self.send_lens[self.send_head];
+            let pending = self.send[self.send_head].get(self.sent..len).unwrap_or(&[]);
             let accepted = self.io.send(pending).map_err(Error::Link)?;
             if accepted == 0 {
                 self.stalls += 1;
@@ -887,8 +907,9 @@ impl<
             self.stalls = 0;
             self.sent += accepted.min(pending.len());
             total += accepted;
-            if self.sent >= self.send_len {
-                self.send_len = 0;
+            if self.sent >= len {
+                self.send_head = (self.send_head + 1) % W;
+                self.send_count -= 1;
                 self.sent = 0;
             }
         }
@@ -931,7 +952,7 @@ impl<
             // The single send slot decides whether a keep-alive may be written at all: with a batch
             // waiting in it only the lease is checked, so the keep-alive never collides with that
             // batch and the batch goes out whole.
-            let ticked = if self.send_len == 0 {
+            let ticked = if !self.full() {
                 self.session.tick(now_ms, &mut body)
             } else {
                 self.session.tick_lease(now_ms, &mut body)
@@ -948,7 +969,7 @@ impl<
             self.absorb(&outcome, &mut []);
             if outcome.sent != 0 {
                 let batch = outcome.batch(&body);
-                if self.send_len == 0 {
+                if !self.full() {
                     self.queue(batch)?;
                 }
                 if ended {
@@ -1013,7 +1034,7 @@ impl<
         report: &mut PumpReport,
     ) -> Result<(), Error> {
         loop {
-            if self.closed || self.send_len != 0 {
+            if self.closed || self.full() {
                 return Ok(());
             }
             let mut batch = [0u8; FRAMED];
