@@ -91,6 +91,12 @@ entropy_gen:
 serial_device_gen:
     python3 scripts/generate/generate-bindings.py serial-device
 
+# Renders contracts/serial-device/v2 as components/proto/src/serial_device_v2.rs.
+# `just serial_device_v2_gen --check` compares the file and writes nothing.
+[group('generate')]
+serial_device_v2_gen mode="":
+    python3 scripts/generate/generate-serial-device-v2-bindings.py {{mode}}
+
 [group('generate')]
 frame_store_gen:
     python3 scripts/generate/generate-bindings.py frame-store
