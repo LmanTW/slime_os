@@ -198,6 +198,16 @@ zenoh_rmw_nodes_check:
 zenoh_rmw_topics_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-topics
 
+# A client-role Profile 0 link declares six tokens through a live rmw_zenohd: a node, a subscription, a service server and a
+# service client in it, a second node with node id 1 in the namespace /robot, and a publisher in that node. `ros2` shows each
+# while the session is open and none after it closes. The checker starts the router, runs the host program in
+# verification/zenoh-live with `entities`, and runs ros2 itself. The expectation is scripts/lib/zenoh_rmw_parity_live_exam.py.
+# The operator names the router and the ROS install in SLIME_ROS_ENV and SLIME_RMW_ZENOHD, because the pinned ROS packages are
+# not in flake.nix. CI does not run it. It is an operator target in specs/targets.toml, and an operator signs its record.
+[group('hardware')]
+zenoh_rmw_parity_live_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-parity-live
+
 # A Profile 0 graph link that declares its owner's subscription, writes its owner's Puts and holds the samples
 # it receives in a bounded queue. The two captured data sessions of an rmw_zenoh_cpp peer are written to it
 # whole, one byte at a time and all at once. A talker's 11 samples reach the queue in order and 28 other pushes

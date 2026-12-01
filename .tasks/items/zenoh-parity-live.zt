@@ -1,0 +1,71 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a230cd-5603-761d-8f65-adb7ed16574a" "zenoh-parity-live" "zenoh-transport"
+  "A checked-in run shows ros2 listing the second node, a subscription and the service entries a client-role link declared"
+  "The exams of `zenoh-parity-tokens`, `zenoh-parity-nodes` and `zenoh-parity-topics` judge the bytes the link writes. Each rests on a throwaway probe for what `ros2` shows, and no run in the repository shows it. The discover run covers one node and its publisher only. A probe with six tokens showed `ros2` listing both nodes, the subscription, both service entries and the namespaced publisher.")
+  with {
+    owns = {
+      "verification/zenoh-live/**";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the library, a component, a composition, a system spec, a QEMU gate or a NIC. The program is a host binary built from the library." h.agentDefault;
+      h.nonGoal "A change to `zenoh-rmw-discover`, `zenoh-rmw-live` or their exams. The program keeps the `inbound`, `outbound` and `discover` directions as they are, and this item adds `entities`." h.agentDefault;
+      h.nonGoal "Pinning the ROS packages in `flake.nix`. The operator names the router and the ROS install in two environment variables, and CI does not run the target." h.agentDefault;
+      h.nonGoal "A ROS node that receives data on these topics, a service that answers, and a payload over 32 bytes." h.agentDefault;
+      h.nonGoal "A listing of services. The ROS install of the probe has no `ros2 service` command, so `ros2 node info` is the only observation of a service entry." h.agentDefault;
+    };
+    requirements = {
+      h.req "ros2-lists-both-nodes"
+        "While a client-role link holds its session open after it declared six tokens, `ros2 node list` prints `/robot/other_node` and `/slime_node` and nothing else. `ros2 topic list` prints `/chatter`, `/robot/chatter` and the two built-in topics."
+        { "zenoh_rmw_parity_live_check"; };
+      h.req "ros2-shows-the-subscription-and-the-publisher"
+        "`ros2 topic info /chatter -v` prints no publisher and one subscription, in node `slime_node` and namespace `/`. `ros2 topic info /robot/chatter -v` prints one publisher and no subscription, in node `other_node` and namespace `/robot`."
+        { "zenoh_rmw_parity_live_check"; };
+      h.req "ros2-shows-the-service-entries"
+        "`ros2 node info /slime_node` lists the subscriber `/chatter`, and the service server and service client `/add_two_ints`. `ros2 node info /robot/other_node` lists the publisher `/robot/chatter` and no service."
+        { "zenoh_rmw_parity_live_check"; };
+      h.req "the-tokens-leave-with-the-session"
+        "After the link closes with reason 0, `ros2 node list` prints no node and `ros2 topic list` prints the two built-in topics alone."
+        { "zenoh_rmw_parity_live_check"; };
+      h.req "the-ros-side-is-ros2s-own-output"
+        "The checker starts `rmw_zenohd`, runs the program with `entities`, and runs the `ros2` commands itself. It reduces each output to the fields of a `ros` line. The checker refuses any program line that is not a `live` line."
+        { "zenoh_rmw_parity_live_check"; };
+      h.req "the-run-prints-its-phases-in-order"
+        "The judge refuses a transcript with lines out of order, a missing or repeated detail line, or a short line. It refuses a line kind that a run prints once and that appears twice."
+        { "zenoh_rmw_parity_live_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 60 corrupted records before it judges the run: 54 transcripts and 6 texts of `ros2` output that the readers must refuse."
+        { "zenoh_rmw_parity_live_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_parity_live_check" {
+        h.count "casesObserved" 17;
+        h.count "negativeControlsRefused" 60;
+      };
+    };
+    decisions = {
+      h.decided "an-operator-signs-the-parity-live-record"
+        "`zenoh_rmw_parity_live_check` is an operator target. A process PR adds it to `specs/targets.toml` before the item goes `#active`. The item closes when an operator in `specs/allowed_signers` runs it and signs the record."
+        "CI has no router and no ROS packages. A done witness for an item about `ros2` must rest on a run that ran `ros2`"
+        h.agentDefault
+        { "ros2-lists-both-nodes"; "ros2-shows-the-service-entries"; };
+      h.decided "the-checker-reads-ros2-text-into-fields"
+        "The checker reduces `ros2 topic info -v` to counts, a node and a namespace, and `ros2 node info` to the entity names of four sections. The judge compares those fields."
+        "a count and a section are facts of the output, and a comparison of the whole text would break on any wording `ros2` changes"
+        h.agentDefault
+        { "ros2-shows-the-subscription-and-the-publisher"; "ros2-shows-the-service-entries"; };
+      h.decided "the-lists-run-with-no-daemon"
+        "The checker runs `ros2 node list` and `ros2 topic list` with `--no-daemon`. It runs the two `info` commands as the probe did, without the flag."
+        "a daemon could keep a graph the router lost, and the probe's `info` output is the one the exam reads"
+        h.agentDefault
+        { "the-tokens-leave-with-the-session"; };
+      h.decided "the-program-is-a-crate-outside-the-workspace"
+        "The program stays `verification/zenoh-live`, with its own `Cargo.toml` and an empty `[workspace]`. Three items now own the path."
+        "the `entities` direction shares the handshake and the framing with the others, and a second crate would copy them"
+        h.agentDefault
+        { "ros2-lists-both-nodes"; };
+    };
+  };
+
+item
