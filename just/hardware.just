@@ -540,6 +540,15 @@ zenoh_stack_boot_check:
 zenoh_stack_compositions_check:
     python3 scripts/check/check-zenoh-profile0.py --slice stack-compositions
 
+# Judges what the root and the Zenoh service print when the holder that faulted is reclaimed. It boots `sel4-zenoh-service-fault`.
+# The root must record the victim's termination with the cause `fault`, reclaim its task once, and release its quota once. The
+# reclaim must charge as many items as loans the victim mapped, which are the two loans the service lent it. A buffer the
+# service creates after its own reclaim must take a slot the victim's buffers held. The expectation is scripts/lib/zenoh_reclaim_release_exam.py. The recipe is in no
+# aggregate. The service and the root already print these lines.
+[group('hardware')]
+zenoh_reclaim_release_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice reclaim-release
+
 # Judges that the Zenoh service builds its session parameters from a configuration of `contracts/zenoh-link-limits/v3`. The judge
 # requires the link type with 2 aliases, the module of the reader, and the service's call of it, and requires the literal
 # `local: 3` to be gone. A Rust test prints the configuration, the stack it requires and the parameters it derives, and the
