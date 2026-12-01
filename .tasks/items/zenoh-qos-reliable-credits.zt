@@ -30,22 +30,22 @@ item :: s.Item = (h.task "01a22cb2-71a1-75bf-9130-d49edbbeff8f" "zenoh-qos-relia
         "With the window full, publish_qos of a Drop publication returns Dropped and adds one to Link::dropped, and of a Block publication is refused as send-busy and leaves the count. The count is 1 after the discard and 1 after the refusal."
         { "zenoh_send_window_check"; };
       h.req "publish-drain-and-close-keep-send-busy"
-        "With the window full, publish, drain and close each return send-busy. drain leaves its publication in the PriorityQueue, and close leaves the link open. Each refusal is reported by name and class."
+        "With the window full, publish, drain and close each return send-busy. drain leaves its publication in the PriorityQueue, so the queue still holds 1 after the refusal. close leaves the link open, so is_closed is 0 after the refusal. Each refusal is reported by name and class."
         { "zenoh_send_window_check"; };
       h.req "a-slot-frees-when-the-stream-took-its-last-byte"
-        "A slot is free when the stream has taken the last byte of its frame and not before. After the stream takes 10 bytes of the first frame the window has 0 free slots, and after it takes the rest it has 2."
+        "A slot is free when the stream has taken the last byte of its frame and not before, and each frame frees its own slot. In a window of 2 holding two frames, the window has 0 free slots after the stream takes 10 bytes of the first frame, 1 free slot after the stream has taken exactly the first frame, and 2 after it has taken both."
         { "zenoh_send_window_check"; };
       h.req "a-discard-spends-no-number"
         "A publication discarded at a full window builds no frame and spends no sequence number. The frame sent after the discards carries 9002, the number that follows the second frame."
         { "zenoh_send_window_check"; };
       h.req "judge-refuses-corruption"
-        "The judge refuses 59 corrupted transcripts of an honest run: a dropped, duplicated, reordered or unrecognised line, a frame with one digit changed, in capitals or with its sequence number moved by one, the stream order reversed, short by one or with its last two swapped, a count one over or under, and a refusal with another class."
+        "The judge refuses 67 corrupted transcripts of an honest run: a dropped, duplicated, reordered or unrecognised line, a frame with one digit changed, in capitals or with its sequence number moved by one, the stream order reversed, short by one or with its last two swapped, a count one over or under, and a refusal with another class."
         { "zenoh_send_window_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_send_window_check" {
-        h.count "casesObserved" 20;
-        h.count "negativeControlsRefused" 59;
+        h.count "casesObserved" 23;
+        h.count "negativeControlsRefused" 67;
       };
     };
     decisions = {

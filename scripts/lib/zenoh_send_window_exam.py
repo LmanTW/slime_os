@@ -55,7 +55,10 @@ COUNTS = (
     ("window-of-one-drops-after-a-full-drop", 1),
     ("window-drops-after-a-full-drop", 1),
     ("window-drops-after-a-full-block", 1),
+    ("queue-held-after-a-refused-drain", 1),
+    ("closed-after-a-refused-close", 0),
     ("free-slots-after-a-partial-flush", 0),
+    ("free-slots-after-the-first-frame", 1),
     ("free-slots-after-a-whole-flush", 2),
 )
 
@@ -244,5 +247,5 @@ def all_controls() -> int:
 
 
 # Held here as well as in the item, so the gate stays correct once the item is retired. Both are exact.
-PINNED_CASES = 20
-PINNED_CONTROLS = 59
+PINNED_CASES = 23
+PINNED_CONTROLS = 67
