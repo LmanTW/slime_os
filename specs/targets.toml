@@ -12,7 +12,9 @@
 # SLIME_ROS_ENV, SLIME_RMW_ZENOHD, SLIME_ROS_TALKER and SLIME_ROS_LISTENER,
 # because those packages are not pinned in flake.nix. zenoh_rmw_discover_check
 # starts rmw_zenohd and runs ros2 from the packages the operator names in
-# SLIME_ROS_ENV and SLIME_RMW_ZENOHD, for the same reason.
+# SLIME_ROS_ENV and SLIME_RMW_ZENOHD, for the same reason. zenoh_rmw_parity_live_check
+# starts rmw_zenohd and runs ros2 and the host program in verification/zenoh-live
+# from the same two variables.
 operator = [
   "rpi5_ros2_zenoh_check",
   "rpi5_boot_check",
@@ -25,6 +27,7 @@ operator = [
   "zenoh_external_check",
   "zenoh_rmw_live_check",
   "zenoh_rmw_discover_check",
+  "zenoh_rmw_parity_live_check",
 ]
 
 # `host`: targets the default `aarch64` host class cannot run, by the class
