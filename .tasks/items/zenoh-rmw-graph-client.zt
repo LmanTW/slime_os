@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a22ca0-3a5f-7339-b545-7b1bd129bd31" "zenoh-rmw-graph
   "A Profile 0 graph link takes the client role and subscribes through a router"
   "The graph link wraps a graph session, and the graph session reads every handshake message through a decoder that takes a peer's INIT_ACK and no other. `rmw_zenohd` answers a client INIT with an INIT_ACK of `whatami` 0, so a graph link cannot open a session with a router, and the plain client-role link and the graph link are two separate code paths. The plain link takes the role through `LinkOf::with_client_role`, which the item zenoh-rmw-client and the item zenoh-rmw-router-link judged against two handshakes and four forwarded samples that `rmw_zenohd` wrote. The graph link has no such call. This item gives it the role for the handshake and for a subscription, and judges it against the same two captures.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";

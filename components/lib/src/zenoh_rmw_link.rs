@@ -237,6 +237,14 @@ impl<
         })
     }
 
+    /// The same link with the client role on its session: it announces itself as a client and takes the INIT_ACK of a
+    /// router. A listener, and a link that has begun its handshake, are `InvalidConfig`. The link still writes only the
+    /// subscription of its owner, and no Put, token or INTEREST.
+    pub fn with_client_role(mut self) -> Result<Self, SessionError> {
+        self.session = self.session.with_client_role()?;
+        Ok(self)
+    }
+
     pub const fn handle(&self) -> GraphHandle {
         GraphHandle {
             generation: self.generation,
@@ -587,3 +595,7 @@ impl<
 
 #[cfg(test)]
 include!("zenoh_rmw_link/exam.rs");
+
+#[cfg(test)]
+#[path = "zenoh_rmw_link/client_tests.rs"]
+mod client_tests;
