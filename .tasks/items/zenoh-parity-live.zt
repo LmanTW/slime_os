@@ -23,7 +23,7 @@ item :: s.Item = (h.task "01a230cd-5603-761d-8f65-adb7ed16574a" "zenoh-parity-li
         "`ros2 topic info /chatter -v` prints no publisher and one subscription, in node `slime_node` and namespace `/`. `ros2 topic info /robot/chatter -v` prints one publisher and no subscription, in node `other_node` and namespace `/robot`."
         { "zenoh_rmw_parity_live_check"; };
       h.req "ros2-shows-the-service-entries"
-        "`ros2 node info /slime_node` lists the subscriber `/chatter`, and the service server and service client `/add_two_ints`. `ros2 node info /robot/other_node` lists the publisher `/robot/chatter` and no service."
+        "`ros2 node info /slime_node` lists the subscriber `/chatter`, and the service server and service client `/add_two_ints`. It lists no publisher. `ros2 node info /robot/other_node` lists the publisher `/robot/chatter`, and no subscriber and no service."
         { "zenoh_rmw_parity_live_check"; };
       h.req "the-tokens-leave-with-the-session"
         "After the link closes with reason 0, `ros2 node list` prints no node and `ros2 topic list` prints the two built-in topics alone."
@@ -55,9 +55,9 @@ item :: s.Item = (h.task "01a230cd-5603-761d-8f65-adb7ed16574a" "zenoh-parity-li
         "a count and a section are facts of the output, and a comparison of the whole text would break on any wording `ros2` changes"
         h.agentDefault
         { "ros2-shows-the-subscription-and-the-publisher"; "ros2-shows-the-service-entries"; };
-      h.decided "the-lists-run-with-no-daemon"
-        "The checker runs `ros2 node list` and `ros2 topic list` with `--no-daemon`. It runs the two `info` commands as the probe did, without the flag."
-        "a daemon could keep a graph the router lost, and the probe's `info` output is the one the exam reads"
+      h.decided "every-ros2-command-runs-with-no-daemon"
+        "The checker runs all four `ros2` commands with `--no-daemon`: the two lists and the two `info` commands."
+        "a daemon could keep a graph the router lost, and `ros2` starts one that outlives the checker"
         h.agentDefault
         { "the-tokens-leave-with-the-session"; };
       h.decided "the-program-is-a-crate-outside-the-workspace"

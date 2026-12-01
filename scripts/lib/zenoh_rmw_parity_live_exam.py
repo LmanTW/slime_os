@@ -80,23 +80,24 @@ def read_topic_info(text: str, name: str) -> str:
     return f"ros topic {name} pubs={pubs.group(1)} subs={subs.group(1)} node={','.join(sorted(nodes)) if nodes else '-'} ns={','.join(sorted(spaces)) if spaces else '-'}"
 
 
+ENTITY = re.compile(r"/[\w/]+: \S+")
 SECTIONS = {"Subscribers:": "subs", "Publishers:": "pubs", "Service Servers:": "servers", "Service Clients:": "clients", "Action Servers:": "actions", "Action Clients:": "actionc"}
 
 
 def read_node_info(text: str, name: str) -> str:
     """The `ros node` line for `ros2 node info <name>`: what each section lists, by entity name."""
     lines = [line.rstrip() for line in text.splitlines()]
-    _need(bool(lines) and lines[0].strip() == name, f"ros2 node info {name} did not start with the node's name")
+    # `ros2` can write a zenoh log line to stdout around its text. The text starts at the line that is the node's name.
+    starts = [i for i, line in enumerate(lines) if line.strip() == name]
+    _need(bool(starts), f"ros2 node info {name} did not print the node's name")
     found: dict[str, list[str]] = {}
     current: str | None = None
-    for line in lines[1:]:
+    for line in lines[starts[0] + 1 :]:
         stripped = line.strip()
-        if not stripped:
-            continue
         if stripped in SECTIONS:
             current = SECTIONS[stripped]
             found[current] = []
-        else:
+        elif ENTITY.fullmatch(stripped):
             _need(current is not None, f"ros2 node info {name} listed an entity before any section: {line!r}")
             found[current].append(stripped.split(":", 1)[0])
     _need(set(found) == set(SECTIONS.values()), f"ros2 node info {name} printed the sections {sorted(found)}")
@@ -317,11 +318,22 @@ def parser_controls() -> int:
     cases = [
         ("a topic text with no counts", lambda: read_topic_info("Type: std_msgs/msg/String\n", "/chatter")),
         ("a topic text with a node and no namespace", lambda: read_topic_info(topic.replace("Node namespace: /\n", ""), "/chatter")),
-        ("a node text for another node", lambda: read_node_info(node.replace("/slime_node", "/other", 1), "/slime_node")),
+        ("a node text for another node", lambda: read_node_info(node.replace("/slime_node", "/other"), "/slime_node")),
         ("a node text with a section missing", lambda: read_node_info(node.replace("  Action Clients:\n", ""), "/slime_node")),
         ("a node text with an entity before a section", lambda: read_node_info("/slime_node\n    /chatter: std_msgs/msg/String\n", "/slime_node")),
         ("an empty node text", lambda: read_node_info("", "/slime_node")),
     ]
+    warn = "\x1b[2m2026-12-01T03:00:16Z\x1b[0m \x1b[33m WARN\x1b[0m ThreadId(09) zenoh::net::runtime::orchestrator: Scouting delay elapsed."
+    sections = node.replace("  Publishers:\n", "  Publishers:\n" + warn + "\n", 1)
+    for label, text, reader, name in (
+        ("a log line before a node text", warn + "\n" + node, read_node_info, "/slime_node"),
+        ("a log line between a node's name and its sections", node.replace("\n  Subscribers:", "\n" + warn + "\n  Subscribers:", 1), read_node_info, "/slime_node"),
+        ("a log line inside a node section", sections, read_node_info, "/slime_node"),
+        ("a log line before a topic text", warn + "\n" + topic, read_topic_info, "/chatter"),
+    ):
+        read = reader(text, name)
+        expected = read_node_info(node, name) if reader is read_node_info else read_topic_info(topic, name)
+        _need(read == expected, f"the reader read {label} as {read!r}, not {expected!r}")
     refused = 0
     for label, call in cases:
         try:

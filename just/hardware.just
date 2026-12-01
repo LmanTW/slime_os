@@ -203,7 +203,7 @@ zenoh_rmw_topics_check:
 # while the session is open and none after it closes. The checker starts the router, runs the host program in
 # verification/zenoh-live with `entities`, and runs ros2 itself. The expectation is scripts/lib/zenoh_rmw_parity_live_exam.py.
 # The operator names the router and the ROS install in SLIME_ROS_ENV and SLIME_RMW_ZENOHD, because the pinned ROS packages are
-# not in flake.nix. CI does not run it. It is an operator target in specs/targets.toml, and an operator signs its record.
+# not in flake.nix. CI does not run it. It is to be an operator target in specs/targets.toml, and an operator signs its record.
 [group('hardware')]
 zenoh_rmw_parity_live_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-parity-live

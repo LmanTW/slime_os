@@ -2877,9 +2877,8 @@ PARITY_LIVE_COMMANDS = (("topic", "/chatter"), ("topic", "/robot/chatter"), ("no
 
 def parity_live_command(ros2: str, environment: dict[str, str], arguments: list[str]) -> str:
     """The stdout of one `ros2` command."""
-    # The lists run with no daemon, which could keep a graph the router lost. The probe ran `info` without the flag.
-    command = [ros2, *arguments, "--no-daemon"] if arguments[1] == "list" else [ros2, *arguments]
-    done = subprocess.run(command, capture_output=True, text=True, env=environment, timeout=40)
+    # No daemon: one could keep a graph the router lost, and `ros2` starts one that outlives this checker.
+    done = subprocess.run([ros2, *arguments, "--no-daemon"], capture_output=True, text=True, env=environment, timeout=40)
     if done.returncode != 0:
         _sys.stderr.write((done.stdout + done.stderr)[-2000:])
         fail(f"rmw-parity-live: `ros2 {' '.join(arguments)}` exited {done.returncode}")
