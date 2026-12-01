@@ -1,0 +1,70 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a22cb2-71a1-75bf-9130-d49edbbeff8f" "zenoh-qos-reliable-credits" "zenoh-transport"
+  "A Profile 0 link holds a window of framed batches for send"
+  "A Profile 0 link keeps one send slot. A publication that finds it busy is discarded or refused, so an owner that publishes faster than the stream takes bytes meets a bound of one frame. Zenoh 1.0.0 has no acknowledgement for a reliable FRAME and the link has no credit message, so a window over what the peer consumed is not possible without a new message. The decision record zenoh-send-window.md chooses a window over what the stream has taken. The change makes the slot a window of W slots, where W is a const generic of the link type and defaults to 1. A frame occupies a slot from the moment the link frames it until the stream has taken its last byte, and frames leave in the order they were framed. With the window full, publish_qos discards a Drop publication and counts it and refuses a Block one, and publish, drain and close keep returning send-busy. A window of 1 is the link as it is. The window protects the stream and not the peer.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_link.rs";
+      "components/lib/src/zenoh_send_window*";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A credit message, or any read of a peer message as credit. The window counts what the stream took, and a peer that reads slowly is not slowed by it." h.agentDefault;
+      h.nonGoal "A configuration of zenoh-link-limits/v1 that declares a window above 1. Link and every configuration keep W = 1, and a larger window needs a new version of that contract." h.agentDefault;
+      h.nonGoal "A reserved slot for a control batch. A close, a keep-alive and a reply take a slot of the same window and keep the refusals they have today with the one slot busy." h.agentDefault;
+      h.nonGoal "A change to what publish, drain or close do for a busy slot, and a change to Link::publish_qos or Link::publish_best_effort beyond reading the window in place of the slot. The window changes when the slot counts as busy." h.agentDefault;
+      h.nonGoal "A run against a live peer. The exam judges the host link over a scripted stream, and no live peer observes the window." h.agentDefault;
+      h.nonGoal "A component, a composition or a QEMU gate. Nothing builds a link with a window above 1 yet." h.agentDefault;
+    };
+    requirements = {
+      h.req "window-of-one-is-the-link-today"
+        "A link with W = 1 holds one framed batch. A second publication finds the window full and is discarded and counted as it is with the one slot busy, and the first frame is the bytes zenoh_wire.push_put_qos writes. The count after the discard is 1."
+        { "zenoh_send_window_check"; };
+      h.req "window-holds-frames-in-order"
+        "A link with W = 2 holds two framed batches the stream has taken none of. The stream then takes them in the order they were framed, by their FRAME sequence numbers 9000, 9001 and 9002, and each frame is the bytes the host reference writes. The exam compares 4 frames byte for byte."
+        { "zenoh_send_window_check"; };
+      h.req "full-window-drops-or-refuses"
+        "With the window full, publish_qos of a Drop publication returns Dropped and adds one to Link::dropped, and of a Block publication is refused as send-busy and leaves the count. The count is 1 after the discard and 1 after the refusal."
+        { "zenoh_send_window_check"; };
+      h.req "publish-drain-and-close-keep-send-busy"
+        "With the window full, publish, drain and close each return send-busy. drain leaves its publication in the PriorityQueue, so the queue still holds 1 after the refusal. close leaves the link open, so is_closed is 0 after the refusal. Each refusal is reported by name and class."
+        { "zenoh_send_window_check"; };
+      h.req "a-slot-frees-when-the-stream-took-its-last-byte"
+        "A slot is free when the stream has taken the last byte of its frame and not before, and each frame frees its own slot. In a window of 2 holding two frames, the window has 0 free slots after the stream takes 10 bytes of the first frame, 1 free slot after the stream has taken exactly the first frame, and 2 after it has taken both."
+        { "zenoh_send_window_check"; };
+      h.req "a-discard-spends-no-number"
+        "A publication discarded at a full window builds no frame and spends no sequence number. The frame sent after the discards carries 9002, the number that follows the second frame."
+        { "zenoh_send_window_check"; };
+      h.req "judge-refuses-corruption"
+        "The judge refuses 67 corrupted transcripts of an honest run: a dropped, duplicated, reordered or unrecognised line, a frame with one digit changed, in capitals or with its sequence number moved by one, the stream order reversed, short by one or with its last two swapped, a count one over or under, and a refusal with another class."
+        { "zenoh_send_window_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_send_window_check" {
+        h.count "casesObserved" 23;
+        h.count "negativeControlsRefused" 67;
+      };
+    };
+    decisions = {
+      h.decided "window-counts-the-stream-not-the-peer"
+        "A frame leaves the window when the stream has taken its last byte, and the link reads no peer message as credit."
+        "Zenoh 1.0.0 has no acknowledgement for a reliable FRAME, so the link observes only what the stream took. A credit message would need a Slime-specific extension that a stock peer never sends"
+        (h.fromHuman "Window over unflushed frames" "Claude Code session, 2026-11-30, answering the board question 'A window has no peer signal. What does it count?' and, before it, choosing a send-side window with no wire change over credits on the wire")
+        { "a-slot-frees-when-the-stream-took-its-last-byte"; };
+      h.decided "window-is-a-const-generic-defaulting-to-one"
+        "W is a const generic of LinkOf with a default of 1, so Link and every configuration of zenoh-link-limits/v1 keep the one slot and the bytes they write."
+        "the stack of a link grows with W, and the limits contract judges that stack. A default keeps every landed type and its stack arithmetic where they are"
+        h.agentDefault
+        { "window-of-one-is-the-link-today"; };
+      h.decided "full-window-keeps-the-calls-that-do-not-read-congestion"
+        "publish, drain and close return send-busy at a full window, as they do with the one slot busy. Only publish_qos and publish_best_effort read the congestion control."
+        "drain would otherwise discard a publication its owner queued, and close a CLOSE it must not lose. The window changes when the slot counts as busy and not what a call does about it"
+        h.agentDefault
+        { "publish-drain-and-close-keep-send-busy"; };
+    };
+  };
+
+item

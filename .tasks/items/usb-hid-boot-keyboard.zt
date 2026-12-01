@@ -12,6 +12,7 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
       "contracts/component-spec/v1/components/xhci-driver.zti";
       "contracts/system-spec/v1/systems/sel4-usb-xhci.zti";
       "contracts/composition-inventory/v1/inventory.zti";
+      "just/planes-mechanism.just";
     };
     nonGoals = {
       h.nonGoal "The seat service, a Zutai input contract, and any component other than the driver that receives a key. The decision report-before-seat gives the reason." h.agentDefault;
@@ -23,7 +24,7 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
       h.nonGoal "MSI and MSI-X. The root routes INTx only, and the driver leaves both disabled." h.agentDefault;
       h.nonGoal "PCI or xHCI on x86 q35, riscv-virt or the Framework." h.agentDefault;
       h.nonGoal "A change to `slime-root`, the `sel4-usb-xhci` composition or its DMA budget. The driver places the endpoint 1 ring and the new buffers in its four DMA pages." h.agentDefault;
-      h.nonGoal "The update of `docs/architecture/io-substrate.md` and `docs/reference/just-targets.md`, and the retirement of the alias `usb_xhci_descriptor_check`. The devloop judge gives `docs/` the process class, so a documentation PR after the implementation carries them." h.agentDefault;
+      h.nonGoal "The update of `docs/architecture/io-substrate.md` and `docs/reference/just-targets.md`. The devloop judge gives `docs/` the process class, so a documentation PR after the implementation carries it." h.agentDefault;
     };
     invariants = {
       h.invariant "only-the-root-writes-configuration"
@@ -80,7 +81,7 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
         (h.fromHuman "One driver, extend checker (Recommended)" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-30, choosing to continue the driver into HID and extend the xHCI checker over a second composition")
         { "descriptor-stage-holds"; "reads-the-configuration"; };
       h.decided "supersede-the-descriptor-item"
-        "This item supersedes usb-xhci-device-descriptor. `usb_xhci_descriptor_check` runs this item's exam until a documentation PR retires it."
+        "This item supersedes usb-xhci-device-descriptor. `usb_xhci_descriptor_check` runs this item's exam until an implementation PR removes it from `just/planes-mechanism.just`."
         "a driver that goes on into HID waits for a key, so a boot without one never finishes, and the descriptor item's exam requires one transfer. Every assertion of that exam stays: the descriptor stage keeps it, or the HID stage replaces it with an exact list of transfers, doorbells and records"
         (h.fromHuman "Yes, supersede and push" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-30, accepting that usb-hid-boot-keyboard supersedes usb-xhci-device-descriptor and that usb_xhci_descriptor_check becomes an alias")
         { "descriptor-stage-holds"; };

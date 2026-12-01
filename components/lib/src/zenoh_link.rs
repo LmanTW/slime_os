@@ -44,6 +44,10 @@ mod entity_tests;
 #[path = "zenoh_link/nodes_tests.rs"]
 mod nodes_tests;
 
+#[cfg(test)]
+#[path = "zenoh_link/topics_tests.rs"]
+mod topics_tests;
+
 /// Consecutive stalled sends tolerated before the link gives up; the demo contract's `maxRetries`.
 pub const MAX_RETRIES: u32 = 3;
 /// The framed size of the first release's batch.

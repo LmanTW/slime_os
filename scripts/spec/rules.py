@@ -85,7 +85,9 @@ def provenances(item: lib.Item) -> list[tuple[str, object]]:
     return rows
 
 
-def check_item(item: lib.Item, recipes: lib.Recipes, area_ids: set[str], findings: Findings) -> None:
+def check_item(item: lib.Item, recipes: lib.Recipes, area_ids: set[str], gone: set[str], findings: Findings) -> None:
+    """One item alone. `gone` is `lib.superseded` of the whole store: a
+    terminal item in it binds no target, so its targets may be retired."""
     v, where = item.value, item.where
     if v["slug"] != item.path.stem or not lib.SLUG.match(v["slug"]):
         findings.error("format", f"{where}: slug {v['slug']!r} must be the file name and match {lib.SLUG.pattern}")
@@ -107,7 +109,7 @@ def check_item(item: lib.Item, recipes: lib.Recipes, area_ids: set[str], finding
         findings.error("format", f"{where}: acceptance ids repeat: {ids}")
     if not [a for a in v["acceptance"] if a["mandatory"] and lib.tag(a["check"]) in {"observed", "clause"}]:
         findings.error("format", f"{where}: an item needs at least one mandatory h.observed or h.clause acceptance")
-    for target in item.targets():
+    for target in [] if item.terminal and item.id in gone else item.targets():
         if target not in recipes:
             findings.error("format", f"{where}: acceptance binds {target!r}, which `just --dump` does not declare")
     binders = set(ids)
@@ -148,9 +150,10 @@ def check_store(items: list[lib.Item], areas: list[lib.Area], recipes: lib.Recip
     for area in areas:
         check_area(area, recipes, findings)
     requirement_ids = {r["id"] for a in areas for r in a.requirements}
+    gone = lib.superseded(items)
     by_id: dict[str, lib.Item] = {}
     for item in items:
-        check_item(item, recipes, area_ids, findings)
+        check_item(item, recipes, area_ids, gone, findings)
         if item.id in by_id:
             findings.error("format", f"{item.where}: id {item.id} is already used by {by_id[item.id].where}")
         by_id[item.id] = item
@@ -167,7 +170,6 @@ def check_store(items: list[lib.Item], areas: list[lib.Area], recipes: lib.Recip
                 ok = (target is not None and target.terminal) or entry in requirement_ids
             if not ok:
                 findings.error("format", f"{item.where}: supersedes {entry!r}, which is no terminal item, item requirement or area requirement")
-    gone = lib.superseded(items)
     for item in items:
         if item.terminal and item.id not in gone:
             for target in item.targets():
