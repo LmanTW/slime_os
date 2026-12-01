@@ -1,0 +1,57 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a230c5-efef-7080-ad54-eed263ee7307" "zenoh-reclaim-release" "zenoh-service-core"
+  "The root and the Zenoh service are judged on what they release when the faulted holder is reclaimed"
+  "In `sel4-zenoh-service-fault` the victim faults and the service reclaims it. The root prints lines about the victim's loans, and the service creates its next buffers in the slots the victim's buffers held. No judge reads those lines, so a change that leaked the victim's loans or buffers passes `zenoh_service_fault_check` while the service's own lines stay the same.")
+  with {
+    owns = {
+      "components/services/zenoh-service/**";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the service or the root. Both already print the lines this item reads, so the item needs no implementation pull request. The pull request that sets the item `#active` changes its `intent` only." h.agentDefault;
+      h.nonGoal "The root's memory census. The census prints `shared_retained` and `shared_anchors`, and no line states what they count. The judge reads neither." h.agentDefault;
+      h.nonGoal "The service's refused revokes. The root has removed the loans of a dead holder before the service revokes them, so the service's revoke is refused with the class `absent`. The judge neither requires nor forbids those lines." h.agentDefault;
+      h.nonGoal "A pin of a task number, a buffer slot or a loan identifier. The judge reads each from the transcript, so a change of the spawn order does not change the verdict." h.agentDefault;
+      h.nonGoal "A fault during an exchange and a fault other than a null write. The composition has one fault, before the first publication." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-root-reclaims-the-victim-once"
+        "The root records the termination of the task of `victim` with the cause `fault`. It then prints `holder reclaimed` for that task once and `quota released` for it once, in that order."
+        { "zenoh_reclaim_release_check"; };
+      h.req "the-reclaim-charges-what-the-service-lent"
+        "The service lent `victim` two loans, one for its ring and one for its data page. The root reclaim charges 2 items and takes at least one action. It comes before the service's `holder reclaimed` line."
+        { "zenoh_reclaim_release_check"; };
+      h.req "the-service-reuses-the-victims-slots"
+        "After its `holder reclaimed` line the service creates buffers in exactly the slots that the victim's two buffers held. It creates at least one."
+        { "zenoh_reclaim_release_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 33 inputs, each a corruption of an honest transcript."
+        { "zenoh_reclaim_release_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_reclaim_release_check" {
+        h.count "casesObserved" 4;
+        h.count "negativeControlsRefused" 33;
+      };
+    };
+    decisions = {
+      h.decided "the-reuse-of-a-slot-shows-the-release"
+        "The judge takes the reuse of the victim's buffer slots as the evidence that the service released the victim's ring and data page."
+        "the service creates buffers in the slots it has free. Two buffers made after the reclaim, in the two slots the victim's buffers held, mean the service freed them. The root's lines show its side of the loans and not the service's"
+        h.agentDefault
+        { "the-service-reuses-the-victims-slots"; };
+      h.decided "the-lines-are-read-by-task-and-slot"
+        "The judge finds the task of each instance in its `quota` line and the slot of each buffer in its `buffer created` line."
+        "two boots of the composition printed the same lines, but the task numbers follow the spawn order. A judge that read the numbers from the transcript holds when the order changes"
+        h.agentDefault
+        { "the-root-reclaims-the-victim-once"; "the-service-reuses-the-victims-slots"; };
+      h.decided "no-implementation-pull-request"
+        "The planning pull request lands the item as `#planned`. A second pull request sets `intent = #active` and changes nothing else."
+        "the service and the root already print the lines, so no path under `owns` changes. The pull request for `zenoh-stack-compositions` did the same and the judge accepted it"
+        h.agentDefault
+        { "the-root-reclaims-the-victim-once"; };
+    };
+  };
+
+item

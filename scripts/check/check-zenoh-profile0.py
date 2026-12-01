@@ -188,6 +188,7 @@ import zenoh_limits_exam
 import zenoh_service_exam
 import zenoh_service_link_exam
 import zenoh_stack_boot_exam
+import zenoh_reclaim_release_exam
 import zenoh_stack_compositions_exam
 import zenoh_stack_exam
 import zenoh_qos_exam
@@ -4374,6 +4375,43 @@ def stack_compositions_main(controls_only: bool) -> int:
     return 0
 
 
+SERVICE_RECLAIM_RELEASE_CONTROLS = 33
+ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def reclaim_release_main(controls_only: bool) -> int:
+    """What the root and the service print when the faulting holder is reclaimed. The controls run first. The arm then boots the
+    image under QEMU, and the judge reads the root's lines and the service's lines from the transcript."""
+    exam = zenoh_reclaim_release_exam
+    try:
+        refusals = exam.controls()
+    except exam.ReclaimError as error:
+        fail(f"reclaim-release: {error}")
+    if refusals != SERVICE_RECLAIM_RELEASE_CONTROLS:
+        fail(f"reclaim-release: {refusals} controls, the checker pins {SERVICE_RECLAIM_RELEASE_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 reclaim-release judge: refused {refusals} corrupted inputs")
+        return 0
+    with tempfile.TemporaryDirectory() as scratch:
+        transcript = _Path(scratch) / "transcript.txt"
+        arm = subprocess.run(
+            [_sys.executable, str(ROOT / "scripts" / "check" / "check-sel4-io-network-plane.py"), "--arm", "zenoh-service-fault", "--transcript", str(transcript)],
+            cwd=ROOT, capture_output=True, text=True, env={**_os.environ},
+        )
+        if arm.returncode != 0:
+            _sys.stderr.write((arm.stdout + arm.stderr)[-4000:])
+            fail(f"reclaim-release: the zenoh-service-fault arm exited {arm.returncode}")
+        lines = [ANSI_ESCAPE.sub("", line).strip() for line in transcript.read_text(encoding="utf-8").splitlines()]
+    try:
+        lent, reused = exam.judge(lines)
+    except exam.ReclaimError as error:
+        fail(f"reclaim-release: {error}")
+    print(f"[zenoh-profile0] slice=reclaim-release lent={lent} reused={reused} controls={refusals}")
+    devloop_observations.record(casesObserved=lent + reused, negativeControlsRefused=refusals)
+    print("zenoh profile 0 reclaim-release check: the root reclaimed the faulted holder and the service reused its buffer slots")
+    return 0
+
+
 GRANTS_TABLE_TEST = "every_table_decodes_to_its_rows_or_is_refused"
 TABLE_LINE = re.compile(r"\[zenoh-exam\] (grantstable .*)$")
 
@@ -4886,7 +4924,7 @@ def lost_holder_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "stack-compositions", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -4987,6 +5025,8 @@ def main() -> int:
         return stack_boot_main(arguments.controls_only)
     if arguments.slice == "stack-compositions":
         return stack_compositions_main(arguments.controls_only)
+    if arguments.slice == "reclaim-release":
+        return reclaim_release_main(arguments.controls_only)
     if arguments.slice == "service-four":
         return service_four_main(arguments.controls_only)
     if arguments.slice == "service-peer":
