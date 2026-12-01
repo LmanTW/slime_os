@@ -202,12 +202,13 @@ TRACE_EVENTS: tuple[str, ...] = (
     # traces the line instead, with the seL4 IRQ number (32 + SPI).
     "gic_set_irq",
     "gic_acknowledge_irq",
-    # Configure Endpoint, the endpoint it enabled, and the NAKs of the
-    # interrupt transfer that waits for the key. Only an interrupt endpoint
-    # NAKs here: the HID models answer every control request at once.
+    # Configure Endpoint and the endpoint it enabled. The NAKs of the interrupt
+    # transfer are judged from the capture: qemu-xhci 11.0.1 traces
+    # `usb_xhci_xfer_nak` only when the doorbell itself runs the packet, and a
+    # retry from the endpoint's kick timer returns on a NAK untraced
+    # (hw/usb/hcd-xhci.c, xhci_kick_epctx).
     "usb_xhci_slot_configure",
     "usb_xhci_ep_enable",
-    "usb_xhci_xfer_nak",
 )
 HEX = r"[0-9a-f]"
 
@@ -235,6 +236,9 @@ READY = re.compile(
     re.M,
 )
 KEY = re.compile(rf"^\[{DRIVER}\] key (?P<action>press|release) usage=0x(?P<usage>{HEX}{{2}}) report=(?P<report>{HEX}{{16}})$", re.M)
+# The last line of init's teardown. The root prints it while the driver waits
+# for the key, and a mux switch during that output splits a guest line.
+INIT_RECLAIMED = re.compile(r"^SLIME_ROOT reclaim census task=0 ", re.M)
 HALTED = re.compile(rf"^\[{DRIVER}\] controller halted interrupts=(?P<interrupts>\d+)$", re.M)
 PROMPTED = re.compile(rf"^\(qemu\) (?:\x1b\[[0-9;]*[A-Za-z])*(?=\[{DRIVER}\] )", re.M)
 COMPLETE = re.compile(rf"^\[{DRIVER}\] xhci descriptor plane complete$", re.M)
@@ -655,11 +659,10 @@ def judge_hid(arm: Arm, run: Run) -> int:
     refusals = list(NO_KEYBOARD.finditer(guest))
     sent = [(offset, text) for offset, text in monitor_echoes(run.transcript) if text.startswith("(qemu) sendkey")]
 
-    for name in ("usb_xhci_slot_configure", "usb_xhci_ep_enable", "usb_xhci_xfer_nak"):
+    for name in ("usb_xhci_slot_configure", "usb_xhci_ep_enable"):
         tally.require(not outside(name), f"{name} outside the run")
     configures = between("usb_xhci_slot_configure")
     endpoints = between("usb_xhci_ep_enable")
-    naks = between("usb_xhci_xfer_nak")
     transfers = between("usb_xhci_xfer_success")
     kicks = between("usb_xhci_ep_kick")
     lengths: list[int] = []
@@ -691,7 +694,6 @@ def judge_hid(arm: Arm, run: Run) -> int:
         tally.require(lengths == [18, CONFIGURATION_HEADER, total], f"transfers of lengths {lengths}")
         tally.require(not configures, "the driver configured an endpoint of a device without a boot keyboard")
         tally.require([event.arguments for event in endpoints] == [f"slotid {slot}, epid {CONTROL_EPID}"], f"enabled endpoints {[e.arguments for e in endpoints]}")
-        tally.require(not naks, "a transfer waited on a device without a boot keyboard")
         tally.require(all(event.arguments == control for event in kicks), "a doorbell names an endpoint other than endpoint 0")
     else:
         # The boot keyboard: Configure Endpoint, SET_CONFIGURATION, SET_PROTOCOL,
@@ -731,10 +733,6 @@ def judge_hid(arm: Arm, run: Run) -> int:
         tally.require(all(event.arguments in (control, interrupt) for event in kicks), "a doorbell names another slot or endpoint")
         interrupt_kicks = [event for event in kicks if event.arguments == interrupt]
         tally.require(bool(interrupt_kicks) and interrupt_kicks[0].index > transfers[4].index, "the interrupt endpoint rang before SET_PROTOCOL completed")
-        tally.require(
-            any(interrupt_kicks[0].index < event.index < transfers[5].index for event in naks),
-            "the interrupt transfer never waited for the key",
-        )
         expected += [
             ("S", XFER_CONTROL, 0x00, 0, SET_CONFIGURATION, 0, 0, b""),
             ("C", XFER_CONTROL, 0x00, FLAG_NONE, zero, 0, 0, b""),
@@ -756,7 +754,9 @@ def judge_hid(arm: Arm, run: Run) -> int:
 
     # Then the two interrupt transfers. QEMU records a submission each time it
     # retries a NAKed transfer, so each completion follows one or more identical
-    # submissions; the number depends on when the key arrives.
+    # submissions; the number depends on when the key arrives. A second
+    # submission before the press shows that the device NAKed the transfer
+    # while it waited for the key.
     submitted = ("S", XFER_INTERRUPT, KEYBOARD_ENDPOINT, FLAG_NONE, zero, 0, 0, b"")
     groups: list[tuple[list[CaptureRecord], CaptureRecord]] = []
     waiting: list[CaptureRecord] = []
@@ -768,6 +768,7 @@ def judge_hid(arm: Arm, run: Run) -> int:
             waiting = []
     tally.require(not waiting, f"{len(waiting)} interrupt submissions never completed")
     tally.require(len(groups) == 2, f"the device completed {len(groups)} transfers after SET_PROTOCOL, expected the press and the release")
+    tally.require(len(groups[0][0]) >= 2, f"the device saw {len(groups[0][0])} submission before the press: the transfer never waited for the key")
     for (submissions, completion), report in zip(groups, (press_report(arm.usage), zero), strict=True):
         tally.require(
             bool(submissions) and all(record.devnum == address and seen(record) == submitted for record in submissions),
@@ -1131,7 +1132,7 @@ def boot_controls(arm: Arm, boot: Boot, host: PcieHost, budget: Budget, version:
             ("a second Configure Endpoint", traced(r"^(usb_xhci_slot_configure .*)$", r"\1\n\1")),
             ("another endpoint enabled", traced(r"^(usb_xhci_ep_enable slotid \d+, epid )3$", r"\g<1>5")),
             ("interrupt doorbell before SET_PROTOCOL", Boot(transcript, move_trace_line(trace, r"usb_xhci_ep_kick slotid \d+, epid 3,", r"usb_xhci_xfer_success \S+ len 9$"), capture)),
-            ("interrupt transfer never waited", traced(r"^usb_xhci_xfer_nak .*\n", "", 0)),
+            ("interrupt transfer never waited", Boot(transcript, trace, capture[: record_offset(capture, submission)] + capture[record_offset(capture, press - 1) :])),
             ("interrupt transfer returned 4 bytes", traced(r"^(usb_xhci_xfer_success \S+ len )8$", r"\g<1>4")),
             ("a third interrupt transfer", traced(r"^(usb_xhci_stop)", r"usb_xhci_xfer_success 0x1: len 8\n\1")),
             ("SET_CONFIGURATION selects configuration 2", captured(6, setup_byte(2, 2))),
@@ -1153,7 +1154,7 @@ def boot_controls(arm: Arm, boot: Boot, host: PcieHost, budget: Budget, version:
             ("refusal missing", text(edit(transcript, NO_KEYBOARD, lambda _m: ""))),
             ("harness sent a key to the tablet", text(insert_before(transcript, HEALTHY, "(qemu) sendkey a"))),
             ("Configure Endpoint on the tablet", traced(r"^(usb_xhci_stop)", rf"usb_xhci_slot_configure slotid {slot}\n\1")),
-            ("transfer waited on the tablet", traced(r"^(usb_xhci_stop)", r"usb_xhci_xfer_nak 0x1\n\1")),
+            ("device saw a record after the configuration read", Boot(transcript, trace, capture + capture[record_offset(capture, len(parse_capture(capture)) - 1) :])),
             ("doorbell for endpoint 1 IN on the tablet", traced(r"^(usb_xhci_stop)", rf"usb_xhci_ep_kick slotid {slot}, epid 3, streamid 0\n\1")),
             ("SET_CONFIGURATION on the tablet", traced(r"^(usb_xhci_stop)", r"usb_xhci_xfer_success 0x1: len 0\n\1")),
         )
@@ -1240,8 +1241,10 @@ def boot(image: Path, arm: Arm, reads: tuple[MonitorRead, ...], version: str) ->
         steps: list[tuple[tuple[re.Pattern[str], ...], str]] = []
         if arm.key is not None:
             # The key goes in only once the driver's interrupt transfer is queued:
-            # the driver's port reset empties the device's event queue.
-            steps.append(((READY,), key_input(arm.key)))
+            # the driver's port reset empties the device's event queue. It also
+            # waits for init's teardown, so the monitor's banner and echo do not
+            # split a root line.
+            steps.append(((READY, INIT_RECLAIMED), key_input(arm.key)))
         steps.append(((HEALTHY,), monitor_input(tuple(read.command() for read in reads))))
         transcript = run_plane(
             image=image,

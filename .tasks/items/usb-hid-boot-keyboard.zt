@@ -44,7 +44,7 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
         "After the device descriptor, the driver issues GET_DESCRIPTOR(CONFIGURATION) for 9 bytes, then for the wTotalLength those bytes state. The device's capture holds both requests and their successful completions. The bytes the driver reports equal the capture and the pinned configuration of each QEMU model."
         { "usb_hid_keyboard_check"; };
       h.req "selects-the-boot-keyboard"
-        "The driver configures the device only when its configuration holds an interface of class 3, subclass 1 and protocol 1 with an interrupt IN endpoint. In the tablet boot the driver reports no boot keyboard. QEMU records no Configure Endpoint, no NAK, no doorbell other than endpoint 0's, and no transfer after the configuration read."
+        "The driver configures the device only when its configuration holds an interface of class 3, subclass 1 and protocol 1 with an interrupt IN endpoint. In the tablet boot the driver reports no boot keyboard. QEMU records no Configure Endpoint, no doorbell other than endpoint 0's, and no transfer after the configuration read, and the device's capture ends with the configuration read."
         { "usb_hid_keyboard_check"; };
       h.req "configures-the-endpoint"
         "For a boot keyboard, the driver issues one Configure Endpoint for its slot after the configuration read and before SET_CONFIGURATION. QEMU's trace records that command once, and it enables only device context index 3, endpoint 1 IN."
@@ -53,7 +53,7 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
         "The driver then issues SET_CONFIGURATION with the configuration's value 1, and SET_PROTOCOL(boot) to interface 0. The capture holds the two requests in that order, each with a successful completion."
         { "usb_hid_keyboard_check"; };
       h.req "waits-for-the-key"
-        "The driver rings endpoint 1 IN's doorbell only after SET_PROTOCOL completes, then reports that the keyboard is ready. The harness sends the key through the monitor only after that line. QEMU NAKs the queued transfer at least once before the first report."
+        "The driver rings endpoint 1 IN's doorbell only after SET_PROTOCOL completes, then reports that the keyboard is ready. The harness sends the key through the monitor only after that line. The capture holds at least two identical submissions before the press, so the device NAKed the queued transfer at least once."
         { "usb_hid_keyboard_check"; };
       h.req "reads-press-and-release"
         "Exactly two 8-byte interrupt IN transfers complete. The capture holds the press report, with the boot's usage in byte 2 and no modifier, then the empty release report, each after one or more identical submissions and nothing after the release. The driver reports both reports and the usage: 0x04 for `a` in the full-speed keyboard boot, 0x1d for `z` in the high-speed keyboard boot."
@@ -64,7 +64,7 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
     };
     acceptance = {
       h.observedWhere "usb_hid_keyboard_check" {
-        h.count "casesObserved" 335;
+        h.count "casesObserved" 331;
         h.count "negativeControlsRefused" 336;
       };
     };
@@ -89,6 +89,11 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
         "after the implementation those texts would state that the driver halts after the descriptor in two boots, and the implementation PR may change only paths `owns` covers"
         (h.fromHuman "Accept both" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-11-30, accepting the review findings on #1306 that add two controls and move the contract texts with the implementation")
         { "descriptor-stage-holds"; };
+      h.decided "exam-follows-qemu-records"
+        "A planning PR revises the exam before the implementation PR. The harness also waits for init's teardown, and the capture's second submission replaces the `usb_xhci_xfer_nak` trace."
+        "the implementation's boots split a root line with the monitor's banner and echo, and recorded no `usb_xhci_xfer_nak` event, while the driver read both reports in every boot"
+        (h.fromHuman "Yes, plan the fix" "Claude Code session a355c7a1-4ba2-4fc9-88bd-eca9c8f5e988, 2026-12-01, approving a planning PR that fixes the exam's monitor timing and NAK evidence after the first implementation boots")
+        { "waits-for-the-key"; "selects-the-boot-keyboard"; };
       h.decided "qemu-records-are-the-judge"
         "The exam judges the driver against QEMU's `usb_xhci_*` and GIC trace events, the device's `pcap=` capture, and monitor reads after the guest finishes, as the descriptor exam did."
         "a driver can print a report it never read, while QEMU writes the trace and the capture from the controller and the device model"
@@ -96,7 +101,7 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
         { "reads-the-configuration"; "configures-the-endpoint"; "sets-configuration-and-boot-protocol"; "waits-for-the-key"; "reads-press-and-release"; };
       h.decided "retried-submissions"
         "The exam accepts one or more identical interrupt submissions before each report, and counts its assertions independently of their number."
-        "QEMU 11.0.1 resets a NAKed packet's status before each retry, so `usb_process_one` records a submission at every retry; their number depends on when the key arrives"
+        "QEMU 11.0.1 resets a NAKed packet's status before each retry, so `usb_process_one` records a submission at every retry; their number depends on when the key arrives. QEMU traces `usb_xhci_xfer_nak` only when the doorbell itself runs the packet, so a second submission before the press is the evidence of a NAK"
         h.agentDefault
         { "reads-press-and-release"; };
       h.decided "three-boots"
@@ -115,8 +120,8 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
         h.agentDefault
         { "configures-the-endpoint"; "sets-configuration-and-boot-protocol"; };
       h.decided "key-after-ready"
-        "The harness switches the serial mux to the monitor after the driver's ready line, sends `sendkey`, and switches back. The register reads follow the guest's last line, read from the ready line on."
-        "the driver's port reset empties usb-kbd's event queue, so a key sent earlier is lost, and the monitor prints its banner only on the first switch. The mux writes guest output whatever its focus, so the judge removes a monitor prompt that begins a driver line"
+        "The harness switches the serial mux to the monitor after the driver's ready line and the root's `reclaim census task=0` line, the last line of init's teardown, sends `sendkey`, and switches back. The register reads follow the guest's last line, read from the ready line on."
+        "the driver's port reset empties usb-kbd's event queue, so a key sent earlier is lost, and the monitor prints its banner only on the first switch. The mux writes guest output whatever its focus, so the judge removes a monitor prompt that begins a driver line. A switch while the root prints init's teardown places the banner and the echo inside a root line"
         h.agentDefault
         { "waits-for-the-key"; };
     };
@@ -129,6 +134,9 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
         h.agentDefault;
       h.knownLimit "usb_hid_keyboard_check"
         "The key's echo and the guest's lines share one serial stream. The exam orders them by their position in the transcript."
+        h.agentDefault;
+      h.knownLimit "usb_hid_keyboard_check"
+        "A press needs a second submission, so the key must reach QEMU after the endpoint's first service interval, 8 ms in both keyboard boots. The harness sends it after init's teardown."
         h.agentDefault;
       h.knownLimit "usb_hid_keyboard_check"
         "The interrupt count is the driver's own report. The GIC trace shows that the CPU took the line at least once while the controller ran."
