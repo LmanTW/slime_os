@@ -192,6 +192,7 @@ For how the planes work and how to add one, read
 | `just pwm_servo_gen` | `python3 scripts/generate/generate-bindings.py pwm-servo` |
 | `just sample_descriptor_gen` | `python3 scripts/generate/generate-bindings.py sample-descriptor` |
 | `just serial_device_gen` | `python3 scripts/generate/generate-bindings.py serial-device` |
+| `just serial_device_v2_gen` | `python3 scripts/generate/generate-serial-device-v2-bindings.py`. Renders `contracts/serial-device/v2` as `components/proto/src/serial_device_v2.rs`. With `--check` it compares the file and writes nothing, and `contracts_source_check` runs that form. |
 | `just spawn_gen` | `python3 scripts/generate/generate-bindings.py spawn` |
 | `just store_gen` | `python3 scripts/generate/generate-bindings.py store` |
 | `just syscall_abi_gen` | The `label -> operation` pairs the contract declared, from its own table. |
