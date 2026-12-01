@@ -18,6 +18,10 @@ readable and link to the decision that replaced them.
 
 ## Records
 
+- [Zenoh Profile 0 carrying ROS services](zenoh-ros-services.md) — proposed; a ROS service call is a Zenoh query
+  with a target, a query body and attachments that the plain session refuses today. Carry it behind the client role,
+  one direction in each item, and judge each against a capture of the pinned ROS demo node.
+
 - [Large component image bounds](large-image-bounds.md) — accepted; retain
   component v2 and generation v5 layouts while widening bounded embedded images
   on the exact aarch64 QEMU target.
