@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a21b87-ff1b-7580-ad91-88c7a7c02e04" "zenoh-serial-po
   "A component reads and writes the second PL011 port of QEMU virt"
   "No component can read a byte from a serial line. The `serial-device` contract has one operation, a write, and its reply carries no data. The root declares no device region other than virtio-mmio and one PCI function, and no driver binds a PL011. The serial link of `docs/decisions/zenoh-link-transports.md` needs a driver that reads the second PL011 at `0x9040000`. `sel4_serial_graph_check` already judges the composition `sel4-serial` and fails because none of its parts exists. The five planned requirements in `specs/product.zt` stay as they are, and this item binds the same recipe to the same five statements.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "contracts/serial-device/**";
       "components/proto/src/serial_device*.rs";
