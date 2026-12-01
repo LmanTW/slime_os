@@ -52,7 +52,7 @@ item :: s.Item = (h.task "01a22cb2-71a1-75bf-9130-d49edbbeff8f" "zenoh-qos-relia
       h.decided "window-counts-the-stream-not-the-peer"
         "A frame leaves the window when the stream has taken its last byte, and the link reads no peer message as credit."
         "Zenoh 1.0.0 has no acknowledgement for a reliable FRAME, so the link observes only what the stream took. A credit message would need a Slime-specific extension that a stock peer never sends"
-        h.agentDefault
+        (h.fromHuman "Window over unflushed frames" "Claude Code session, 2026-11-30, answering the board question 'A window has no peer signal. What does it count?' and, before it, choosing a send-side window with no wire change over credits on the wire")
         { "a-slot-frees-when-the-stream-took-its-last-byte"; };
       h.decided "window-is-a-const-generic-defaulting-to-one"
         "W is a const generic of LinkOf with a default of 1, so Link and every configuration of zenoh-link-limits/v1 keep the one slot and the bytes they write."
