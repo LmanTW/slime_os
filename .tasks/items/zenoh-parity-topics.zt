@@ -1,0 +1,71 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a22d1c-7aea-7045-b543-9b5297fd0333" "zenoh-parity-topics" "zenoh-transport"
+  "A client-role link writes Puts on several topics of several types, and each publisher numbers its own messages"
+  "The client-role link's Put exam judges four Puts on one topic, `/chatter`, of the type `std_msgs/String`. A ROS node publishes on many topics, and a topic's key is `<domain>/<name>/<type>/<hash>`. A live probe with this link published on four topics of four types, and one `ros2 topic echo` for each printed every value in order. The probe numbered every Put from one counter, and `ros2` reported the other topics' Puts as lost messages.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_profile0/**";
+      "components/lib/src/zenoh_link.rs";
+      "components/lib/src/zenoh_link/**";
+    };
+    nonGoals = {
+      h.nonGoal "A live router, a ROS install or a registry. This item judges the bytes the link writes, and a later item runs `ros2` against them." h.agentDefault;
+      h.nonGoal "A component, a composition, a system spec, a QEMU gate or a NIC. This item judges the link on the host over a scripted byte stream." h.agentDefault;
+      h.nonGoal "A change to the library. The link takes the key and the payload as arguments, and the probe needed no code change. This item adds the Rust test that the exam judges." h.agentDefault;
+      h.nonGoal "A payload over the link's declared bound of 32 bytes, and a payload that needs fragments. The probe did not cover them." h.agentDefault;
+      h.nonGoal "A type importer or a generator of RIHS01 hashes. The exam takes each hash from the `std_msgs` package of the ROS install the probe used." h.agentDefault;
+      h.nonGoal "A subscription on any of these topics, and a type outside `std_msgs`." h.agentDefault;
+      h.nonGoal "A publisher in the library that numbers its messages. The caller builds the attachment, so this item judges the sequence numbers the test passes to the link and the link copies to the wire." h.agentDefault;
+    };
+    requirements = {
+      h.req "client-link-writes-puts-on-several-topics"
+        "A link with the client role, open with a router, writes three rounds of Puts. Each round has one Put on each of four topics: `/counter` of `std_msgs/Int32`, `/ratio` of `Float64`, `/flag` of `Bool` and `/robot/chatter` of `String`. Each is one FRAME equal to the bytes the exam builds."
+        { "zenoh_rmw_topics_check"; };
+      h.req "the-key-is-domain-name-type-hash"
+        "A key is the domain, the topic name without its leading slash, the DDS type name with a trailing underscore, and the type hash. A namespaced topic keeps its slashes in a data key. Each hash is the one the `std_msgs` package gives for the type."
+        { "zenoh_rmw_topics_check"; };
+      h.req "a-payload-is-classic-cdr"
+        "A payload is a 4-byte little-endian CDR header and the value: 4 bytes for `Int32`, 8 for `Float64`, 1 for `Bool`, and a length and the text for `String`."
+        { "zenoh_rmw_topics_check"; };
+      h.req "each-publisher-numbers-its-own-messages"
+        "The Puts on one topic carry the attachment sequence numbers 1, 2 and 3. A sequence number is not shared between topics, because `ros2` reports a gap in a topic's numbers as lost messages."
+        { "zenoh_rmw_topics_check"; };
+      h.req "client-link-refuses-what-it-must"
+        "A link with no client role refuses a Put on an undeclared key as `undeclared-key`. A client-role link refuses a Put before the session is open as `not-open`. It refuses a payload over the bound and a key over the bound as `encode`. It refuses a Put while the send slot is busy as `send-busy`."
+        { "zenoh_rmw_topics_check"; };
+      h.req "client-link-closes-on-request"
+        "A local close writes a `CLOSE`. The link then holds no subscription, and reports the close with reason 0."
+        { "zenoh_rmw_topics_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 85 corrupted records before it judges the run."
+        { "zenoh_rmw_topics_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_topics_check" {
+        h.count "casesObserved" 25;
+        h.count "negativeControlsRefused" 85;
+      };
+    };
+    decisions = {
+      h.decided "the-types-are-four-std-msgs-types"
+        "The exam publishes `Int32`, `Float64`, `Bool` and `String`. It reads each hash from the `std_msgs` package."
+        "the four types have payloads of four different shapes, and the probe covered exactly these"
+        h.agentDefault
+        { "the-key-is-domain-name-type-hash"; "a-payload-is-classic-cdr"; };
+      h.decided "a-sequence-is-per-topic"
+        "The exam numbers each topic's Puts from 1, and a control writes every topic from one counter."
+        "the probe made that mistake, and `ros2` reported 3 lost messages between each pair of samples"
+        h.agentDefault
+        { "each-publisher-numbers-its-own-messages"; };
+      h.decided "the-key-refusal-replaces-the-short-attachment"
+        "The exam refuses a key over the bound in place of the short attachment the Put exam refuses."
+        "the Put exam already judges the short attachment, and this exam adds topics, whose keys vary in length"
+        h.agentDefault
+        { "client-link-refuses-what-it-must"; };
+    };
+  };
+
+item
