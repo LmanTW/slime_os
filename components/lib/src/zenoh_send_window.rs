@@ -224,10 +224,18 @@ fn the_send_window_exam() {
     assert_eq!(one.publish(10, Qos::default()), Ok(Published::Queued));
     assert_eq!(one.ours.send_free(), 0);
     assert_eq!(one.publish(11, Qos::default()), Ok(Published::Dropped));
-    let first = one.ours.last_sent_batch().to_vec();
+    assert!(one.stream().is_empty(), "the stream took nothing yet");
+    let tapped = one.ours.last_sent_batch().to_vec();
+    // The frame is read from the stream, as every other frame is: the slot holds the bytes the stream takes.
+    *one.budget.borrow_mut() = None;
+    one.pump_ours();
+    let taken = one.stream();
+    assert_eq!(taken.len(), 1, "the stream took exactly one frame");
+    let first = &taken[0];
+    assert_eq!(first, &tapped, "the slot held the batch the link framed");
     line(
         "frame",
-        &format!("w1-first {} {}", sn_of(&first), hex(&first)),
+        &format!("w1-first {} {}", sn_of(first), hex(first)),
     );
     line(
         "count",

@@ -954,9 +954,9 @@ impl<
         self.receive(now_ms, heap, &mut report)?;
         if !self.closed {
             let mut body = [0u8; FRAMED];
-            // The single send slot decides whether a keep-alive may be written at all: with a batch
-            // waiting in it only the lease is checked, so the keep-alive never collides with that
-            // batch and the batch goes out whole.
+            // The send window decides whether a keep-alive may be written at all: with every slot
+            // holding a batch only the lease is checked, so the keep-alive is never framed behind a full
+            // window and each batch goes out whole. With a free slot it is framed behind the batches waiting.
             let ticked = if !self.full() {
                 self.session.tick(now_ms, &mut body)
             } else {
