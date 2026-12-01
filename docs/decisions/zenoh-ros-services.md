@@ -1,9 +1,11 @@
 # Zenoh Profile 0 carrying ROS services
 
 **Status:** Proposed
-**Related work items:** none yet. The planning PR that lands the item and its exam follows the human's choice below.
-`zenoh-parity-tokens` already writes the service server and service client tokens. `zenoh-queryables` carries one stock
-query and is pinned to that form. [The Profile 0 transport record](zenoh-profile0-transport.md) owns the session.
+**Related work items:** none yet for the services items. The planning PR that lands the first one follows this record.
+`zenoh-parity-tokens` (`01a2169e-731e-71ab-bfb9-8323b3b7fa10`) already writes the service server and service client
+tokens. `zenoh-queryables` (`01a208f8-8fee-75a7-a7db-ea499dafbd6a`) carries one stock query and is pinned to that form.
+`zenoh-parity-topics` (`01a22d1c-7aea-7045-b543-9b5297fd0333`) gives the key a service name and a type hash need.
+[The Profile 0 transport record](zenoh-profile0-transport.md) owns the session.
 
 ## Context
 
@@ -27,16 +29,19 @@ client's own. This is how the client matches a reply to its call.
 The Profile 0 decoder refuses this exchange in four places. `request_extensions` takes the QoS and the timeout and
 refuses the target. `query_body` refuses any extension on the query and any consolidation but latest. `response`
 takes a put with no extension and refuses `0x81`. The graph session reads no `REQUEST`, `RESPONSE` or
-`RESPONSE_FINAL` at all. The queries exam pins each refusal, and the item `zenoh-queryables` binds them.
+`RESPONSE_FINAL` at all. The queries exam pins one of the four, the target on the `REQUEST`, as `refuse-request-target-extension`. The query
+extension, a consolidation other than latest and the put of `0x81` are refused by the decoder with no case that judges
+them, and the item `zenoh-queryables` binds only the exam's 15 cases.
 
 ## Decision
 
-This record proposes the shape. It does not choose the first slice. The human chooses it on the planning PR, and
-the recommendation below is the author's.
+The human chose to carry the server direction first. The decisions below hold for both directions.
 
 1. **ROS services are carried by the plain session with the client role.** The role already gates the timestamp of a
    Put and the INTEREST. Gating the ROS forms the same way leaves every stock refusal as it is, so no pinned
-   requirement is superseded. A session with no client role refuses the forms as it does today.
+   requirement is superseded. A session with no client role refuses the forms as it does today. Only one of those
+   refusals has a case in the queries exam, so the first services item adds a case for each of the other three before
+   it relies on this promise.
 2. **The graph session is not extended.** It has no query path, and a second one would repeat the first.
 3. **A slice has one direction.** The server and the client each need new bytes in both directions, and the two
    are judged by two different ROS demo nodes.
@@ -46,11 +51,11 @@ the recommendation below is the author's.
 
 ## Alternatives considered
 
-- **Server first.** A Slime component answers `add_two_ints`. The plain session already declares a queryable and
+- **Server first, chosen.** A Slime component answers `add_two_ints`. The plain session already declares a queryable and
   answers a request, so the new bytes are the target, the query body and attachment on the request, and the attachment
   on the response. The stock `add_two_ints_client` would call it, so the result is visible without a Slime client. It is
   not yet known whether a router forwards that client's `REQUEST` to a queryable declared through an alias, because
-  the queries item judges only a stock peer. This is the recommendation.
+  the queries item judges only a stock peer. The human chose it.
 - **Client first.** A Slime component calls a ROS service. It writes the `REQUEST` with the target, the body and the
   attachment, and reads the `RESPONSE`. It needs the `SC` token and a way to number its calls, and the stock
   `add_two_ints_server` is the peer that checks it. It reuses less of what the session has.
