@@ -40,6 +40,7 @@ contracts_source_check: bootstate_model_check capability_rights_model_check io_q
     python3 scripts/check/check-lifecycle-identity.py
     python3 scripts/generate/generate-syscall-abi-bindings.py --check
     python3 scripts/generate/generate-component-runtime-abi-bindings.py --check
+    python3 scripts/generate/generate-serial-device-v2-bindings.py --check
 
 [group('contracts')]
 generation_v5_check shard_index="0" shard_count="1":
