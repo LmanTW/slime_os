@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a22cb2-71a1-75bf-9130-d49edbbeff8f" "zenoh-qos-relia
   "A Profile 0 link holds a window of framed batches for send"
   "A Profile 0 link keeps one send slot. A publication that finds it busy is discarded or refused, so an owner that publishes faster than the stream takes bytes meets a bound of one frame. Zenoh 1.0.0 has no acknowledgement for a reliable FRAME and the link has no credit message, so a window over what the peer consumed is not possible without a new message. The decision record zenoh-send-window.md chooses a window over what the stream has taken. The change makes the slot a window of W slots, where W is a const generic of the link type and defaults to 1. A frame occupies a slot from the moment the link frames it until the stream has taken its last byte, and frames leave in the order they were framed. With the window full, publish_qos discards a Drop publication and counts it and refuses a Block one, and publish, drain and close keep returning send-busy. A window of 1 is the link as it is. The window protects the stream and not the peer.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_link.rs";
       "components/lib/src/zenoh_send_window*";
