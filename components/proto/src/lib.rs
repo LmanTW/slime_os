@@ -359,14 +359,19 @@ pub fn valid_serial_v2_request(request: &serial_device_v2::WireSerialRequest) ->
 }
 
 /// A serial-device v2 reply carries the protocol identity, one of its statuses,
-/// a byte count within the data area, and zero in every data byte past the
-/// count. A refused call moves no bytes.
+/// and a byte count a write or a read could have moved: up to `MAX_PAYLOAD`.
+/// The reply does not name its operation, so a count above `MAX_READ` is the
+/// reply to a write and its data area is all zero. Past the count, every data
+/// byte is zero. A refused call moves no bytes.
 pub fn valid_serial_v2_reply(reply: &serial_device_v2::WireSerialReply) -> bool {
     let count = reply.count as usize;
     reply.magic == serial_device_v2::SERIAL_MAGIC
         && reply.version == serial_device_v2::FORMAT_VERSION
-        && count <= serial_device_v2::MAX_READ
-        && reply.data[count..].iter().all(|byte| *byte == 0)
+        && count <= serial_device_v2::MAX_PAYLOAD
+        && (count <= serial_device_v2::MAX_READ || reply.data.iter().all(|byte| *byte == 0))
+        && reply.data[count.min(serial_device_v2::MAX_READ)..]
+            .iter()
+            .all(|byte| *byte == 0)
         && match reply.status {
             serial_device_v2::STATUS_OK | serial_device_v2::STATUS_TIMEOUT => true,
             serial_device_v2::STATUS_BAD_LENGTH

@@ -179,9 +179,13 @@ fn an_empty_read_is_ok_with_no_data() {
 #[test]
 fn a_count_stays_within_the_data_area_and_data_past_it_is_zero() {
     assert!(valid_serial_v2_reply(&reply(STATUS_OK, &[7; MAX_READ])));
-    let mut over = reply(STATUS_OK, &[7; MAX_READ]);
-    over.count = MAX_READ as u16 + 1;
+    let mut over = reply(STATUS_OK, &[]);
+    over.count = MAX_PAYLOAD as u16 + 1;
     assert!(!valid_serial_v2_reply(&over));
+    // A count above the read bound can only be a write's, and a write's reply carries no data.
+    let mut write_with_data = reply(STATUS_OK, &[7; MAX_READ]);
+    write_with_data.count = MAX_READ as u16 + 1;
+    assert!(!valid_serial_v2_reply(&write_with_data));
     let mut dirty = reply(STATUS_OK, &[7, 7]);
     dirty.data[2] = 1;
     assert!(!valid_serial_v2_reply(&dirty));
@@ -200,4 +204,11 @@ fn a_refused_call_moves_no_bytes_and_a_timeout_may_move_a_prefix() {
         assert!(!valid_serial_v2_reply(&reply(status, &[1])));
     }
     assert!(valid_serial_v2_reply(&reply(STATUS_TIMEOUT, &[1, 2])));
+}
+
+#[test]
+fn the_reply_to_a_full_write_reports_every_byte_and_carries_no_data() {
+    let mut full = reply(STATUS_OK, &[]);
+    full.count = MAX_PAYLOAD as u16;
+    assert!(valid_serial_v2_reply(&full));
 }
