@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a230c5-efef-7080-ad54-eed263ee7307" "zenoh-reclaim-r
   "The root and the Zenoh service are judged on what they release when the faulted holder is reclaimed"
   "In `sel4-zenoh-service-fault` the victim faults and the service reclaims it. The root prints lines about the victim's loans, and the service creates its next buffers in the slots the victim's buffers held. No judge reads those lines, so a change that leaked the victim's buffers passes `zenoh_service_fault_check` while the service's own lines stay the same.")
   with {
+    intent = #active;
     owns = {
       "components/services/zenoh-service/**";
     };
