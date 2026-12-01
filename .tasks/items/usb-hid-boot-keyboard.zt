@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a22c99-9452-75ca-8d41-65493a468a27" "usb-hid-boot-ke
   "The xHCI driver reads one boot keyboard's press and release on qemu-arm-virt"
   "The xHCI driver addresses the one attached device, reads its 18-byte device descriptor, and halts. No component reads a configuration, configures an endpoint other than endpoint 0, or completes an interrupt transfer. H3's keyboard input starts with one boot keyboard report.")
   with {
-    intent = #planned;
+    intent = #active;
     supersedes = { "01a212d1-0158-764f-8841-0497ad8f73d0"; };
     owns = {
       "components/services/xhci-driver/**";

@@ -4,7 +4,7 @@
   componentType = "service";
   version = "1.0.0";
   owner = "root";
-  purpose = "Userspace xHCI driver that addresses the one device on a qemu-xhci root port and reads its device descriptor, under interrupts and with DMA.";
+  purpose = "Userspace xHCI driver that reads the one device's descriptors on a qemu-xhci root port and one boot keyboard key, under interrupts and with DMA.";
   implementation = { provider = "workspace"; binary = "xhci-driver"; contentHash = ""; };
   provides = [ "device"; "dmaAccount"; "interruptSource"; "mmioRegion"; ];
   requires = [ "device"; "dmaAccount"; "interruptSource"; "mmioRegion"; ];
@@ -21,5 +21,5 @@
   health = "required";
   lifetime = "bounded";
   compatibility = { platform = "aarch64-sel4-qemu-virt"; interface = "contracts/interface-schema/v1"; dependency = "none"; resource = "atMost"; runtime = "exact"; qos = "none"; };
-  test = { testCondition = "the usb_xhci_descriptor_check gate boots the xHCI composition twice, with a full-speed keyboard and with a high-speed tablet on different root ports"; expectedResult = "the driver addresses the connected device and reports the 18-byte device descriptor its QEMU model holds, then halts the controller"; passFailCriteria = "xhci descriptor plane complete"; requiredTestEnvironment = "usb_xhci_descriptor_check"; };
+  test = { testCondition = "the usb_hid_keyboard_check gate boots the xHCI composition three times, with a full-speed keyboard, a high-speed tablet and a high-speed keyboard on different root ports, and sends each keyboard one key after the driver reports it ready"; expectedResult = "the driver reports the device descriptor and configuration its QEMU model holds, the key's press and release for a keyboard and no boot keyboard for the tablet, then halts the controller"; passFailCriteria = "xhci descriptor plane complete"; requiredTestEnvironment = "usb_hid_keyboard_check"; };
 }

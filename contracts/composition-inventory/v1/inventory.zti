@@ -596,7 +596,7 @@
       baseline = "";
       composition = "sel4-usb-xhci";
       deferralReason = "";
-      owningGate = "usb_xhci_descriptor_check";
+      owningGate = "usb_hid_keyboard_check";
       state = "specNative";
       systemSpec = "contracts/system-spec/v1/systems/sel4-usb-xhci.zti";
     };

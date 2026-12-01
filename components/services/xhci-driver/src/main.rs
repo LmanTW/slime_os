@@ -2,7 +2,8 @@
 #![no_main]
 
 //! A userspace xHCI driver that addresses the one device attached to a root
-//! port and reads its 18-byte device descriptor.
+//! port, reads its device descriptor and its configuration, and, for a boot
+//! keyboard, reads one key's press and release.
 //!
 //! The driver holds one PCI function's BAR 0, its interrupt source and one DMA
 //! account, all granted by its generation. It never learns the function's bus
@@ -15,6 +16,15 @@
 //! interrupter's pending bit, drains the event ring, releases the event
 //! handler, and only then acknowledges the arrival: INTx is level-triggered,
 //! so an acknowledgement before the clear would fire the line again.
+//!
+//! A boot keyboard is an interface of class 3, subclass 1 and protocol 1 with
+//! an interrupt IN endpoint. For one, the driver configures that endpoint
+//! before SET_CONFIGURATION and SET_PROTOCOL(boot), and queues exactly one
+//! interrupt transfer at a time: the event loop keeps only the first event
+//! that matches, so a second queued transfer could complete unseen. It rings
+//! the endpoint's doorbell before it reports that the keyboard is ready, so the
+//! device has no report when the transfer first runs. For any other device it
+//! configures nothing.
 //!
 //! The driver stops the controller before it exits and keeps its DMA pages,
 //! which the root's exit reclaim takes: a running controller could otherwise
@@ -49,10 +59,14 @@ const DMA_PAGES: u32 = 4;
 const DCBAA: usize = 0;
 /// Page 0: the event ring segment table, one entry.
 const ERST: usize = 0x800;
-/// Page 0: the buffer the device descriptor is read into.
+/// Page 0: the buffer every control transfer reads into.
 const BUFFER: usize = 0xC00;
+/// Page 0: the buffer of the boot keyboard's reports.
+const REPORT: usize = 0xE00;
 /// Page 1: the command ring.
 const COMMAND_RING: usize = PAGE;
+/// Page 1: the boot keyboard endpoint's transfer ring.
+const INTERRUPT_RING: usize = PAGE + 0x400;
 /// Page 1: endpoint 0's transfer ring.
 const EP0_RING: usize = PAGE + 0x800;
 /// Page 2: the one event ring segment.
@@ -60,7 +74,7 @@ const EVENT_RING: usize = 2 * PAGE;
 const EVENT_TRBS: usize = 64;
 /// Page 2: the output device context of the addressed slot.
 const OUTPUT_CONTEXT: usize = 2 * PAGE + 0x800;
-/// Page 3: the input context of Address Device.
+/// Page 3: the input context of Address Device, then of Configure Endpoint.
 const INPUT_CONTEXT: usize = 3 * PAGE;
 const RING_TRBS: usize = 16;
 const TRB_BYTES: usize = 16;
@@ -111,21 +125,43 @@ const PORTSC_CHANGES: u32 = 0x7F << 17;
 const TRB_NORMAL_CYCLE: u32 = 1;
 const TRB_IOC: u32 = 1 << 5;
 const TRB_IDT: u32 = 1 << 6;
+const TRB_NORMAL: u32 = 1;
 const TRB_SETUP: u32 = 2;
 const TRB_DATA: u32 = 3;
 const TRB_STATUS: u32 = 4;
 const TRB_ENABLE_SLOT: u32 = 9;
 const TRB_ADDRESS_DEVICE: u32 = 11;
+const TRB_CONFIGURE_ENDPOINT: u32 = 12;
 const TRB_TRANSFER_EVENT: u32 = 32;
 const TRB_COMMAND_COMPLETION: u32 = 33;
 const TRB_PORT_STATUS_CHANGE: u32 = 34;
 const COMPLETION_SUCCESS: u32 = 1;
+/// A setup or data stage's transfer direction: device-to-host.
+const DIRECTION_IN: u32 = 1 << 16;
+/// The setup stage's transfer type: no data stage, or an IN data stage.
+const TRANSFER_NONE: u32 = 0;
+const TRANSFER_IN: u32 = 3 << 16;
+/// The device context index of endpoint 0.
+const CONTROL_DCI: u32 = 1;
+/// The endpoint context type of an interrupt IN endpoint.
+const EP_INTERRUPT_IN: u32 = 7;
 
 const SPEED_FULL: u32 = 1;
 const SPEED_HIGH: u32 = 3;
 /// USB 2.0 GET_DESCRIPTOR(DEVICE) for 18 bytes, device-to-host.
 const GET_DEVICE_DESCRIPTOR: [u8; 8] = [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00];
 const DESCRIPTOR_BYTES: usize = 18;
+/// The configuration descriptor's own length, which holds wTotalLength.
+const CONFIGURATION_HEADER: usize = 9;
+/// The longest configuration the driver reads: its report line must fit one
+/// console record.
+const CONFIGURATION_MAX: usize = 64;
+const DESCRIPTOR_INTERFACE: u8 = 4;
+const DESCRIPTOR_ENDPOINT: u8 = 5;
+const CLASS_HID: u8 = 3;
+const SUBCLASS_BOOT: u8 = 1;
+const PROTOCOL_KEYBOARD: u8 = 1;
+const REPORT_BYTES: usize = 8;
 /// Polls of a controller register before the driver gives up on it.
 const MAX_POLLS: usize = 100_000;
 /// Wakes one event may take before the driver gives up on it.
@@ -190,6 +226,29 @@ fn main(_startup_arg: u32) {
         .bytes(b"\n")
         .emit();
 
+    let (configuration, length) = xhci.read_configuration(slot);
+    let configuration = &configuration[..length];
+    Line::<192>::new()
+        .bytes(b"[xhci-driver] configuration port=")
+        .decimal(u64::from(port))
+        .bytes(b" address=")
+        .decimal(u64::from(address))
+        .bytes(b" bytes=")
+        .hex_bytes(configuration)
+        .bytes(b"\n")
+        .emit();
+
+    match boot_keyboard(configuration) {
+        Some(keyboard) => read_key(&mut xhci, slot, port, speed, &keyboard),
+        None => {
+            Line::<96>::new()
+                .bytes(b"[xhci-driver] no boot keyboard port=")
+                .decimal(u64::from(port))
+                .bytes(b"\n")
+                .emit();
+        }
+    }
+
     let interrupts = xhci.halt();
     Line::<96>::new()
         .bytes(b"[xhci-driver] controller halted interrupts=")
@@ -200,6 +259,129 @@ fn main(_startup_arg: u32) {
         .bytes(b"[xhci-driver] xhci descriptor plane complete\n")
         .emit();
     exit(0);
+}
+
+/// Configure the boot keyboard, then report one key's press and release.
+fn read_key(xhci: &mut Controller, slot: u8, port: u32, speed: u32, keyboard: &Keyboard) {
+    xhci.configure_endpoint(slot, port, speed, keyboard);
+    xhci.control(
+        slot,
+        [
+            0x00,
+            0x09,
+            keyboard.configuration,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+        ],
+        0,
+    );
+    xhci.control(
+        slot,
+        [0x21, 0x0B, 0x00, 0x00, keyboard.interface, 0x00, 0x00, 0x00],
+        0,
+    );
+    // The doorbell rings before the ready line: the key the harness sends
+    // after that line must find the transfer already waiting.
+    let pending = xhci.queue_report(slot, keyboard.dci());
+    Line::<128>::new()
+        .bytes(b"[xhci-driver] boot keyboard slot=")
+        .decimal(u64::from(slot))
+        .bytes(b" port=")
+        .decimal(u64::from(port))
+        .bytes(b" configuration=")
+        .decimal(u64::from(keyboard.configuration))
+        .bytes(b" endpoint=0x")
+        .hex_bytes(&[keyboard.endpoint])
+        .bytes(b" ready\n")
+        .emit();
+
+    let press = xhci.wait_report(slot, keyboard.dci(), pending);
+    // One key and no modifier: every byte but the first key slot is zero.
+    let usage = press[2];
+    if usage == 0
+        || press
+            .iter()
+            .enumerate()
+            .any(|(at, byte)| at != 2 && *byte != 0)
+    {
+        fail(b"press report is not one key");
+    }
+    report_key(b"press", usage, &press);
+    let pending = xhci.queue_report(slot, keyboard.dci());
+    let release = xhci.wait_report(slot, keyboard.dci(), pending);
+    if release != [0; REPORT_BYTES] {
+        fail(b"release report holds a key");
+    }
+    report_key(b"release", usage, &release);
+}
+
+fn report_key(action: &[u8], usage: u8, report: &[u8; REPORT_BYTES]) {
+    Line::<96>::new()
+        .bytes(b"[xhci-driver] key ")
+        .bytes(action)
+        .bytes(b" usage=0x")
+        .hex_bytes(&[usage])
+        .bytes(b" report=")
+        .hex_bytes(report)
+        .bytes(b"\n")
+        .emit();
+}
+
+/// The boot keyboard interface of a configuration and its interrupt IN endpoint.
+struct Keyboard {
+    configuration: u8,
+    interface: u8,
+    endpoint: u8,
+    max_packet: u16,
+    interval: u8,
+}
+
+impl Keyboard {
+    /// The endpoint's device context index: twice its number, plus one for IN.
+    fn dci(&self) -> u32 {
+        2 * u32::from(self.endpoint & 0x0F) + 1
+    }
+}
+
+/// The first interface of class 3, subclass 1 and protocol 1 that holds an
+/// interrupt IN endpoint, or `None`.
+fn boot_keyboard(configuration: &[u8]) -> Option<Keyboard> {
+    let value = configuration[5];
+    let mut at = 0;
+    let mut interface = None;
+    while at + 2 <= configuration.len() {
+        let length = usize::from(configuration[at]);
+        if length < 2 || at + length > configuration.len() {
+            fail(b"configuration descriptor overruns");
+        }
+        let descriptor = &configuration[at..at + length];
+        match descriptor[1] {
+            DESCRIPTOR_INTERFACE if length >= 9 => {
+                interface = (descriptor[5..8] == [CLASS_HID, SUBCLASS_BOOT, PROTOCOL_KEYBOARD])
+                    .then_some(descriptor[2]);
+            }
+            DESCRIPTOR_ENDPOINT if length >= 7 => {
+                if let Some(number) = interface
+                    && descriptor[2] & 0x80 != 0
+                    && descriptor[3] & 0x3 == 0x3
+                {
+                    return Some(Keyboard {
+                        configuration: value,
+                        interface: number,
+                        endpoint: descriptor[2],
+                        max_packet: u16::from_le_bytes([descriptor[4], descriptor[5]]) & 0x7FF,
+                        interval: descriptor[6],
+                    });
+                }
+            }
+            _ => {}
+        }
+        at += length;
+    }
+    None
 }
 
 /// One event TRB as the controller wrote it.
@@ -221,6 +403,10 @@ impl Event {
 
     fn slot(&self) -> u8 {
         (self.control >> 24) as u8
+    }
+
+    fn endpoint(&self) -> u32 {
+        (self.control >> 16) & 0x1F
     }
 }
 
@@ -263,6 +449,7 @@ struct Controller {
     context_bytes: usize,
     commands: Ring,
     ep0: Ring,
+    reports: Ring,
     event_index: usize,
     event_cycle: u32,
     interrupts: u64,
@@ -290,6 +477,7 @@ impl Controller {
             context_bytes,
             commands: Ring::new(COMMAND_RING),
             ep0: Ring::new(EP0_RING),
+            reports: Ring::new(INTERRUPT_RING),
             event_index: 0,
             event_cycle: 1,
             interrupts: 0,
@@ -434,32 +622,137 @@ impl Controller {
         (state & 0xFF) as u8
     }
 
-    /// One control transfer on endpoint 0: GET_DESCRIPTOR for the device
-    /// descriptor, with an interrupt on the status stage alone.
+    /// GET_DESCRIPTOR for the 18-byte device descriptor.
     fn read_device_descriptor(&mut self, slot: u8) -> [u8; DESCRIPTOR_BYTES] {
-        let setup = u64::from_le_bytes(GET_DEVICE_DESCRIPTOR);
-        self.ep0
-            .push(setup, 8, (3 << 16) | (TRB_SETUP << 10) | TRB_IDT);
-        self.ep0.push(
-            self.iova + BUFFER as u64,
-            DESCRIPTOR_BYTES as u32,
-            (1 << 16) | (TRB_DATA << 10),
+        self.control(slot, GET_DEVICE_DESCRIPTOR, DESCRIPTOR_BYTES);
+        let mut descriptor = [0u8; DESCRIPTOR_BYTES];
+        descriptor.copy_from_slice(&dma_bytes()[BUFFER..BUFFER + DESCRIPTOR_BYTES]);
+        descriptor
+    }
+
+    /// GET_DESCRIPTOR for the configuration's 9-byte header, then for the
+    /// wTotalLength it states. Returns the configuration and its length.
+    fn read_configuration(&mut self, slot: u8) -> ([u8; CONFIGURATION_MAX], usize) {
+        self.control(
+            slot,
+            get_configuration(CONFIGURATION_HEADER),
+            CONFIGURATION_HEADER,
         );
-        self.ep0.push(0, 0, (TRB_STATUS << 10) | TRB_IOC);
+        let header = &dma_bytes()[BUFFER..BUFFER + CONFIGURATION_HEADER];
+        let total = usize::from(u16::from_le_bytes([header[2], header[3]]));
+        if header[1] != 2 || !(CONFIGURATION_HEADER..=CONFIGURATION_MAX).contains(&total) {
+            fail(b"configuration length");
+        }
+        self.control(slot, get_configuration(total), total);
+        let mut configuration = [0u8; CONFIGURATION_MAX];
+        configuration[..total].copy_from_slice(&dma_bytes()[BUFFER..BUFFER + total]);
+        (configuration, total)
+    }
+
+    /// One control transfer on endpoint 0, with an interrupt on the status
+    /// stage alone. A nonzero `length` reads that many bytes into `BUFFER`.
+    fn control(&mut self, slot: u8, setup: [u8; 8], length: usize) {
+        let setup = u64::from_le_bytes(setup);
+        let status = if length == 0 {
+            self.ep0
+                .push(setup, 8, TRANSFER_NONE | (TRB_SETUP << 10) | TRB_IDT);
+            self.ep0
+                .push(0, 0, DIRECTION_IN | (TRB_STATUS << 10) | TRB_IOC)
+        } else {
+            self.ep0
+                .push(setup, 8, TRANSFER_IN | (TRB_SETUP << 10) | TRB_IDT);
+            self.ep0.push(
+                self.iova + BUFFER as u64,
+                length as u32,
+                DIRECTION_IN | (TRB_DATA << 10),
+            );
+            self.ep0.push(0, 0, (TRB_STATUS << 10) | TRB_IOC)
+        };
+        self.transfer(slot, CONTROL_DCI, status);
+        fence(Ordering::Acquire);
+    }
+
+    /// Configure Endpoint for the boot keyboard's interrupt IN endpoint alone.
+    fn configure_endpoint(&mut self, slot: u8, port: u32, speed: u32, keyboard: &Keyboard) {
+        let size = self.context_bytes;
+        let dci = keyboard.dci();
+        dma_bytes()[INPUT_CONTEXT..INPUT_CONTEXT + (2 + dci as usize) * size].fill(0);
+        // Input control context: no drop, add the slot context (A0) and the
+        // endpoint. Endpoint 0 (A1) must stay clear.
+        dma_write32(INPUT_CONTEXT + 4, 1 | (1 << dci));
+        let slot_context = INPUT_CONTEXT + size;
+        dma_write32(slot_context, (dci << 27) | (speed << 20));
+        dma_write32(slot_context + 4, port << 16);
+        // xHCI's interval is 2^n microframes: a full-speed bInterval counts
+        // frames, a high-speed one is already the exponent plus one.
+        let interval = match speed {
+            SPEED_FULL => (u32::from(keyboard.interval).max(1) * 8)
+                .ilog2()
+                .clamp(3, 10),
+            _ => u32::from(keyboard.interval).clamp(1, 16) - 1,
+        };
+        let packet = u32::from(keyboard.max_packet);
+        let endpoint = INPUT_CONTEXT + (1 + dci as usize) * size;
+        dma_write32(endpoint, interval << 16);
+        dma_write32(
+            endpoint + 4,
+            (3 << 1) | (EP_INTERRUPT_IN << 3) | (packet << 16),
+        );
+        dma_write64(endpoint + 8, (self.iova + INTERRUPT_RING as u64) | 1);
+        dma_write32(endpoint + 16, (packet << 16) | REPORT_BYTES as u32);
+        self.command(
+            self.iova + INPUT_CONTEXT as u64,
+            (u32::from(slot) << 24) | (TRB_CONFIGURE_ENDPOINT << 10),
+        );
+    }
+
+    /// Queue one 8-byte interrupt IN transfer and ring its doorbell. Returns
+    /// the transfer's TRB offset.
+    fn queue_report(&mut self, slot: u8, dci: u32) -> usize {
+        dma_bytes()[REPORT..REPORT + REPORT_BYTES].fill(0);
+        let at = self.reports.push(
+            self.iova + REPORT as u64,
+            REPORT_BYTES as u32,
+            (TRB_NORMAL << 10) | TRB_IOC,
+        );
         fence(Ordering::SeqCst);
-        mmio_write(self.doorbells + 4 * usize::from(slot), 1);
+        mmio_write(self.doorbells + 4 * usize::from(slot), dci);
+        at
+    }
+
+    /// Wait for the queued interrupt transfer and return its whole report.
+    fn wait_report(&mut self, slot: u8, dci: u32, pending: usize) -> [u8; REPORT_BYTES] {
+        let event = self.transfer_event(slot, dci, pending);
+        if event.status & 0xFF_FFFF != 0 {
+            fail(b"short report");
+        }
+        fence(Ordering::Acquire);
+        let mut report = [0u8; REPORT_BYTES];
+        report.copy_from_slice(&dma_bytes()[REPORT..REPORT + REPORT_BYTES]);
+        report
+    }
+
+    /// Ring the doorbell of endpoint `dci` and wait for the transfer that ends
+    /// at `last`.
+    fn transfer(&mut self, slot: u8, dci: u32, last: usize) {
+        fence(Ordering::SeqCst);
+        mmio_write(self.doorbells + 4 * usize::from(slot), dci);
+        self.transfer_event(slot, dci, last);
+    }
+
+    /// Wait for the successful transfer event of the TRB at `at`.
+    fn transfer_event(&mut self, slot: u8, dci: u32, at: usize) -> Event {
+        let trb = self.iova + at as u64;
         let event = self.wait_event(|event| {
             event.kind() == TRB_TRANSFER_EVENT
                 && event.slot() == slot
-                && (event.control >> 16) & 0x1F == 1
+                && event.endpoint() == dci
+                && event.parameter == trb
         });
         if event.completion() != COMPLETION_SUCCESS {
             fail(b"transfer failed");
         }
-        fence(Ordering::Acquire);
-        let mut descriptor = [0u8; DESCRIPTOR_BYTES];
-        descriptor.copy_from_slice(&dma_bytes()[BUFFER..BUFFER + DESCRIPTOR_BYTES]);
-        descriptor
+        event
     }
 
     /// Stop the controller and wait until it halts; returns the interrupts
@@ -563,6 +856,12 @@ impl Controller {
         }
         fail(b"controller register never settled");
     }
+}
+
+/// USB 2.0 GET_DESCRIPTOR(CONFIGURATION 0) for `length` bytes, device-to-host.
+fn get_configuration(length: usize) -> [u8; 8] {
+    let [low, high] = (length as u16).to_le_bytes();
+    [0x80, 0x06, 0x00, 0x02, 0x00, 0x00, low, high]
 }
 
 fn mmio_read(offset: usize) -> u32 {
