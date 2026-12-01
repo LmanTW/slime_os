@@ -168,8 +168,9 @@ and a second boot checks that the root refuses a wrong identity.
 
 ### xHCI driver
 
-`components/services/xhci-driver` reads one USB device descriptor through
-qemu-xhci on qemu-arm-virt. The `sel4-usb-xhci` composition gives it the PCI
+`components/services/xhci-driver` reads one USB device's descriptors through
+qemu-xhci on qemu-arm-virt, and one key's press and release from a boot
+keyboard. The `sel4-usb-xhci` composition gives it the PCI
 function's BAR 0, its interrupt source, and one DMA account of four pages in one
 mapping. Its budget entry declares DMA, so the root binds the function with bus
 mastering on. The driver receives no bus, device, or function number and no IRQ
@@ -181,10 +182,10 @@ device addresses its own DMA mapping returned.
 
 | Page | Contents |
 |---|---|
-| 0 | device context base address array, event ring segment table, descriptor buffer |
-| 1 | command ring, endpoint 0 transfer ring |
+| 0 | device context base address array, event ring segment table, control transfer buffer, report buffer |
+| 1 | command ring, interrupt endpoint transfer ring, endpoint 0 transfer ring |
 | 2 | event ring segment of 64 TRBs, output device context |
-| 3 | input context |
+| 3 | input context of Address Device, then of Configure Endpoint |
 
 The driver does these steps in order:
 
@@ -196,7 +197,22 @@ The driver does these steps in order:
    comes from the port speed: 8 bytes at full speed, 64 at high speed.
 4. It reads the 18-byte device descriptor with one control transfer on
    endpoint 0.
-5. It clears Run/Stop, keeps the interrupter enable, and waits for the halt.
+5. It reads the 9-byte configuration header, then the whole configuration, at
+   most 64 bytes.
+6. It looks for a boot keyboard: an interface of class 3, subclass 1 and
+   protocol 1 with an interrupt IN endpoint. For any other device it reports no
+   boot keyboard and configures nothing.
+7. For a boot keyboard it issues Configure Endpoint for that endpoint, then
+   SET_CONFIGURATION and SET_PROTOCOL(boot).
+8. It queues one 8-byte interrupt transfer, rings the endpoint's doorbell, and
+   reports that the keyboard is ready. It reads the press, which holds one key,
+   then queues a second transfer and reads the release, which holds none.
+9. It clears Run/Stop, keeps the interrupter enable, and waits for the halt.
+
+The driver keeps one interrupt transfer queued at a time. Its event loop keeps
+only the first event that matches, so a second queued transfer could complete
+unseen. It rings the doorbell before the ready report, so the device holds no
+report when the transfer first runs.
 
 Every event arrives through the [interrupt dispatch](#interrupt-dispatch). On
 each wake the driver clears the interrupter's pending bit, drains the event
@@ -205,11 +221,13 @@ arrival. The driver exits with its DMA pages held, and the root's exit reclaim
 returns them: a running controller could otherwise write an event into a page
 the root had already reclaimed.
 
-`just usb_xhci_descriptor_check` boots one image twice. One boot attaches a
-full-speed keyboard to physical port 2, and the other a high-speed tablet to
-physical port 4. The judge compares the driver's report with QEMU's trace, the
-device's packet capture, and monitor reads of the controller after the guest
-finishes. No timeout, restart, MSI, hub, hotplug, or HID support exists. QEMU
+`just usb_hid_keyboard_check` boots one image three times: a full-speed
+keyboard on physical port 2, a high-speed tablet on physical port 4, and a
+high-speed keyboard on physical port 3. After a keyboard's ready report and
+init's teardown, the harness sends one key through the QEMU monitor. The judge
+compares the driver's reports with QEMU's trace, the device's packet capture,
+and monitor reads of the controller after the guest finishes. No timeout,
+restart, MSI, hub, hotplug, report protocol, or seat delivery exists. QEMU
 arm-virt has no IOMMU in this profile, so the composition makes no DMA
 containment claim.
 
