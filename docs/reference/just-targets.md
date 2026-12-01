@@ -217,7 +217,6 @@ For how the planes work and how to add one, read
 | `just io_link_check` | IO3 gate: a supervised userspace virtio-net driver serves LinkDevice over IO0/IO1. |
 | `just io_interrupt_wait_check` | The qemu-arm-virt root dispatches each arrival of a declared interrupt to its wait-set waiter, and acknowledges the line only for the sequence the driver acknowledges, judged against QEMU's trace of the line. |
 | `just usb_hid_keyboard_check` | A userspace xHCI driver reads the one USB device's descriptors and, for a boot keyboard, one key's press and release, under interrupts and with DMA, in two keyboard boots and a tablet boot, judged against QEMU's trace, the device's capture and monitor reads. |
-| `just usb_xhci_descriptor_check` | Alias of `usb_hid_keyboard_check`, kept because the terminal item `usb-xhci-device-descriptor` binds it. |
 | `just io_pci_binding_check` | The qemu-arm-virt root binds one declared PCI function at the window base with memory decoding only, a supervised driver maps its BAR and IRQ, and a wrong identity stops the root before any write. |
 | `just io_local_check` | The loopback listen/accept arm: duplex bytes, EOF, readiness draining, authority refusals. |
 | `just console_record_check` | Actual-source root/console contention and whole local producer operations, then twenty consecutive local QEMU boots with exclusive raw captures; [qualification boundary](../plans/console-record-qualification.md). |
