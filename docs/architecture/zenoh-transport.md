@@ -601,6 +601,30 @@ timestamp. `scripts/lib/zenoh_rmw_client_put_exam.py` judges a client-role link 
 `zenoh_rmw_router_data`, fed whole, one byte at a time and all at once. The link publishes four Puts on the chatter key,
 and the exam compares each with the bytes `scripts/lib/zenoh_wire.py` writes. The router is not in that exam.
 
+A key is `<domain>/<name>/<type>/<hash>`: the name without its leading slash, the DDS type name with a trailing underscore,
+and the type hash. `scripts/lib/zenoh_rmw_topics_exam.py` judges three rounds of four Puts, one on each topic below. Each
+payload is classic CDR little-endian: a 4-byte header and the value.
+
+| Topic | Type | Key after the domain | Payload bytes |
+| --- | --- | --- | --- |
+| `/counter` | `std_msgs/Int32` | `counter/std_msgs::msg::dds_::Int32_/<hash>` | 8 |
+| `/ratio` | `std_msgs/Float64` | `ratio/std_msgs::msg::dds_::Float64_/<hash>` | 12 |
+| `/flag` | `std_msgs/Bool` | `flag/std_msgs::msg::dds_::Bool_/<hash>` | 5 |
+| `/robot/chatter` | `std_msgs/String` | `robot/chatter/std_msgs::msg::dds_::String_/<hash>` | 16 for `typed 0`: 4, a 4-byte length and the text |
+
+A namespaced topic keeps its slashes in a data key. It writes them as `%` only in a token key. A key is at most 129 bytes, the
+first release's `MAX_KEY_BYTES`, and the exam refuses a key over it as `encode`.
+
+Each publisher numbers its own messages. The Puts on one topic carry the attachment sequence numbers 1, 2 and 3. The link
+copies the attachment the caller builds, so no library code numbers a message, and the exam judges the numbers the test passes
+in. A probe numbered every Put from one counter, and `ros2 topic echo` printed `A message was lost!!!` on each topic, because it
+saw `/counter` numbered 1, 5 and 9. The exam refuses that as a corrupted record. It judges 25 cases and refuses 85 corrupted
+records. No router runs in it.
+
+A probe with a throwaway edit of the Rust link published on these four topics through a live `rmw_zenohd`. One `ros2 topic echo`
+for each topic printed every value in order. The edit is not in the repository, and no checked-in run shows it. A payload over
+32 bytes was not probed.
+
 The live run, `zenoh_rmw_live_check`, is the first run of this link against a router. The checker starts `rmw_zenohd` and a
 `demo_nodes_cpp` node for each of two directions and runs `verification/zenoh-live` against them. The program is a host
 binary built from the library, outside the root workspace. It prints only `live` lines. The checker reads the listener's
@@ -780,7 +804,7 @@ Known limits:
 - The plain session, the plain link, the graph session and the graph link take the role. The graph link subscribes and
   receives under it, and writes no Put, token or `INTEREST`.
 - A third node, an enclave other than `/`, a domain other than 0, and a subscription or service token of the second node are
-  not judged. The link has no alias writer. The token is in the plain form, and `ros2` accepted it in the run above.
+  not judged. A type outside `std_msgs`, a payload over 32 bytes, and a payload in fragments are not judged on a topic. The link has no alias writer. The token is in the plain form, and `ros2` accepted it in the run above.
 - A router writes nothing back, so the link cannot tell a matched Put from a dropped one.
 - The live target is an operator target in `specs/targets.toml`, and CI does not run it. The router and the nodes come
   from packages `flake.nix` does not pin, which the operator names in four environment variables. The item closes only
@@ -930,6 +954,8 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   closes: 32 cases and 87 controls. No router runs, and a link with no role refuses a token; explicit, not part of `all`;
 - `just zenoh_rmw_entity_check` — a client-role link declares the node, publisher, subscription, service server and service
   client tokens of a node, withdraws one and closes: 33 cases and 99 controls. No router runs; explicit, not part of `all`;
+- `just zenoh_rmw_topics_check` — a client-role link writes three rounds of Puts on four topics of four `std_msgs` types, each
+  publisher numbering its own messages: 25 cases and 85 controls. No router runs; explicit, not part of `all`;
 - `just zenoh_rmw_nodes_check` — a client-role link declares the tokens of two nodes, one with node id 1 in the namespace
   `/robot`, withdraws one and closes: 28 cases and 92 controls. No router runs; explicit, not part of `all`;
 - `just zenoh_rmw_discover_check` — a client-role link declares the node and publisher tokens of `slime_node` through a live
