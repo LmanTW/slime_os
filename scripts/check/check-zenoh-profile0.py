@@ -4375,7 +4375,7 @@ def stack_compositions_main(controls_only: bool) -> int:
     return 0
 
 
-SERVICE_RECLAIM_RELEASE_CONTROLS = 33
+SERVICE_RECLAIM_RELEASE_CONTROLS = 38
 ANSI_ESCAPE = re.compile(r"\x1b\[[0-9;]*m")
 
 

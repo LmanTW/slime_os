@@ -542,8 +542,8 @@ zenoh_stack_compositions_check:
 
 # Judges what the root and the Zenoh service print when the holder that faulted is reclaimed. It boots `sel4-zenoh-service-fault`.
 # The root must record the victim's termination with the cause `fault`, reclaim its task once, and release its quota once. The
-# reclaim must charge as many items as the service lent the victim loans. A buffer the service creates after its own reclaim must
-# take a slot the victim's buffers held. The expectation is scripts/lib/zenoh_reclaim_release_exam.py. The recipe is in no
+# reclaim must charge as many items as loans the victim mapped, which are the two loans the service lent it. A buffer the
+# service creates after its own reclaim must take a slot the victim's buffers held. The expectation is scripts/lib/zenoh_reclaim_release_exam.py. The recipe is in no
 # aggregate. The service and the root already print these lines.
 [group('hardware')]
 zenoh_reclaim_release_check:
