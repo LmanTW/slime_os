@@ -613,7 +613,7 @@ payload is classic CDR little-endian: a 4-byte header and the value.
 | `/robot/chatter` | `std_msgs/String` | `robot/chatter/std_msgs::msg::dds_::String_/<hash>` | 16 for `typed 0`: 4, a 4-byte length and the text |
 
 A namespaced topic keeps its slashes in a data key. It writes them as `%` only in a token key. A key is at most 129 bytes, the
-first release's `MAX_KEY_BYTES`, and the exam refuses a key over it as `encode`.
+first release's `MAX_KEY_BYTES`. The link refuses a key over it as `encode`, and the exam judges the line the test prints.
 
 Each publisher numbers its own messages. The Puts on one topic carry the attachment sequence numbers 1, 2 and 3. The link
 copies the attachment the caller builds, so no library code numbers a message, and the exam judges the numbers the test passes
