@@ -1,0 +1,34 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a23064-752b-73a7-8756-68ee77a65d9e" "serial-device-v2-gate" "contracts"
+  "A stale serial-device v2 binding fails contracts_source_check"
+  "`components/proto/src/serial_device_v2.rs` is generated from `contracts/serial-device/v2`. Its generator is `scripts/generate/generate-serial-device-v2-bindings.py`, and it is not a row of `scripts/lib/zutai_bindings.py`. No recipe runs its `--check`, so a schema edit or a hand edit of the binding passes `contracts_check`. Other dedicated generators already run `--check` in `contracts_source_check`.")
+  with {
+    intent = #planned;
+    owns = {
+      "just/contracts.just";
+    };
+    nonGoals = {
+      h.nonGoal "A negative control for the generator. The shared binding generator proves its refusals with controls. This generator has none, and adding one is a separate decision." h.agentDefault;
+      h.nonGoal "A row for the binding in `scripts/lib/zutai_bindings.py`. That file grades five bound targets and the human chose a dedicated generator." h.agentDefault;
+      h.nonGoal "A row for `serial_device_v2_gen` in `docs/reference/just-targets.md`. A docs change is a process path, so it lands in its own pull request." h.agentDefault;
+    };
+    requirements = {
+      h.req "contracts-source-check-runs-the-v2-generator-check"
+        "`contracts_source_check` runs `scripts/generate/generate-serial-device-v2-bindings.py --check`. A binding that differs from the generator's output fails the recipe."
+        { "contracts_source_check"; };
+    };
+    acceptance = {
+      h.observed "contracts_source_check";
+    };
+    decisions = {
+      h.decided "the-check-joins-contracts-source-check"
+        "The generator's `--check` runs in `contracts_source_check`, beside the other dedicated generators."
+        "the recipe already runs `--check` for the stock and undeclare bindings and the syscall and runtime ABI bindings. Running this one there needs no new recipe"
+        (h.fromHuman "Add a small item and the line" "board question on #1321 finding 2, 2026-12-01, choosing a small item with the line over leaving the gap")
+        { "contracts-source-check-runs-the-v2-generator-check"; };
+    };
+  };
+
+item
