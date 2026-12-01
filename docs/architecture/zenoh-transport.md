@@ -72,8 +72,8 @@ the session spends no sequence number. A Put the link could never send, one that
 or that the session refuses for its key, attachment or size, or that arrives before the session is
 open, is refused with the class `Link::publish` gives it and is not counted, whether the slot is
 busy or not. `Link::publish` keeps refusing every publication on a busy
-slot. The link keeps one send slot, so a publication that goes through `publish_qos` and is discarded is
-lost and not queued. The `Put` still refuses the extension, and an express message is batched like any
+slot. The link keeps a window of send slots, one unless its type says otherwise, so a publication that goes through
+`publish_qos` and is discarded is lost and not queued. The `Put` still refuses the extension, and an express message is batched like any
 other: the link writes one message in each `FRAME`.
 
 A caller that wants priority to order its sends queues them in a `PriorityQueue` and lends it to
@@ -110,8 +110,28 @@ A link that is not open yet is `NotOpen`. An open link whose peer did not offer 
 link does not send the publication on the reliable default lane instead. A Put too large for one `FRAME` is
 refused whole, and no best-effort fragment is written, because it would need a run and fragment numbers of its own.
 A link that reassembles, built from a heap configuration, refuses it as `needs-fragments`, as `Link::publish` does.
-A fixed link refuses it as `over-bound`, and the exam pins the first. `publish_best_effort` writes into the one
-send slot and has no queue.
+A fixed link refuses it as `over-bound`, and the exam pins the first. `publish_best_effort` writes into the send
+window and has no queue.
+
+The link holds up to `W` framed batches for send. `W` is a defaulted const generic of `LinkOf`, so `Link` and every
+configuration of `zenoh-link-limits/v1` keep `W = 1`, the one send slot, and write the bytes they write without it.
+A frame occupies a slot from the moment the link frames it until the stream has taken its last byte, and each frame
+frees its own slot, so frames leave in the order they were framed and a frame holds its sequence number from the
+moment it is built. A window of 0 is refused as an invalid configuration. `Link::send_free` reads the free slots.
+
+The send slot is busy when the window is full. At a full window `publish_qos` and `publish_best_effort` follow the
+congestion control of the publication, as they do for one slot: a Block publication is refused as `SendBusy`, and any
+other is discarded and counted, and spends no number. `publish`, `drain` and `close` return `SendBusy` for every
+publication, as they do with one slot busy. `drain` leaves its publication in the `PriorityQueue` and `close` leaves
+the link open. The control batches, an `INIT`, an `OPEN`, a `CLOSE`, a keep-alive and a reply to the peer, share the
+window and keep the refusals they have: a control call that finds the window full is refused or skipped, the link
+remembers nothing about it, and the owner pumps until a slot frees. The link reserves no slot for them.
+
+The window counts what the stream took. It is back-pressure from the stream and not a credit from the peer. Zenoh
+1.0.0 has no acknowledgement for a reliable `FRAME`, so a frame leaves the window when the stream has taken its bytes,
+which is before the peer read them, and the link reads no peer message as credit and writes none. A peer that reads
+slowly is not slowed by the window. A configuration of `zenoh-link-limits/v1` cannot declare a window above 1, which
+needs a new version of that contract. [The decision record](../decisions/zenoh-send-window.md) gives the reasons.
 
 Bounds are enforced before any byte is taken. The first release's are the demo
 contract's: a 512-byte batch, 129-byte key expression, 33-byte attachment, 12-byte
@@ -190,8 +210,9 @@ trailing byte is `trailing-bytes`. The peer expires a link on the lease announce
 so that lease sets the send cadence; the lease the peer announced bounds the silence
 tolerated from it. A link quiet for longer than the peer's lease is
 closed by `tick` with the expiry reason. The demo exchanges its samples well inside
-the 2 s lease. A link whose send slot is occupied runs only the expiry half
-(`tick_lease`), so a keep-alive never collides with a batch waiting there.
+the 2 s lease. A link whose send window is full runs only the expiry half
+(`tick_lease`), so a keep-alive is never framed behind a full window. With a free slot it is framed behind the
+batches waiting.
 
 A refused call leaves the session unchanged. The only transitions into
 `Closed` are a received `CLOSE`, a local `close()` and lease expiry; a caller
@@ -916,6 +937,13 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   `OPEN` number, 2 counts of discarded publications, and 4 refusals by name and class (a busy Block publication, a
   link without lanes, a closed link and, on a link that reassembles, a Put that needs fragments). The judge refuses
   59 corrupted records;
+- `just zenoh_send_window_check` — a link with a window of 1 and one with a window of 2, over a scripted stream that
+  takes at most the bytes it is given. Four frames, each read from the stream's own log and compared with the host
+  reference `scripts/lib/zenoh_wire.py` byte for byte, and the order the stream took them, 9000, 9001 and 9002, with
+  the frame after two discards carrying the next number. Eight counts: a discard at a window of 1, a discard and a
+  refused Block publication at a window of 2, the queue held after a refused `drain`, the link open after a refused
+  `close`, and the free slots after 10 bytes of the first frame, after exactly the first frame and after both. Four
+  refusals by name and class. The judge refuses 67 corrupted records;
 - `just zenoh_queries_check` — the 14 batches two stock eclipse-zenoh 1.0.0 peers sent, one answering a query and one
   asking it, replayed into sessions of ours, with the host reference `scripts/lib/zenoh_queries_exam.py`
   reproducing the queryable declaration, request, both responses, final response and undeclaration byte for byte,

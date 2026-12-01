@@ -1,7 +1,7 @@
 # Zenoh Profile 0 bounding the frames a link holds for send
 
 **Status:** Proposed
-**Related work items:** none yet. The planning PR that lands the item and its exam follows this record.
+**Related work items:** `01a22cb2-71a1-75bf-9130-d49edbbeff8f` (this decision's exam and implementation).
 The sends this window bounds belong to the items `zenoh-qos-priorities` and `zenoh-qos-best-effort`.
 [A shared Zenoh service component](zenoh-service.md) rejected reliable delivery with credits.
 
