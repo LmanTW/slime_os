@@ -154,6 +154,7 @@ import zenoh_rmw_nodes_exam
 import zenoh_rmw_topics_exam
 import zenoh_rmw_live_exam
 import zenoh_rmw_discover_exam
+import zenoh_rmw_parity_live_exam
 import zenoh_rmw_router
 import zenoh_rmw_router_data
 import zenoh_rmw_router_link_exam
@@ -2870,6 +2871,128 @@ def rmw_discover_main(controls_only: bool) -> int:
     return 0
 
 
+PARITY_LIVE_TOKENS = 6
+PARITY_LIVE_COMMANDS = (("topic", "/chatter"), ("topic", "/robot/chatter"), ("node", "/slime_node"), ("node", "/robot/other_node"))
+
+
+def parity_live_command(ros2: str, environment: dict[str, str], arguments: list[str]) -> str:
+    """The stdout of one `ros2` command."""
+    # No daemon: one could keep a graph the router lost, and `ros2` starts one that outlives this checker.
+    done = subprocess.run([ros2, *arguments, "--no-daemon"], capture_output=True, text=True, env=environment, timeout=40)
+    if done.returncode != 0:
+        _sys.stderr.write((done.stdout + done.stderr)[-2000:])
+        fail(f"rmw-parity-live: `ros2 {' '.join(arguments)}` exited {done.returncode}")
+    return done.stdout
+
+
+def parity_live_listings(ros2: str, environment: dict[str, str], when: str) -> list[str]:
+    exam = zenoh_rmw_parity_live_exam
+    out = []
+    for kind in ("node", "topic"):
+        text = parity_live_command(ros2, environment, [kind, "list"])
+        out.append(f"ros {kind}s {when} " + exam.names([line.strip() for line in text.splitlines() if line.strip().startswith("/")]))
+    return out
+
+
+def parity_live_details(ros2: str, environment: dict[str, str]) -> list[str]:
+    exam = zenoh_rmw_parity_live_exam
+    out = []
+    for kind, name in PARITY_LIVE_COMMANDS:
+        if kind == "topic":
+            out.append(exam.read_topic_info(parity_live_command(ros2, environment, ["topic", "info", name, "-v"]), name))
+        else:
+            out.append(exam.read_node_info(parity_live_command(ros2, environment, ["node", "info", name]), name))
+    return out
+
+
+def run_rmw_parity_live() -> list[str]:
+    missing = [name for name in DISCOVER_ENVIRONMENT if not _os.environ.get(name)]
+    if missing:
+        fail(f"rmw-parity-live: the operator's environment names no {', '.join(missing)}; a live run needs a router and ros2")
+    ros = _os.environ["SLIME_ROS_ENV"]
+    target_dir = ROOT / "build" / "zenoh-live" / "target"
+    environment = {**_os.environ, "AMENT_PREFIX_PATH": ros, "LD_LIBRARY_PATH": f"{ros}/lib", "RMW_IMPLEMENTATION": "rmw_zenoh_cpp", "ROS_DOMAIN_ID": "0"}
+    host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True)
+    target = next(line.split(": ", 1)[1] for line in host.stdout.splitlines() if line.startswith("host: "))
+    build = ["cargo", "build", "--release", "--target", target, "--manifest-path", str(LIVE_CRATE / "Cargo.toml")]
+    if subprocess.run(build, cwd=ROOT, env={**_os.environ, "CARGO_TARGET_DIR": str(target_dir)}).returncode != 0:
+        fail("rmw-parity-live: the live program did not build")
+    program = target_dir / target / "release" / "zenoh-live"
+    ros2 = f"{ros}/bin/ros2"
+    pids: list[int] = []
+    lines: list[str] = []
+    try:
+        live_start([environment["SLIME_RMW_ZENOHD"]], environment, pids, subprocess.DEVNULL)
+        _time.sleep(LIVE_SETTLE_S)
+        process = subprocess.Popen([str(program), "entities"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=environment, start_new_session=True)
+        pids.append(process.pid)
+        declared = 0
+        deadline = _time.monotonic() + LIVE_PROGRAM_S
+        pending = b""
+        descriptor = process.stdout.fileno()
+        # The pipe is read on its descriptor and split here. A buffered reader could hold a line `select` cannot see.
+        while declared < PARITY_LIVE_TOKENS:
+            while b"\n" not in pending:
+                if not select.select([descriptor], [], [], max(0.0, deadline - _time.monotonic()))[0]:
+                    fail(f"rmw-parity-live: the live program declared {declared} of {PARITY_LIVE_TOKENS} tokens in {LIVE_PROGRAM_S} s")
+                chunk = _os.read(descriptor, 4096)
+                if not chunk:
+                    fail("rmw-parity-live: the live program ended before it declared every token")
+                pending += chunk
+            raw, pending = pending.split(b"\n", 1)
+            line = raw.decode("utf-8", errors="replace")
+            if line.startswith(LIVE_PREFIX):
+                text = line.removeprefix(LIVE_PREFIX)
+                if not text.startswith("live "):
+                    fail(f"rmw-parity-live: the program printed a line that is not a `live` line: {text!r}")
+                lines.append(text)
+                declared += text.startswith("live token-declared ")
+        _time.sleep(LIVE_SETTLE_S)
+        lines += parity_live_listings(ros2, environment, "held")
+        lines += parity_live_details(ros2, environment)
+        process.stdin.write(b"close\n")
+        process.stdin.flush()
+        rest, _ = process.communicate(timeout=LIVE_PROGRAM_S)
+        lines += live_program_lines(pending.decode("utf-8", errors="replace") + rest.decode("utf-8", errors="replace"))
+        if process.returncode != 0:
+            fail(f"rmw-parity-live: the live program exited {process.returncode}")
+        _time.sleep(LIVE_SETTLE_S)
+        lines += parity_live_listings(ros2, environment, "closed")
+    except subprocess.TimeoutExpired:
+        fail("rmw-parity-live: a command did not finish in time")
+    finally:
+        live_stop(pids)
+    return lines
+
+
+def rmw_parity_live_main(controls_only: bool) -> int:
+    exam = zenoh_rmw_parity_live_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+    except exam.ParityLiveExamError as error:
+        fail(str(error))
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-parity-live: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"rmw-parity-live: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-parity-live: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 rmw-parity-live judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, _ = exam.judge(run_rmw_parity_live())
+    except exam.ParityLiveExamError as error:
+        fail(str(error))
+    if cases != exam.PINNED_CASES:
+        fail(f"rmw-parity-live: {cases} cases, the item fixes {exam.PINNED_CASES}")
+    print(f"[zenoh-profile0] slice=rmw-parity-live cases={cases} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 rmw-parity-live check: ros2 listed two nodes, a subscription, a service server and client and a namespaced publisher from the tokens a client-role link wrote, and lost them on close")
+    return 0
+
+
 def rmw_live_main(controls_only: bool) -> int:
     exam = zenoh_rmw_live_exam
     try:
@@ -4924,7 +5047,7 @@ def lost_holder_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -4967,6 +5090,8 @@ def main() -> int:
         return rmw_live_main(arguments.controls_only)
     if arguments.slice == "rmw-discover":
         return rmw_discover_main(arguments.controls_only)
+    if arguments.slice == "rmw-parity-live":
+        return rmw_parity_live_main(arguments.controls_only)
     if arguments.slice == "rmw-data":
         return rmw_data_main(arguments.controls_only)
     if arguments.slice == "rmw-graph":
