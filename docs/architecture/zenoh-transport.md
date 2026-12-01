@@ -420,6 +420,18 @@ attaches and writes through a null pointer. The supervisor reads the fault, and 
 four, the peer received each once, and `beta` was refused once. Every survivor exited with status 0. The supervisor's line came
 before the service's line in each boot, and the judge requires that order. `just zenoh_service_fault_check` judges it.
 
+The root and the service print what they release when `victim` is reclaimed. The root records the termination of the task
+with the cause `fault`. It prints `holder reclaimed task=<n> charges=2 actions=2` once and `quota released` once. The charge is the
+victim's own two mappings, of the loans the service lent it for its ring and its data page. The root charges a loan to its lender, so
+the service's loans are not in that count. The service made two buffers for the victim, and after its own reclaim line it made the
+buffers of `alpha` in the same two slots. That reuse shows the service freed the victim's ring and data page. The service's revoke
+of the victim's loans is refused with the class `absent`. No root line names those loans, so the cause is not shown.
+`just zenoh_reclaim_release_check` judges these lines. It reads each task from the root's `quota` line. It matches a buffer to its
+loan by order, because the root numbers buffers and loans from two counters. In two boots the lines were identical in order, and
+the recipe passed on two later heads. The judge does not show that the root freed the memory behind the buffers or that it
+removed the service's own loans. It does not read the root's memory census,
+because no line states what the census counts.
+
 What is shown on the host only: a host test of the server half runs a second server, core and link after the first run ended.
 It also sends 28 malformed requests and stalls the link. A second run repeats the first. A malformed request changes no ring,
 session or stream byte. A publication that the stream does not take is answered `link-closed`. A stream that takes one byte in
@@ -433,8 +445,8 @@ server and the arrays of `main`.
 
 What is not shown: a second boot, a boot with more than four holders, a malformed request from a holder component, or a stalled
 link under QEMU. No boot has a holder that faults during an exchange, because the supervisor spawns `alpha` after it has read the
-fault. No boot has a fault of another kind than a null write. The release of a reclaimed holder's
-loans, ring and data page is not graded. The stack depth on seL4 is measured in one run of each of three compositions, with
+fault. No boot has a fault of another kind than a null write. The release of the memory behind a reclaimed holder's
+buffers is not graded. The stack depth on seL4 is measured in one run of each of three compositions, with
 four samples each. A fault during an exchange, a stalled link or more rows can need more. A run that overflows the stack prints no line. The host test
 does not cover the network attachment, `holders::serve` or `holders::drive`. The seL4 line counts them, in those runs.
 
