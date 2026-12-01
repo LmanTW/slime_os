@@ -536,6 +536,16 @@ pub fn decode_graph_batch<'a>(
     batch: &'a [u8],
     bounds: &Bounds,
 ) -> Result<GraphMessage<'a>, Refusal> {
+    decode_graph_batch_as(batch, bounds, false)
+}
+
+/// As [`decode_graph_batch`], for a session that has the client role when `client` is true: its handshake takes the
+/// INIT_ACK of a router and no other. A FRAME is read the same way either way.
+fn decode_graph_batch_as<'a>(
+    batch: &'a [u8],
+    bounds: &Bounds,
+    client: bool,
+) -> Result<GraphMessage<'a>, Refusal> {
     if batch.is_empty() {
         return Err(Refusal::EmptyBatch);
     }
@@ -547,7 +557,7 @@ pub fn decode_graph_batch<'a>(
     if header & ID_MASK == ID_FRAME {
         return graph_frame(reader, header, bounds);
     }
-    decode_batch_in(batch, bounds, true, false, false, false).map(GraphMessage::Plain)
+    decode_batch_in(batch, bounds, true, false, client, false).map(GraphMessage::Plain)
 }
 
 /// Why a graph session refuses a call. Every error leaves the session unchanged.
@@ -777,6 +787,20 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
         })
     }
 
+    /// The same session with the client role: its INIT_SYN carries `whatami` 2, and it takes an INIT_ACK of `whatami` 0
+    /// and refuses any other. Only a connector that has written nothing takes the role, as in the plain session.
+    pub fn with_client_role(self) -> Result<Self, SessionError> {
+        Ok(Self {
+            inner: self.inner.with_client_role()?,
+            ..self
+        })
+    }
+
+    /// Whether this session has the client role.
+    pub const fn is_client(&self) -> bool {
+        self.inner.is_client()
+    }
+
     pub const fn state(&self) -> State {
         self.inner.state()
     }
@@ -932,7 +956,7 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
         if self.inner.state() == State::Closed {
             return Err(SessionError::Closed.into());
         }
-        match decode_graph_batch(batch, &self.params.bounds)? {
+        match decode_graph_batch_as(batch, &self.params.bounds, self.inner.is_client())? {
             GraphMessage::Frame(frame) => self.on_frame(&frame, now_ms, out, visit, samples),
             GraphMessage::Plain(message) => {
                 let outcome = self.inner.on_message(message, now_ms, out)?;
