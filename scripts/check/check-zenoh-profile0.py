@@ -138,6 +138,7 @@ import devloop_observations
 import zenoh_congestion_exam
 import zenoh_exchange
 import zenoh_best_effort_exam
+import zenoh_send_window_exam
 import zenoh_priorities_exam
 import zenoh_rmw_exam
 import zenoh_rmw_graph_exam
@@ -3631,6 +3632,43 @@ def best_effort_main(controls_only: bool) -> int:
     return 0
 
 
+SEND_WINDOW_FILTER = "zenoh_send_window::"
+# The exam's own Rust test, by name: a filter that matches nothing passes silently.
+SEND_WINDOW_TESTS = ("zenoh_send_window::the_send_window_exam",)
+
+
+def run_send_window() -> list[str]:
+    stdout, output = cargo_tests((SEND_WINDOW_FILTER,), {**_os.environ})
+    missing = [name for name in SEND_WINDOW_TESTS if name not in tests_passed(output)]
+    if missing:
+        fail(f"send-window: the exam's tests did not run and pass ({len(missing)} of {len(SEND_WINDOW_TESTS)}): {', '.join(missing)}")
+    return exam_lines(stdout)
+
+
+def send_window_main(controls_only: bool) -> int:
+    neighbour_controls(subscribers=False)
+    try:
+        refused_controls = zenoh_send_window_exam.all_controls()
+        positive, refusals = zenoh_send_window_exam.judge(zenoh_send_window_exam.good_lines())
+    except zenoh_send_window_exam.SendWindowError as error:
+        fail(str(error))
+    if positive + refusals != zenoh_send_window_exam.PINNED_CASES:
+        fail(f"send-window: an honest transcript is {positive + refusals} cases, the checker pins {zenoh_send_window_exam.PINNED_CASES}")
+    if refused_controls != zenoh_send_window_exam.PINNED_CONTROLS:
+        fail(f"send-window: {refused_controls} controls, the checker pins {zenoh_send_window_exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 send-window judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = zenoh_send_window_exam.judge(run_send_window())
+    except zenoh_send_window_exam.SendWindowError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=send-window cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 send-window check: a link holds up to W framed batches for send, and frees a slot when the stream took its last byte")
+    return 0
+
+
 def grants_main(controls_only: bool) -> int:
     try:
         refused_controls = zenoh_grants_exam.all_controls()
@@ -4848,7 +4886,7 @@ def lost_holder_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "stack-compositions", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "stack-compositions", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -4915,6 +4953,8 @@ def main() -> int:
         return congestion_main(arguments.controls_only)
     if arguments.slice == "best-effort":
         return best_effort_main(arguments.controls_only)
+    if arguments.slice == "send-window":
+        return send_window_main(arguments.controls_only)
     if arguments.slice == "priorities":
         return priorities_main(arguments.controls_only)
     if arguments.slice == "grants":

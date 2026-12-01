@@ -334,6 +334,17 @@ zenoh_priorities_check:
 zenoh_best_effort_check:
     python3 scripts/check/check-zenoh-profile0.py --slice best-effort
 
+# Judges the send window. A link holds up to W framed batches for send, where W is a const generic of the link type that
+# defaults to 1, the one send slot of today. A frame occupies a slot from the moment the link frames it until the stream
+# has taken its last byte, and frames leave in the order they were framed. With the window full, publish_qos discards a
+# Drop publication and counts it and refuses a Block one, and publish, drain and close keep returning send-busy. The
+# window counts back-pressure from the stream and reads no peer message as credit. The frames are the bytes a scripted
+# stream took, and scripts/lib/zenoh_wire.py is the host reference; the expectation is
+# scripts/lib/zenoh_send_window_exam.py. Nothing here needs a registry. The recipe fails until the Rust test lands.
+[group('hardware')]
+zenoh_send_window_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice send-window
+
 # Judges what the Zenoh service may do for each holder. The decoder of
 # contracts/zenoh-service-grants/v1 takes the declarations it must take and refuses the ones it must
 # refuse. Each limit is held on both sides of its bound. Each check is removed in turn, and the
