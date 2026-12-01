@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a22d1c-7aea-7045-b543-9b5297fd0333" "zenoh-parity-to
   "A client-role link writes Puts on several topics of several types, and each publisher numbers its own messages"
   "The client-role link's Put exam judges four Puts on one topic, `/chatter`, of the type `std_msgs/String`. A ROS node publishes on many topics, and a topic's key is `<domain>/<name>/<type>/<hash>`. A live probe with this link published on four topics of four types, and one `ros2 topic echo` for each printed every value in order. The probe numbered every Put from one counter, and `ros2` reported the other topics' Puts as lost messages.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";
