@@ -1,0 +1,151 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a231fe-327f-7853-9e5a-a9f5f4acc501" "usb-mass-storage-read" "planes-mechanism"
+  "The xHCI driver reads one USB mass storage device on qemu-arm-virt"
+  "The xHCI driver addresses one device, reads its descriptors, and reads a boot keyboard. For any other device it configures nothing, so no component reads a block from a USB device. H3's storage path starts with one bulk-only stick that the driver reads.")
+  with {
+    intent = #planned;
+    depends = { "01a22c99-9452-75ca-8d41-65493a468a27"; };
+    owns = {
+      "components/services/xhci-driver/**";
+      "contracts/component-spec/v1/components/xhci-driver.zti";
+      "contracts/system-spec/v1/systems/sel4-usb-xhci.zti";
+    };
+    nonGoals = {
+      h.nonGoal "A block service, a Zutai block contract, and any component other than the driver that receives a block. The decision read-in-the-driver gives the reason." h.agentDefault;
+      h.nonGoal "Writes, more than one logical unit, GET MAX LUN, the USB Attached SCSI protocol, and command sets other than SCSI transparent." h.agentDefault;
+      h.nonGoal "Recovery from a stalled endpoint, a phase error, or a failed command status, and the bulk-only mass storage reset. The driver fails on each." h.agentDefault;
+      h.nonGoal "Block sizes other than 512 bytes, and READ CAPACITY(16) for a device above 2^32 blocks." h.agentDefault;
+      h.nonGoal "A partition table or a file system on the stick." h.agentDefault;
+      h.nonGoal "Hubs, more than one device, hotplug and disconnect. Each boot attaches one stick to one root port before the guest starts." h.agentDefault;
+      h.nonGoal "Refusal of malformed descriptors, wrappers or SCSI data. QEMU's device model returns well-formed ones." h.agentDefault;
+      h.nonGoal "Command or transfer timeouts, MSI and MSI-X, and a controller restart." h.agentDefault;
+      h.nonGoal "A change to `slime-root`, the `sel4-usb-xhci` composition or its DMA budget. The driver places the two bulk rings, the wrappers and one block in its four DMA pages." h.agentDefault;
+      h.nonGoal "Monitor reads of the controller's registers after the boot. `usb_hid_keyboard_check` judges the registers the descriptor stage programs, and this item adds no register write." h.agentDefault;
+      h.nonGoal "Moving `scripts/check/check-usb-xhci-descriptor.py` onto `scripts/lib/usbmon_capture.py`. That checker grades usb-hid-boot-keyboard, so the move is a separate decision." h.agentDefault;
+      h.nonGoal "The update of `docs/architecture/io-substrate.md` and a row in `docs/reference/just-targets.md`. The devloop judge gives `docs/` the process class, so a documentation PR after the implementation carries both." h.agentDefault;
+      h.nonGoal "PCI, xHCI or USB storage on x86 q35, riscv-virt or the Framework." h.agentDefault;
+      h.nonGoal "An observation of the transfer-level wait that the decision one-transfer-at-a-time states. A driver that queues the data stage and the status wrapper before one doorbell leaves the same capture and trace." (h.fromHuman "接受：加 nonGoal (Recommended)" "Claude Code session 5b30bbd6-60a5-4ae0-bfe5-9ea4d2c9d913, 2026-12-02, accepting the planning review's finding that the exam does not observe the wait of one-transfer-at-a-time");
+      h.nonGoal "QEMU 11.0.1's capture keeps at most 256 bytes of a transfer's data. The exam compares the rest of each block with the disk image through the driver's report and the trace's disk reads." h.agentDefault;
+      h.nonGoal "The pinned descriptors, INQUIRY data, sense data, trace event names and formats, and the GIC's IRQ numbering are those of QEMU 11.0.1. A change of the QEMU pin needs a planning PR that checks them again." h.agentDefault;
+      h.nonGoal "The exam reads no endpoint context, so it does not judge the bulk endpoints' packet size or burst. A completed transfer shows that QEMU accepted each endpoint." h.agentDefault;
+      h.nonGoal "The digest of this target is coarse, and its QEMU arguments sit in the checker, not in a `system-test-run` record." h.agentDefault;
+    };
+    invariants = {
+      h.invariant "driver-holds-only-its-own-bus-addresses"
+        "The driver writes into controller registers, rings and contexts only the device addresses its own DMA mapping returned. It receives no bus, device or function number and no IRQ number."
+        h.agentDefault;
+      h.invariant "usb-semantics-stay-in-userspace"
+        "The root parses no xHCI register, ring, context, USB descriptor, bulk-only wrapper or SCSI data. Every such structure lives in the driver."
+        h.agentDefault;
+    };
+    requirements = {
+      h.req "descriptor-stage-holds"
+        "In each of two boots, the root binds the function with bus mastering. The driver resets and runs the controller once, resets the stick's port alone, enables one slot and addresses the stick. It reads the device descriptor first, and the bytes equal the capture and the pinned model."
+        { "usb_mass_storage_check"; };
+      h.req "finds-the-stick-at-its-speed"
+        "The driver reports one connected port at the speed QEMU attached the stick: SuperSpeed on xHCI port 3 with eight ports, and high speed on xHCI port 2 with four ports."
+        { "usb_mass_storage_check"; };
+      h.req "reads-the-configuration"
+        "The driver reads the 9-byte configuration header, then the whole configuration. The capture holds both requests and their successful completions, and the bytes equal the driver's report and the pinned model."
+        { "usb_mass_storage_check"; };
+      h.req "configures-both-bulk-endpoints"
+        "For an interface of class 8, subclass 6 and protocol 0x50, the driver issues one Configure Endpoint. QEMU's trace records it once after Address Device, and it enables device context indexes 3 and 4 alone. The capture holds SET_CONFIGURATION(1) after the configuration read and before any bulk record."
+        { "usb_mass_storage_check"; };
+      h.req "reports-no-keyboard-stage"
+        "The driver reports the mass storage interface, its endpoints 0x81 and 0x02 and the model's bulk packet size: 1024 at SuperSpeed, 512 at high speed. It reports no boot keyboard line."
+        { "usb_mass_storage_check"; };
+      h.req "sends-seven-commands"
+        "The driver sends seven commands through the bulk-only transport, one at a time. They are INQUIRY, TEST UNIT READY, REQUEST SENSE, TEST UNIT READY, READ CAPACITY(10), and READ(10) of block 0 and of the last block."
+        { "usb_mass_storage_check"; };
+      h.req "wrappers-match-the-capture"
+        "Every bulk record in the capture belongs to one command, in order. Each command block wrapper holds signature, tag 1 to 7, length, direction, LUN 0 and the command. Each status wrapper holds its tag, residue 0 and the expected status."
+        { "usb_mass_storage_check"; };
+      h.req "unit-attention-is-read"
+        "The first TEST UNIT READY completes with CHECK CONDITION in the trace and status 1 in the capture. The REQUEST SENSE data reports key 6, code 0x29, qualifier 0, and the driver reports the same values."
+        { "usb_mass_storage_check"; };
+      h.req "reads-identity-and-capacity"
+        "The INQUIRY data equals the pinned QEMU disk identity in the capture and in the driver's report. The capacity equals the boot's disk: last block 2047 at SuperSpeed, 776 at high speed, of 512 bytes."
+        { "usb_mass_storage_check"; };
+      h.req "reads-first-and-last-block"
+        "QEMU's trace records two disk reads, of block 0 and of the last block, one block each. The driver reports both blocks in four lines of 128 bytes each, and every byte equals the disk image. The capture's kept bytes also equal it."
+        { "usb_mass_storage_check"; };
+      h.req "events-arrive-by-interrupt"
+        "While the controller runs, QEMU's GIC trace shows the function's INTA line raised, taken by the CPU, then lowered. The driver reports at least one interrupt."
+        { "usb_mass_storage_check"; };
+      h.req "halts-and-is-reclaimed"
+        "QEMU's trace records one stop after the last command, and no failed transfer. The driver holds its DMA within its four-page budget when it exits. The exit reclaim leaves no charge, and no component faults."
+        { "usb_mass_storage_check"; };
+      h.req "only-the-driver-holds-hardware"
+        "The derived manifest grants one device, one MMIO region, one interrupt source and one DMA account, all to the driver. Its budget declares function 00:03.0, 1b36:000d, one 16 KiB BAR, one interrupt and four DMA pages."
+        { "usb_mass_storage_check"; };
+      h.req "keyboard-exam-unchanged"
+        "The keyboard, tablet and high-speed keyboard boots of the HID exam still pass with the changed driver."
+        { "usb_hid_keyboard_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 302 inputs: 10 corrupted manifests and, in each of the two boots, 146 corrupted serial transcripts, traces, device captures and disk images."
+        { "usb_mass_storage_check"; };
+    };
+    acceptance = {
+      h.observedWhere "usb_mass_storage_check" {
+        h.count "casesObserved" 248;
+        h.count "negativeControlsRefused" 302;
+      };
+      h.observed "usb_hid_keyboard_check";
+    };
+    decisions = {
+      h.decided "read-in-the-driver"
+        "This item stops at a read-only bulk-only SCSI read inside the driver: identity, capacity, and the first and last blocks. A block service and its contract follow in a later item."
+        "the read proves two bulk endpoints, the bulk-only transport and SCSI data without a new service contract"
+        (h.fromHuman "唯讀 BOT/SCSI (Recommended)" "Claude Code session 5b30bbd6-60a5-4ae0-bfe5-9ea4d2c9d913, 2026-12-01, choosing a read-only bulk-only SCSI read in the driver over also serving blocks through a Zutai block contract")
+        { "sends-seven-commands"; "reads-first-and-last-block"; };
+      h.decided "new-checker"
+        "The exam is a new checker, `scripts/check/check-usb-mass-storage.py`, bound by a new target `usb_mass_storage_check`. The HID exam stays unchanged."
+        "the bulk-only transport is a distinct protocol on a distinct record, and a new checker leaves usb-hid-boot-keyboard's grader and promise unchanged"
+        (h.fromHuman "新的 checker (Recommended)" "Claude Code session 5b30bbd6-60a5-4ae0-bfe5-9ea4d2c9d913, 2026-12-01, choosing a new checker and target over extending check-usb-xhci-descriptor.py and superseding usb-hid-boot-keyboard")
+        { "keyboard-exam-unchanged"; "controls-are-refused"; };
+      h.decided "superspeed-and-high-speed"
+        "One image boots twice. The SuperSpeed boot attaches the stick to physical port 3 of a controller with four USB3 ports. The high-speed boot attaches it to physical port 2 of a controller without USB3 ports."
+        "qemu-xhci attaches `usb-storage` at SuperSpeed whenever a USB3 port exists, and two speeds, ports and packet sizes defeat a driver that prints constants"
+        (h.fromHuman "SS 與 HS 各一次 (Recommended)" "Claude Code session 5b30bbd6-60a5-4ae0-bfe5-9ea4d2c9d913, 2026-12-01, choosing one SuperSpeed and one high-speed boot over high speed alone")
+        { "finds-the-stick-at-its-speed"; "reports-no-keyboard-stage"; };
+      h.decided "qemu-records-are-the-judge"
+        "The exam judges the driver against QEMU's `usb_xhci_*`, `usb_msd_*`, `scsi_disk_*` and GIC trace events, the device's `pcap=` capture, and the disk image the checker writes."
+        "a driver can print a block it never read. QEMU writes the trace and the capture from the controller, the device model and the disk"
+        h.agentDefault
+        { "configures-both-bulk-endpoints"; "sends-seven-commands"; "wrappers-match-the-capture"; "reads-first-and-last-block"; };
+      h.decided "two-disk-sizes"
+        "The SuperSpeed disk holds 2048 blocks and the high-speed disk 777. Each block starts with its LBA, and the rest derives from SHA-256 of the boot's name, the LBA and a counter."
+        "a driver that prints a constant capacity or block fails one boot, and no two blocks of either disk are equal"
+        h.agentDefault
+        { "reads-identity-and-capacity"; "reads-first-and-last-block"; };
+      h.decided "unit-attention-then-ready"
+        "After INQUIRY, the driver sends TEST UNIT READY. On a failed status it reads the sense data once and sends TEST UNIT READY again."
+        "QEMU 11.0.1's scsi-disk reports a power-on unit attention to the first command other than INQUIRY. One read of the sense data clears it in every boot the draft ran"
+        h.agentDefault
+        { "unit-attention-is-read"; "sends-seven-commands"; };
+      h.decided "one-transfer-at-a-time"
+        "The driver queues one bulk transfer at a time and waits for its event before the next: the wrapper, the data stage, then the status wrapper."
+        "the event loop keeps only the first event that matches, so a second queued transfer could complete unseen"
+        h.agentDefault
+        { "sends-seven-commands"; };
+      h.decided "block-lines"
+        "The driver reports each 512-byte block in four lines of 128 bytes, with the LBA and the offset."
+        "a console record holds at most 1024 bytes, so one line cannot hold a block in hex"
+        h.agentDefault
+        { "reads-first-and-last-block"; };
+      h.decided "capture-reader-in-a-library"
+        "The usbmon capture reader of this exam lives in `scripts/lib/usbmon_capture.py`, and it reads bulk records."
+        "the verification-checkers rule moves repeated QEMU handling into libraries, and the HID exam reads the same format"
+        h.agentDefault
+        { "wrappers-match-the-capture"; };
+      h.decided "exam-outside-the-plane-inventory"
+        "The checker names the closure through `MASS_STORAGE_CLOSURE`, not a top-level `CLOSURE` constant."
+        "a `CLOSURE` constant joins the devloop closure digest, as the xHCI exams found"
+        h.agentDefault
+        { "controls-are-refused"; };
+    };
+  };
+
+item
