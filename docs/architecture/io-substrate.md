@@ -169,23 +169,25 @@ and a second boot checks that the root refuses a wrong identity.
 ### xHCI driver
 
 `components/services/xhci-driver` reads one USB device's descriptors through
-qemu-xhci on qemu-arm-virt, and one key's press and release from a boot
-keyboard. The `sel4-usb-xhci` composition gives it the PCI
+qemu-xhci on qemu-arm-virt. For a boot keyboard it then reads one key's press
+and release. For a bulk-only mass storage device it reads the device's
+identity, its capacity, and its first and last blocks. The `sel4-usb-xhci`
+composition gives it the PCI
 function's BAR 0, its interrupt source, and one DMA account of four pages in one
 mapping. Its budget entry declares DMA, so the root binds the function with bus
 mastering on. The driver receives no bus, device, or function number and no IRQ
 number.
 
 Every xHCI and USB structure lives in the driver. The root parses no register,
-ring, context, or descriptor. The driver writes into the controller only the
-device addresses its own DMA mapping returned.
+ring, context, descriptor, bulk-only wrapper, or SCSI data. The driver writes
+into the controller only the device addresses its own DMA mapping returned.
 
 | Page | Contents |
 |---|---|
 | 0 | device context base address array, event ring segment table, control transfer buffer, report buffer |
-| 1 | command ring, interrupt endpoint transfer ring, endpoint 0 transfer ring |
-| 2 | event ring segment of 64 TRBs, output device context |
-| 3 | input context of Address Device, then of Configure Endpoint |
+| 1 | command ring, interrupt endpoint transfer ring, endpoint 0 transfer ring, bulk OUT and bulk IN transfer rings |
+| 2 | event ring segment of 64 TRBs, command block wrapper, command status wrapper, output device context |
+| 3 | input context of Address Device, then of Configure Endpoint; data stage buffer of 1 KiB |
 
 The driver does these steps in order:
 
@@ -194,25 +196,24 @@ The driver does these steps in order:
 2. It finds the one port whose PORTSC reports a connection, and resets that port
    alone.
 3. It issues Enable Slot, then Address Device. Endpoint 0's maximum packet size
-   comes from the port speed: 8 bytes at full speed, 64 at high speed.
+   comes from the port speed: 8 bytes at full speed, 64 at high speed, and 512
+   at SuperSpeed.
 4. It reads the 18-byte device descriptor with one control transfer on
    endpoint 0.
 5. It reads the 9-byte configuration header, then the whole configuration, at
    most 64 bytes.
-6. It looks for a boot keyboard: an interface of class 3, subclass 1 and
-   protocol 1 with an interrupt IN endpoint. For any other device it reports no
+6. It selects a stage. A boot keyboard is an interface of class 3, subclass 1
+   and protocol 1 with an interrupt IN endpoint. A mass storage device is an
+   interface of class 8, subclass 6 and protocol 0x50 with one bulk IN and one
+   bulk OUT endpoint.
+7. It runs the [boot keyboard stage](#boot-keyboard-stage) or the
+   [mass storage stage](#mass-storage-stage). For any other device it reports no
    boot keyboard and configures nothing.
-7. For a boot keyboard it issues Configure Endpoint for that endpoint, then
-   SET_CONFIGURATION and SET_PROTOCOL(boot).
-8. It queues one 8-byte interrupt transfer, rings the endpoint's doorbell, and
-   reports that the keyboard is ready. It reads the press, which holds one key,
-   then queues a second transfer and reads the release, which holds none.
-9. It clears Run/Stop, keeps the interrupter enable, and waits for the halt.
+8. It clears Run/Stop, keeps the interrupter enable, and waits for the halt.
 
-The driver keeps one interrupt transfer queued at a time. Its event loop keeps
-only the first event that matches, so a second queued transfer could complete
-unseen. It rings the doorbell before the ready report, so the device holds no
-report when the transfer first runs.
+The driver keeps at most one interrupt or bulk transfer queued at a time. Its
+event loop keeps only the first event that matches, so a second
+queued transfer could complete unseen.
 
 Every event arrives through the [interrupt dispatch](#interrupt-dispatch). On
 each wake the driver clears the interrupter's pending bit, drains the event
@@ -221,15 +222,72 @@ arrival. The driver exits with its DMA pages held, and the root's exit reclaim
 returns them: a running controller could otherwise write an event into a page
 the root had already reclaimed.
 
+QEMU arm-virt has no IOMMU in this profile, so the composition makes no DMA
+containment claim. No timeout, controller restart, MSI, hub, or hotplug exists
+in either stage.
+
+#### Boot keyboard stage
+
+1. The driver issues Configure Endpoint for the interrupt IN endpoint, then
+   SET_CONFIGURATION and SET_PROTOCOL(boot).
+2. It queues one 8-byte interrupt transfer, rings the endpoint's doorbell, and
+   reports that the keyboard is ready. It reads the press, which holds one key,
+   then queues a second transfer and reads the release, which holds none.
+
+The driver rings the doorbell before the ready report, so the device holds no
+report when the transfer first runs.
+
 `just usb_hid_keyboard_check` boots one image three times: a full-speed
 keyboard on physical port 2, a high-speed tablet on physical port 4, and a
 high-speed keyboard on physical port 3. After a keyboard's ready report and
 init's teardown, the harness sends one key through the QEMU monitor. The judge
 compares the driver's reports with QEMU's trace, the device's packet capture,
-and monitor reads of the controller after the guest finishes. No timeout,
-restart, MSI, hub, hotplug, report protocol, or seat delivery exists. QEMU
-arm-virt has no IOMMU in this profile, so the composition makes no DMA
-containment claim.
+and monitor reads of the controller after the guest finishes. No report
+protocol or seat delivery exists.
+
+#### Mass storage stage
+
+1. The driver issues one Configure Endpoint for both bulk endpoints, each on its
+   own transfer ring. At SuperSpeed each endpoint takes the burst of its
+   SuperSpeed endpoint companion.
+2. It sends SET_CONFIGURATION on endpoint 0.
+3. It sends INQUIRY for 36 bytes of identity, then TEST UNIT READY. If TEST
+   UNIT READY fails, the driver reads the sense data once with REQUEST SENSE and
+   sends TEST UNIT READY again.
+4. It sends READ CAPACITY(10) and reads the last logical block address and the
+   block length. A block length other than 512 bytes stops the driver.
+5. It sends READ(10) of block 0, then of the last block. It reports each block
+   in four lines of 128 bytes, because a console record holds at most 1024
+   bytes.
+
+Each SCSI command crosses the bulk-only transport as two or three transfers.
+The driver waits for each transfer before it queues the next:
+
+| Transfer | Endpoint | Bytes |
+|---|---|---|
+| command block wrapper | bulk OUT | 31, tag 1 for the first command, one higher for each next command |
+| data stage, if the command has one | bulk IN | at most one block |
+| command status wrapper | bulk IN | 13 |
+
+A failed transfer stops the driver with `[xhci-driver] fail:`. A status wrapper
+with a wrong signature or tag also stops it. So does a residue that differs from
+the bytes the data stage did not carry. Only the first TEST UNIT READY may
+return a failed command status. The driver sends no write, reads one logical
+unit, and has no bulk-only reset or stall recovery. No component other than
+the driver receives a block, and no block contract exists.
+
+`just usb_mass_storage_check` boots one image twice. The first boot attaches a
+SuperSpeed stick to xHCI port 3 of eight. The second attaches a high-speed
+stick to xHCI port 2 of four, on a controller with no USB3 ports. The SuperSpeed
+disk holds 2048 blocks and the high-speed disk 777. Each block starts with its
+LBA. The judge compares the driver's reports with QEMU's `usb_xhci_*`,
+`usb_msd_*`, `scsi_disk_*`, and GIC trace events, the device's packet capture,
+and the disk image the checker writes.
+QEMU's capture keeps at most 256 bytes of each transfer's data. The judge
+compares the rest of each block through the driver's report and the trace's
+disk reads. The judge does not observe the one-transfer wait. A driver that
+queues the data stage and the status wrapper before one doorbell leaves the
+same capture and trace.
 
 ### Data volumes
 
