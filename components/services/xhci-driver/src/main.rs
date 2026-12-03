@@ -3,7 +3,9 @@
 
 //! A userspace xHCI driver that addresses the one device attached to a root
 //! port, reads its device descriptor and its configuration, and, for a boot
-//! keyboard, reads one key's press and release.
+//! keyboard, reads one key's press and release. For a bulk-only mass storage
+//! device it reads the device's identity, its capacity, and its first and
+//! last blocks.
 //!
 //! The driver holds one PCI function's BAR 0, its interrupt source and one DMA
 //! account, all granted by its generation. It never learns the function's bus
@@ -23,8 +25,14 @@
 //! interrupt transfer at a time: the event loop keeps only the first event
 //! that matches, so a second queued transfer could complete unseen. It rings
 //! the endpoint's doorbell before it reports that the keyboard is ready, so the
-//! device has no report when the transfer first runs. For any other device it
-//! configures nothing.
+//! device has no report when the transfer first runs.
+//!
+//! A mass storage device is an interface of class 8, subclass 6 and protocol
+//! 0x50 with a bulk IN and a bulk OUT endpoint. The driver configures both,
+//! then sends SCSI commands one at a time: each is a command block wrapper on
+//! bulk OUT, an optional data stage and a command status wrapper on bulk IN,
+//! with one transfer queued at a time for the same reason as the keyboard's.
+//! For any other device it configures nothing.
 //!
 //! The driver stops the controller before it exits and keeps its DMA pages,
 //! which the root's exit reclaim takes: a running controller could otherwise
@@ -69,13 +77,25 @@ const COMMAND_RING: usize = PAGE;
 const INTERRUPT_RING: usize = PAGE + 0x400;
 /// Page 1: endpoint 0's transfer ring.
 const EP0_RING: usize = PAGE + 0x800;
+/// Page 1: the mass storage device's bulk OUT transfer ring.
+const BULK_OUT_RING: usize = PAGE + 0xC00;
+/// Page 1: the mass storage device's bulk IN transfer ring.
+const BULK_IN_RING: usize = PAGE + 0xD00;
 /// Page 2: the one event ring segment.
 const EVENT_RING: usize = 2 * PAGE;
 const EVENT_TRBS: usize = 64;
+/// Page 2: the command block wrapper of one bulk-only transport command.
+const CBW: usize = 2 * PAGE + 0x400;
+/// Page 2: the command status wrapper of one bulk-only transport command.
+const CSW: usize = 2 * PAGE + 0x440;
 /// Page 2: the output device context of the addressed slot.
 const OUTPUT_CONTEXT: usize = 2 * PAGE + 0x800;
 /// Page 3: the input context of Address Device, then of Configure Endpoint.
+/// At 64 bytes per context, its 33 contexts end at 0x840.
 const INPUT_CONTEXT: usize = 3 * PAGE;
+/// Page 3: the data stage buffer of one bulk-only transport command.
+const BLOCK: usize = 3 * PAGE + 0xC00;
+const BLOCK_MAX: usize = PAGE - 0xC00;
 const RING_TRBS: usize = 16;
 const TRB_BYTES: usize = 16;
 
@@ -136,6 +156,7 @@ const TRB_TRANSFER_EVENT: u32 = 32;
 const TRB_COMMAND_COMPLETION: u32 = 33;
 const TRB_PORT_STATUS_CHANGE: u32 = 34;
 const COMPLETION_SUCCESS: u32 = 1;
+const COMPLETION_SHORT_PACKET: u32 = 13;
 /// A setup or data stage's transfer direction: device-to-host.
 const DIRECTION_IN: u32 = 1 << 16;
 /// The setup stage's transfer type: no data stage, or an IN data stage.
@@ -143,11 +164,15 @@ const TRANSFER_NONE: u32 = 0;
 const TRANSFER_IN: u32 = 3 << 16;
 /// The device context index of endpoint 0.
 const CONTROL_DCI: u32 = 1;
-/// The endpoint context type of an interrupt IN endpoint.
+/// The endpoint context types of a bulk OUT, a bulk IN and an interrupt IN
+/// endpoint.
+const EP_BULK_OUT: u32 = 2;
+const EP_BULK_IN: u32 = 6;
 const EP_INTERRUPT_IN: u32 = 7;
 
 const SPEED_FULL: u32 = 1;
 const SPEED_HIGH: u32 = 3;
+const SPEED_SUPER: u32 = 4;
 /// USB 2.0 GET_DESCRIPTOR(DEVICE) for 18 bytes, device-to-host.
 const GET_DEVICE_DESCRIPTOR: [u8; 8] = [0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00];
 const DESCRIPTOR_BYTES: usize = 18;
@@ -158,10 +183,26 @@ const CONFIGURATION_HEADER: usize = 9;
 const CONFIGURATION_MAX: usize = 64;
 const DESCRIPTOR_INTERFACE: u8 = 4;
 const DESCRIPTOR_ENDPOINT: u8 = 5;
+const DESCRIPTOR_SUPERSPEED_COMPANION: u8 = 0x30;
 const CLASS_HID: u8 = 3;
 const SUBCLASS_BOOT: u8 = 1;
 const PROTOCOL_KEYBOARD: u8 = 1;
+/// Mass storage, the SCSI transparent command set, bulk-only transport.
+const CLASS_MASS_STORAGE: u8 = 8;
+const SUBCLASS_SCSI: u8 = 6;
+const PROTOCOL_BULK_ONLY: u8 = 0x50;
 const REPORT_BYTES: usize = 8;
+const CBW_SIGNATURE: u32 = 0x4342_5355;
+const CSW_SIGNATURE: u32 = 0x5342_5355;
+const CBW_BYTES: usize = 31;
+const CSW_BYTES: usize = 13;
+const INQUIRY_BYTES: usize = 36;
+const SENSE_BYTES: usize = 18;
+const CAPACITY_BYTES: usize = 8;
+/// The one block size the driver reads.
+const BLOCK_BYTES: usize = 512;
+/// The bytes of one block line: four lines hold a block within one record.
+const BLOCK_LINE_BYTES: usize = 128;
 /// Polls of a controller register before the driver gives up on it.
 const MAX_POLLS: usize = 100_000;
 /// Wakes one event may take before the driver gives up on it.
@@ -238,15 +279,16 @@ fn main(_startup_arg: u32) {
         .bytes(b"\n")
         .emit();
 
-    match boot_keyboard(configuration) {
-        Some(keyboard) => read_key(&mut xhci, slot, port, speed, &keyboard),
-        None => {
-            Line::<96>::new()
-                .bytes(b"[xhci-driver] no boot keyboard port=")
-                .decimal(u64::from(port))
-                .bytes(b"\n")
-                .emit();
-        }
+    if let Some(keyboard) = boot_keyboard(configuration) {
+        read_key(&mut xhci, slot, port, speed, &keyboard);
+    } else if let Some(storage) = mass_storage(configuration) {
+        read_storage(&mut xhci, slot, port, speed, &storage);
+    } else {
+        Line::<96>::new()
+            .bytes(b"[xhci-driver] no boot keyboard port=")
+            .decimal(u64::from(port))
+            .bytes(b"\n")
+            .emit();
     }
 
     let interrupts = xhci.halt();
@@ -263,7 +305,29 @@ fn main(_startup_arg: u32) {
 
 /// Configure the boot keyboard, then report one key's press and release.
 fn read_key(xhci: &mut Controller, slot: u8, port: u32, speed: u32, keyboard: &Keyboard) {
-    xhci.configure_endpoint(slot, port, speed, keyboard);
+    // xHCI's interval is 2^n microframes: a full-speed bInterval counts
+    // frames, a high-speed one is already the exponent plus one.
+    let interval = match speed {
+        SPEED_FULL => (u32::from(keyboard.interval).max(1) * 8)
+            .ilog2()
+            .clamp(3, 10),
+        _ => u32::from(keyboard.interval).clamp(1, 16) - 1,
+    };
+    xhci.configure_endpoints(
+        slot,
+        port,
+        speed,
+        &[EndpointSetup {
+            dci: keyboard.dci(),
+            kind: EP_INTERRUPT_IN,
+            max_packet: u32::from(keyboard.max_packet),
+            burst: 0,
+            interval,
+            ring: INTERRUPT_RING,
+            average: REPORT_BYTES as u32,
+            payload: u32::from(keyboard.max_packet),
+        }],
+    );
     xhci.control(
         slot,
         [
@@ -384,6 +448,318 @@ fn boot_keyboard(configuration: &[u8]) -> Option<Keyboard> {
     None
 }
 
+/// A bulk-only mass storage interface and its two bulk endpoints.
+struct Storage {
+    configuration: u8,
+    interface: u8,
+    bulk_in: BulkEndpoint,
+    bulk_out: BulkEndpoint,
+}
+
+#[derive(Clone, Copy)]
+struct BulkEndpoint {
+    address: u8,
+    max_packet: u16,
+    /// bMaxBurst of the endpoint's SuperSpeed companion, or 0 without one.
+    burst: u8,
+}
+
+impl BulkEndpoint {
+    /// The endpoint's device context index: twice its number, plus one for IN.
+    fn dci(&self) -> u32 {
+        2 * u32::from(self.address & 0x0F) + u32::from(self.address >> 7)
+    }
+}
+
+/// The first interface of class 8, subclass 6 and protocol 0x50 that holds a
+/// bulk IN and a bulk OUT endpoint, or `None`.
+fn mass_storage(configuration: &[u8]) -> Option<Storage> {
+    let value = configuration[5];
+    let mut at = 0;
+    let mut interface = None;
+    let mut bulk_in: Option<BulkEndpoint> = None;
+    let mut bulk_out: Option<BulkEndpoint> = None;
+    // Whether the endpoint the next SuperSpeed companion descriptor belongs
+    // to is bulk IN, bulk OUT, or no bulk endpoint.
+    let mut last_in = None;
+    while at + 2 <= configuration.len() {
+        let length = usize::from(configuration[at]);
+        if length < 2 || at + length > configuration.len() {
+            fail(b"configuration descriptor overruns");
+        }
+        let descriptor = &configuration[at..at + length];
+        match descriptor[1] {
+            DESCRIPTOR_INTERFACE if length >= 9 => {
+                if let (Some(number), Some(bulk_in), Some(bulk_out)) =
+                    (interface, bulk_in, bulk_out)
+                {
+                    return Some(Storage {
+                        configuration: value,
+                        interface: number,
+                        bulk_in,
+                        bulk_out,
+                    });
+                }
+                interface = (descriptor[5..8]
+                    == [CLASS_MASS_STORAGE, SUBCLASS_SCSI, PROTOCOL_BULK_ONLY])
+                .then_some(descriptor[2]);
+                bulk_in = None;
+                bulk_out = None;
+            }
+            DESCRIPTOR_ENDPOINT if length >= 7 && interface.is_some() => {
+                last_in = None;
+                if descriptor[3] & 0x3 == 0x2 {
+                    let endpoint = BulkEndpoint {
+                        address: descriptor[2],
+                        max_packet: u16::from_le_bytes([descriptor[4], descriptor[5]]) & 0x7FF,
+                        burst: 0,
+                    };
+                    let is_in = descriptor[2] & 0x80 != 0;
+                    let slot = if is_in { &mut bulk_in } else { &mut bulk_out };
+                    if slot.is_none() {
+                        *slot = Some(endpoint);
+                        last_in = Some(is_in);
+                    }
+                }
+            }
+            DESCRIPTOR_SUPERSPEED_COMPANION if length >= 6 && interface.is_some() => {
+                let endpoint = match last_in {
+                    Some(true) => bulk_in.as_mut(),
+                    Some(false) => bulk_out.as_mut(),
+                    None => None,
+                };
+                if let Some(endpoint) = endpoint {
+                    endpoint.burst = descriptor[2];
+                }
+            }
+            _ => {}
+        }
+        at += length;
+    }
+    match (interface, bulk_in, bulk_out) {
+        (Some(number), Some(bulk_in), Some(bulk_out)) => Some(Storage {
+            configuration: value,
+            interface: number,
+            bulk_in,
+            bulk_out,
+        }),
+        _ => None,
+    }
+}
+
+/// Configure both bulk endpoints and the configuration, then read the
+/// device's identity, its capacity, and its first and last blocks through
+/// SCSI commands carried by the bulk-only transport.
+fn read_storage(xhci: &mut Controller, slot: u8, port: u32, speed: u32, storage: &Storage) {
+    let setup = |endpoint: &BulkEndpoint, kind: u32, ring: usize| EndpointSetup {
+        dci: endpoint.dci(),
+        kind,
+        max_packet: u32::from(endpoint.max_packet),
+        burst: u32::from(endpoint.burst),
+        interval: 0,
+        ring,
+        average: BLOCK_BYTES as u32,
+        payload: 0,
+    };
+    xhci.configure_endpoints(
+        slot,
+        port,
+        speed,
+        &[
+            setup(&storage.bulk_out, EP_BULK_OUT, BULK_OUT_RING),
+            setup(&storage.bulk_in, EP_BULK_IN, BULK_IN_RING),
+        ],
+    );
+    xhci.control(
+        slot,
+        [
+            0x00,
+            0x09,
+            storage.configuration,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+            0x00,
+        ],
+        0,
+    );
+    Line::<160>::new()
+        .bytes(b"[xhci-driver] mass storage slot=")
+        .decimal(u64::from(slot))
+        .bytes(b" port=")
+        .decimal(u64::from(port))
+        .bytes(b" configuration=")
+        .decimal(u64::from(storage.configuration))
+        .bytes(b" interface=")
+        .decimal(u64::from(storage.interface))
+        .bytes(b" in=0x")
+        .hex_bytes(&[storage.bulk_in.address])
+        .bytes(b" out=0x")
+        .hex_bytes(&[storage.bulk_out.address])
+        .bytes(b" packet=")
+        .decimal(u64::from(storage.bulk_in.max_packet))
+        .bytes(b"\n")
+        .emit();
+
+    let mut bot = Bot {
+        slot,
+        storage,
+        tag: 0,
+    };
+    // INQUIRY: standard data, 36 bytes.
+    let inquiry = bot.command(
+        xhci,
+        &[0x12, 0, 0, 0, INQUIRY_BYTES as u8, 0],
+        INQUIRY_BYTES,
+    );
+    if inquiry.status != 0 || inquiry.length != INQUIRY_BYTES {
+        fail(b"inquiry failed");
+    }
+    Line::<128>::new()
+        .bytes(b"[xhci-driver] inquiry bytes=")
+        .hex_bytes(&dma_bytes()[BLOCK..BLOCK + INQUIRY_BYTES])
+        .bytes(b"\n")
+        .emit();
+
+    // TEST UNIT READY. A device reports a pending unit attention here; the
+    // driver reads the sense data once and asks again.
+    let ready = bot.command(xhci, &[0x00, 0, 0, 0, 0, 0], 0);
+    if ready.status != 0 {
+        let sense = bot.command(xhci, &[0x03, 0, 0, 0, SENSE_BYTES as u8, 0], SENSE_BYTES);
+        if sense.status != 0 || sense.length < 14 {
+            fail(b"request sense failed");
+        }
+        let data = &dma_bytes()[BLOCK..BLOCK + SENSE_BYTES];
+        Line::<96>::new()
+            .bytes(b"[xhci-driver] sense key=0x")
+            .hex_bytes(&[data[2] & 0x0F])
+            .bytes(b" asc=0x")
+            .hex_bytes(&[data[12]])
+            .bytes(b" ascq=0x")
+            .hex_bytes(&[data[13]])
+            .bytes(b"\n")
+            .emit();
+        if bot.command(xhci, &[0x00, 0, 0, 0, 0, 0], 0).status != 0 {
+            fail(b"unit not ready");
+        }
+    }
+
+    // READ CAPACITY(10): the last logical block address and the block length.
+    let capacity = bot.command(xhci, &[0x25, 0, 0, 0, 0, 0, 0, 0, 0, 0], CAPACITY_BYTES);
+    if capacity.status != 0 || capacity.length != CAPACITY_BYTES {
+        fail(b"read capacity failed");
+    }
+    let data = &dma_bytes()[BLOCK..BLOCK + CAPACITY_BYTES];
+    let last = u32::from_be_bytes([data[0], data[1], data[2], data[3]]);
+    let block = u32::from_be_bytes([data[4], data[5], data[6], data[7]]);
+    Line::<96>::new()
+        .bytes(b"[xhci-driver] capacity last_lba=")
+        .decimal(u64::from(last))
+        .bytes(b" block_bytes=")
+        .decimal(u64::from(block))
+        .bytes(b"\n")
+        .emit();
+    if block as usize != BLOCK_BYTES {
+        fail(b"unsupported block size");
+    }
+
+    for lba in [0, last] {
+        // READ(10) of one block.
+        let [a, b, c, d] = lba.to_be_bytes();
+        let read = bot.command(xhci, &[0x28, 0, a, b, c, d, 0, 0, 1, 0], BLOCK_BYTES);
+        if read.status != 0 || read.length != BLOCK_BYTES {
+            fail(b"read failed");
+        }
+        for offset in (0..BLOCK_BYTES).step_by(BLOCK_LINE_BYTES) {
+            Line::<320>::new()
+                .bytes(b"[xhci-driver] block lba=")
+                .decimal(u64::from(lba))
+                .bytes(b" offset=")
+                .decimal(offset as u64)
+                .bytes(b" bytes=")
+                .hex_bytes(&dma_bytes()[BLOCK + offset..BLOCK + offset + BLOCK_LINE_BYTES])
+                .bytes(b"\n")
+                .emit();
+        }
+    }
+}
+
+/// The bulk-only transport of one mass storage interface: each command is a
+/// command block wrapper on bulk OUT, an optional data stage on bulk IN, and
+/// a command status wrapper on bulk IN, each waited for in turn.
+struct Bot<'a> {
+    slot: u8,
+    storage: &'a Storage,
+    tag: u32,
+}
+
+/// The outcome of one command: the status the device returned and the bytes
+/// its data stage carried into `BLOCK`.
+struct Outcome {
+    status: u8,
+    length: usize,
+}
+
+impl Bot<'_> {
+    fn command(&mut self, xhci: &mut Controller, block: &[u8], length: usize) -> Outcome {
+        if block.len() > 16 || length > BLOCK_MAX {
+            fail(b"command too long");
+        }
+        self.tag += 1;
+        let cbw = &mut dma_bytes()[CBW..CBW + CBW_BYTES];
+        cbw.fill(0);
+        cbw[0..4].copy_from_slice(&CBW_SIGNATURE.to_le_bytes());
+        cbw[4..8].copy_from_slice(&self.tag.to_le_bytes());
+        cbw[8..12].copy_from_slice(&(length as u32).to_le_bytes());
+        cbw[12] = if length == 0 { 0 } else { 0x80 };
+        cbw[13] = 0;
+        cbw[14] = block.len() as u8;
+        cbw[15..15 + block.len()].copy_from_slice(block);
+        let out = self.storage.bulk_out.dci();
+        let input = self.storage.bulk_in.dci();
+        xhci.bulk(self.slot, out, CBW, CBW_BYTES, false);
+
+        let mut carried = 0;
+        if length != 0 {
+            dma_bytes()[BLOCK..BLOCK + length].fill(0);
+            carried = xhci.bulk(self.slot, input, BLOCK, length, true);
+        }
+        dma_bytes()[CSW..CSW + CSW_BYTES].fill(0);
+        if xhci.bulk(self.slot, input, CSW, CSW_BYTES, false) != CSW_BYTES {
+            fail(b"short command status");
+        }
+        let csw = &dma_bytes()[CSW..CSW + CSW_BYTES];
+        if u32::from_le_bytes([csw[0], csw[1], csw[2], csw[3]]) != CSW_SIGNATURE
+            || u32::from_le_bytes([csw[4], csw[5], csw[6], csw[7]]) != self.tag
+        {
+            fail(b"command status does not match");
+        }
+        let residue = u32::from_le_bytes([csw[8], csw[9], csw[10], csw[11]]) as usize;
+        if residue != length - carried {
+            fail(b"command residue does not match");
+        }
+        Outcome {
+            status: csw[12],
+            length: carried,
+        }
+    }
+}
+
+/// One endpoint that Configure Endpoint adds.
+struct EndpointSetup {
+    dci: u32,
+    kind: u32,
+    max_packet: u32,
+    burst: u32,
+    /// The service interval exponent: 2^n microframes.
+    interval: u32,
+    ring: usize,
+    average: u32,
+    /// The endpoint's maximum payload per service interval, 0 for bulk.
+    payload: u32,
+}
+
 /// One event TRB as the controller wrote it.
 #[derive(Clone, Copy)]
 struct Event {
@@ -450,6 +826,8 @@ struct Controller {
     commands: Ring,
     ep0: Ring,
     reports: Ring,
+    bulk_out: Ring,
+    bulk_in: Ring,
     event_index: usize,
     event_cycle: u32,
     interrupts: u64,
@@ -478,6 +856,8 @@ impl Controller {
             commands: Ring::new(COMMAND_RING),
             ep0: Ring::new(EP0_RING),
             reports: Ring::new(INTERRUPT_RING),
+            bulk_out: Ring::new(BULK_OUT_RING),
+            bulk_in: Ring::new(BULK_IN_RING),
             event_index: 0,
             event_cycle: 1,
             interrupts: 0,
@@ -594,6 +974,7 @@ impl Controller {
         let packet: u32 = match speed {
             SPEED_FULL => 8,
             SPEED_HIGH => 64,
+            SPEED_SUPER => 512,
             _ => fail(b"unsupported port speed"),
         };
         dma_write64(
@@ -672,38 +1053,71 @@ impl Controller {
         fence(Ordering::Acquire);
     }
 
-    /// Configure Endpoint for the boot keyboard's interrupt IN endpoint alone.
-    fn configure_endpoint(&mut self, slot: u8, port: u32, speed: u32, keyboard: &Keyboard) {
+    /// Configure Endpoint for `endpoints` alone, each on its own ring.
+    fn configure_endpoints(
+        &mut self,
+        slot: u8,
+        port: u32,
+        speed: u32,
+        endpoints: &[EndpointSetup],
+    ) {
         let size = self.context_bytes;
-        let dci = keyboard.dci();
-        dma_bytes()[INPUT_CONTEXT..INPUT_CONTEXT + (2 + dci as usize) * size].fill(0);
-        // Input control context: no drop, add the slot context (A0) and the
+        let last = endpoints.iter().map(|e| e.dci).max().unwrap_or(1);
+        dma_bytes()[INPUT_CONTEXT..INPUT_CONTEXT + (2 + last as usize) * size].fill(0);
+        // Input control context: no drop, add the slot context (A0) and each
         // endpoint. Endpoint 0 (A1) must stay clear.
-        dma_write32(INPUT_CONTEXT + 4, 1 | (1 << dci));
+        let added = endpoints.iter().fold(1, |added, e| added | (1 << e.dci));
+        dma_write32(INPUT_CONTEXT + 4, added);
         let slot_context = INPUT_CONTEXT + size;
-        dma_write32(slot_context, (dci << 27) | (speed << 20));
+        dma_write32(slot_context, (last << 27) | (speed << 20));
         dma_write32(slot_context + 4, port << 16);
-        // xHCI's interval is 2^n microframes: a full-speed bInterval counts
-        // frames, a high-speed one is already the exponent plus one.
-        let interval = match speed {
-            SPEED_FULL => (u32::from(keyboard.interval).max(1) * 8)
-                .ilog2()
-                .clamp(3, 10),
-            _ => u32::from(keyboard.interval).clamp(1, 16) - 1,
-        };
-        let packet = u32::from(keyboard.max_packet);
-        let endpoint = INPUT_CONTEXT + (1 + dci as usize) * size;
-        dma_write32(endpoint, interval << 16);
-        dma_write32(
-            endpoint + 4,
-            (3 << 1) | (EP_INTERRUPT_IN << 3) | (packet << 16),
-        );
-        dma_write64(endpoint + 8, (self.iova + INTERRUPT_RING as u64) | 1);
-        dma_write32(endpoint + 16, (packet << 16) | REPORT_BYTES as u32);
+        for setup in endpoints {
+            let endpoint = INPUT_CONTEXT + (1 + setup.dci as usize) * size;
+            dma_write32(endpoint, setup.interval << 16);
+            dma_write32(
+                endpoint + 4,
+                (3 << 1) | (setup.kind << 3) | (setup.burst << 8) | (setup.max_packet << 16),
+            );
+            dma_write64(endpoint + 8, (self.iova + setup.ring as u64) | 1);
+            dma_write32(endpoint + 16, (setup.payload << 16) | setup.average);
+        }
         self.command(
             self.iova + INPUT_CONTEXT as u64,
             (u32::from(slot) << 24) | (TRB_CONFIGURE_ENDPOINT << 10),
         );
+    }
+
+    /// One bulk transfer of `length` bytes at DMA offset `at` on endpoint
+    /// `dci`, waited for. Returns the bytes it carried: fewer than `length`
+    /// only when `short` allows a short packet.
+    fn bulk(&mut self, slot: u8, dci: u32, at: usize, length: usize, short: bool) -> usize {
+        let ring = if dci & 1 == 1 {
+            &mut self.bulk_in
+        } else {
+            &mut self.bulk_out
+        };
+        let trb = ring.push(
+            self.iova + at as u64,
+            length as u32,
+            (TRB_NORMAL << 10) | TRB_IOC,
+        );
+        fence(Ordering::SeqCst);
+        mmio_write(self.doorbells + 4 * usize::from(slot), dci);
+        let address = self.iova + trb as u64;
+        let event = self.wait_event(|event| {
+            event.kind() == TRB_TRANSFER_EVENT
+                && event.slot() == slot
+                && event.endpoint() == dci
+                && event.parameter == address
+        });
+        let residue = (event.status & 0xFF_FFFF) as usize;
+        match event.completion() {
+            COMPLETION_SUCCESS if residue == 0 => {}
+            COMPLETION_SHORT_PACKET if short && residue <= length => {}
+            _ => fail(b"bulk transfer failed"),
+        }
+        fence(Ordering::Acquire);
+        length - residue
     }
 
     /// Queue one 8-byte interrupt IN transfer and ring its doorbell. Returns

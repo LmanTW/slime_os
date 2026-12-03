@@ -164,6 +164,6 @@
   waitSetObject = true;
   recording = [];
   recordingObject = false;
-  deploymentConstraint = "Boots under aarch64-sel4-qemu-virt with qemu-xhci at PCI 00:03.0 and one USB device on one root port, and is exercised by usb_hid_keyboard_check.";
-  acceptanceCriteria = "the usb_hid_keyboard_check gate observes the driver read the device and configuration descriptors its QEMU model holds in three boots, and one key's press and release in each keyboard boot, under interrupts and with DMA.";
+  deploymentConstraint = "Boots under aarch64-sel4-qemu-virt with qemu-xhci at PCI 00:03.0 and one USB device on one root port, and is exercised by usb_hid_keyboard_check and usb_mass_storage_check.";
+  acceptanceCriteria = "the usb_hid_keyboard_check gate observes the driver read the descriptors in three boots and one key in each keyboard boot; usb_mass_storage_check observes it read a bulk-only stick's capacity and first and last block at two speeds.";
 }

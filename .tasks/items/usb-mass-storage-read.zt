@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a231fe-327f-7853-9e5a-a9f5f4acc501" "usb-mass-storag
   "The xHCI driver reads one USB mass storage device on qemu-arm-virt"
   "The xHCI driver addresses one device, reads its descriptors, and reads a boot keyboard. For any other device it configures nothing, so no component reads a block from a USB device. H3's storage path starts with one bulk-only stick that the driver reads.")
   with {
-    intent = #planned;
+    intent = #active;
     depends = { "01a22c99-9452-75ca-8d41-65493a468a27"; };
     owns = {
       "components/services/xhci-driver/**";
