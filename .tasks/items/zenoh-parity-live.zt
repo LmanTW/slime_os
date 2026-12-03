@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a230cd-5603-761d-8f65-adb7ed16574a" "zenoh-parity-li
   "A checked-in run shows ros2 listing the second node, a subscription and the service entries a client-role link declared"
   "The exams of `zenoh-parity-tokens`, `zenoh-parity-nodes` and `zenoh-parity-topics` judge the bytes the link writes. Each rests on a throwaway probe for what `ros2` shows, and no run in the repository shows it. The discover run covers one node and its publisher only. A probe with six tokens showed `ros2` listing both nodes, the subscription, both service entries and the namespaced publisher.")
   with {
+    intent = #active;
     owns = {
       "verification/zenoh-live/**";
     };
