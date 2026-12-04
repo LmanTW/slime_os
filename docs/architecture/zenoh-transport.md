@@ -818,9 +818,9 @@ ends on any session refusal. A refused `INIT_ACK` therefore closes the graph lin
 awaiting its `INIT_ACK`.
 
 The graph link with the role writes the client `INIT_SYN`, the `OPEN_SYN` that echoes the router's cookie and the
-subscription of its owner, and delivers the samples a router forwards. It writes no token and no `INTEREST`. It writes a
-Put through `send_put` on a key its peer declared no subscriber for, which a graph session with no client role still
-refuses as `undeclared-key`.
+subscription of its owner. It delivers the samples a router forwards. It writes no token and no `INTEREST`. It writes a Put
+through `send_put` on a key its peer declared no subscriber for. A graph session with no client role still refuses that Put
+as `undeclared-key`.
 
 `scripts/lib/zenoh_rmw_graph_client_exam.py` judges the link through the two handshakes of `zenoh_rmw_router_data`, fed
 whole, one byte at a time and all at once. It builds the expected bytes from `zenoh_rmw_router_link_exam`, so the plain
