@@ -310,6 +310,9 @@ impl DeviceRegion {
 /// also the product's terminal input. No other configuration reads the
 /// constant.
 pub const QEMU_PL011_PADDR: usize = 0x0900_0000;
+/// The second PL011 of QEMU virt, which `mmio_kind` 1 of an io-resource budget entry names.
+pub const QEMU_PL011_SECOND_PADDR: usize = 0x0904_0000;
+pub const MMIO_KIND_PL011_SECOND: u32 = 1;
 
 /// One platform receive adapter behind the root's typed input service.
 pub enum TerminalReceiver {
