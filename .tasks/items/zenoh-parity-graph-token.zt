@@ -1,0 +1,78 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a240c5-94a7-7343-a87c-91e8706baf1e" "zenoh-parity-graph-token" "zenoh-transport"
+  "A graph link with the client role declares and withdraws a liveliness token through a router"
+  "A graph link with the client role opens a session with `rmw_zenohd` and subscribes. It writes no token, so `ros2` does not list its node. The plain link writes tokens through `send_declare_token` and `send_undeclare_token`, and the graph session and the graph link have neither. A probe against a live router showed that two wrappers are enough. A graph link with the client role declared a node token and a publisher token. `ros2` listed `/slime_node` and `/chatter` while the session was open. It listed no node after the close.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_profile0/graph.rs";
+      "components/lib/src/zenoh_rmw_link.rs";
+      "components/lib/src/zenoh_rmw_link/**";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the plain session or the plain link. Their client-role tokens are judged by `zenoh_rmw_token_check` and stay as they are." h.agentDefault;
+      h.nonGoal "A change to what a graph link with no client role writes. It still writes no token." h.agentDefault;
+      h.nonGoal "A token kind other than the node token and the publisher token, a second node, and a token key over 253 bytes." h.agentDefault;
+      h.nonGoal "The tokens a graph link holds for its peer. The graph already holds those, and `zenoh_rmw_graph_check` judges them." h.agentDefault;
+      h.nonGoal "An INTEREST the link writes and the answer it reads. It needs a capture of a router answering one." h.agentDefault;
+      h.nonGoal "A live router and a ROS install. The exam replays two runs that `rmw_zenohd` wrote. A checked-in live run of the graph link is a later item." h.agentDefault;
+      h.nonGoal "A component, a composition, a system spec or a QEMU gate that runs the link." h.agentDefault;
+    };
+    requirements = {
+      h.req "graph-client-writes-tokens"
+        "A graph link with the client role is open with each captured router handshake. It declares the node token and the publisher token of `slime_node`, withdraws the publisher token and closes. Each FRAME equals what `zenoh_rmw_token_exam` builds for the plain client-role link. The link writes the same bytes fed whole, one byte at a time and all at once."
+        { "zenoh_rmw_graph_token_check"; };
+      h.req "graph-token-bytes-equal-the-plain-link"
+        "The bytes the graph link wrote before its close are the bytes of the plain client-role link: the client INIT_SYN, the OPEN_SYN, the two declarations and the withdrawal."
+        { "zenoh_rmw_graph_token_check"; };
+      h.req "graph-token-holds-and-releases"
+        "After the withdrawal the link holds the node token alone. A local close writes a CLOSE with reason 0, and the link then holds no token."
+        { "zenoh_rmw_graph_token_check"; };
+      h.req "graph-token-refuses-what-it-must"
+        "A graph link with no client role refuses a token as `invalid-config`. A graph link with the client role refuses a token before the session is open as `not-open`. It refuses an id already declared as `token-limit`, and a key over the bound as `encode`. It refuses the withdrawal of an id never declared as `unknown-token`, and a token while the send slot holds a batch as `send-busy`."
+        { "zenoh_rmw_graph_token_check"; };
+      h.req "defaults-unchanged"
+        "A graph session and a graph link with no client role, and the plain session and link, decode and encode as before. The captured rmw_zenoh sessions, the graph, the data path, the plain tokens, the Put path and the graph link's Put path are reproduced unchanged."
+        { "zenoh_rmw_check"; "zenoh_rmw_graph_check"; "zenoh_rmw_link_check"; "zenoh_rmw_data_check"; "zenoh_rmw_data_link_check"; "zenoh_rmw_client_check"; "zenoh_rmw_router_link_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_graph_client_check"; "zenoh_rmw_graph_put_check"; "zenoh_rmw_token_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 87 corrupted records before it judges the run: 82 transcripts and the 5 corrupted handshake records the plain Put exam also refuses."
+        { "zenoh_rmw_graph_token_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_graph_token_check" {
+        h.count "casesObserved" 32;
+        h.count "negativeControlsRefused" 87;
+      };
+      h.observed "zenoh_rmw_check";
+      h.observed "zenoh_rmw_graph_check";
+      h.observed "zenoh_rmw_link_check";
+      h.observed "zenoh_rmw_data_check";
+      h.observed "zenoh_rmw_data_link_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_router_link_check";
+      h.observed "zenoh_rmw_client_put_check";
+      h.observed "zenoh_rmw_graph_client_check";
+      h.observed "zenoh_rmw_graph_put_check";
+      h.observed "zenoh_rmw_token_check";
+    };
+    decisions = {
+      h.decided "the-graph-link-gets-the-two-plain-calls"
+        "`GraphSessionOf` and `GraphLinkOf` gain `send_declare_token`, `send_undeclare_token`, `declare_token` and `withdraw_token`. Each defers to the inner session, which refuses a session with no client role as `invalid-config`."
+        "the plain session already holds the cap, the duplicate check and the key table, and a second copy in the graph session could drift"
+        h.agentDefault
+        { "graph-client-writes-tokens"; "graph-token-refuses-what-it-must"; };
+      h.decided "the-graph-token-exam-reuses-the-plain-token-reference"
+        "The exam builds the bytes of each token from `zenoh_rmw_token_exam`, and its controls are the plain exam's controls on this exam's lines."
+        "two copies of the byte builders could drift apart, and the router's acceptance of those bytes is already shown for the plain link"
+        h.agentDefault
+        { "graph-token-bytes-equal-the-plain-link"; };
+      h.decided "the-live-direction-is-a-later-item"
+        "This item judges the bytes with a scripted stream. A checked-in live run of the graph link with `ros2` is not part of it."
+        "a live run needs an operator target and a signed record, and a probe already ran live once"
+        h.agentDefault
+        { "graph-client-writes-tokens"; };
+    };
+  };
+
+item
