@@ -1,0 +1,73 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a23fad-241b-730d-ae4a-a3dc2579400d" "zenoh-router-handshake" "zenoh-transport"
+  "A Profile 0 listener takes the router role and answers an INIT_SYN as `rmw_zenohd` does"
+  "A Profile 0 listener answers every INIT_SYN as a peer, with `whatami` 1, and refuses the INIT_SYN of a client or a router. `rmw_zenohd` is a router and answers with `whatami` 0. No session of this repository announces itself as a router. A client-role connector can open a session only with a process that is not ours.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_profile0/**";
+    };
+    -- Order: `zenoh-peer-tokens` owns the same two globs and its implementation changes `session.rs` near the fields this item
+    -- changes. Whichever implementation pull request lands second rebases on the first. This item states no `depends`, because
+    -- neither needs the other's behaviour.
+    nonGoals = {
+      h.nonGoal "Forwarding. A listener with the router role keeps one session, forwards nothing between sessions and keeps no subscription table of other sessions." h.agentDefault;
+      h.nonGoal "Scouting, gossip and a router that dials another router. The listener answers an INIT_SYN it is sent and sends none." h.agentDefault;
+      h.nonGoal "A link, a component, a composition or a QEMU gate. This item judges the session on the host. The role on the link is a later item." h.agentDefault;
+      h.nonGoal "A stock client. Two captures of one router version, `rmw_zenohd` 0.6.10-r1, are the only reference. Whether a stock client accepts this listener is a later item that needs a registry." h.agentDefault;
+      h.nonGoal "The QoS unit extension. A listener with the router role writes the INIT_ACK of the captures, which carries no extension, even when it holds two or more runs." h.agentDefault;
+      h.nonGoal "Any change to the profile contract `contracts/zenoh-profile/v1`, or to a `Params` or `Config` field. Any change to what a listener with no router role, a connector or a client-role connector writes or accepts." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-router-writes-the-captured-init-ack"
+        "A listener with the router role holds the ZID, the cookie and the batch of a captured router. On the INIT_SYN the capture's client wrote, it writes the INIT_ACK of that router byte for byte. This holds for both captured runs."
+        { "zenoh_router_check"; };
+      h.req "the-router-writes-the-captured-open-ack"
+        "The same listener holds the lease and the initial sequence number of the capture. It answers an OPEN_SYN that echoes its cookie with the OPEN_ACK of the router byte for byte. It is then open. The transcript carries the OPEN_SYN the listener read."
+        { "zenoh_router_check"; };
+      h.req "a-peer-and-a-client-are-answered-as-a-router"
+        "A listener with the router role answers the INIT_SYN of a peer and of a client. Its INIT_ACK differs from the peer form in the `whatami` bits only. The transcript carries the INIT_SYN each answer read. A client-role connector and this listener both reach `open`."
+        { "zenoh_router_check"; };
+      h.req "the-default-listener-is-unchanged"
+        "A listener with no router role answers a peer's INIT_SYN with the peer form. It refuses the INIT_SYN of a client and of a router as `unsupported-whatami`. It stays idle."
+        { "zenoh_router_check"; };
+      h.req "the-role-is-refused-late"
+        "The router role is refused as `invalid-config` on a connector and on a listener that has read an INIT_SYN."
+        { "zenoh_router_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 65 inputs. 53 corrupt an honest transcript and 12 corrupt the captures it is built from."
+        { "zenoh_router_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_router_check" {
+        h.count "casesObserved" 16;
+        h.count "negativeControlsRefused" 65;
+      };
+    };
+    decisions = {
+      h.decided "the-role-is-an-opt-in-option"
+        "The router role is an option on a listener, `with_router_role`, as `with_client_admission` is. The profile contract and its admitted roles stay as they are."
+        "a change to the contract needs a human approval and regenerates bindings. The option leaves every existing session as it was"
+        (h.fromHuman "Opt-in option, no schema edit" "Board question, 2026-12-04, answering whether the router role stays out of the profile contract")
+        { "the-default-listener-is-unchanged"; "the-role-is-refused-late"; };
+      h.decided "the-role-answers-and-does-not-forward"
+        "The role is the handshake only. A listener with the role answers INIT_SYN and OPEN_SYN as a router and forwards nothing."
+        "the human chose the handshake as the first slice, and the only reference is a router's two handshakes"
+        (h.fromHuman "Router role: announce and answer" "Board question, 2026-12-04, answering which router role to implement first")
+        { "the-router-writes-the-captured-init-ack"; "the-router-writes-the-captured-open-ack"; };
+      h.decided "the-reference-is-the-captured-bytes"
+        "The judge compares the listener's bytes with the bytes `rmw_zenohd` wrote. It reads the ZID, the cookie, the lease and the sequence number from those bytes."
+        "these differ between runs, so a judge that pinned them would fail on a new capture. A listener built from them must write the router's bytes"
+        h.agentDefault
+        { "the-router-writes-the-captured-init-ack"; "the-router-writes-the-captured-open-ack"; };
+      h.decided "no-implementation-pull-request-before-the-code"
+        "The planning pull request lands the exam and the item as `#planned`. The implementation pull request adds the role and sets `intent = #active`."
+        "the exam reads the lines of a Rust test that does not exist yet, so the recipe fails until the role lands"
+        h.agentDefault
+        { "the-router-writes-the-captured-init-ack"; };
+    };
+  };
+
+item

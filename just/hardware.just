@@ -114,6 +114,16 @@ zenoh_rmw_data_check:
 zenoh_rmw_client_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-client
 
+# Judges the Profile 0 router role, which a listener takes to answer an INIT_SYN as a router. The listener holds the ZID, the
+# cookie, the lease and the initial sequence number of the router that wrote two captured handshakes. It must write the INIT_ACK
+# and the OPEN_ACK of that router byte for byte. It answers the INIT_SYN of a peer and of a client as a router. A listener with no
+# router role still writes the peer form and refuses a client and a router. A client-role connector opens with it. The Rust test
+# prints one line for each thing it did. The expectation is scripts/lib/zenoh_router_exam.py. Nothing here
+# needs a registry or a ROS install. The recipe is in no aggregate. It fails until the router role lands.
+[group('hardware')]
+zenoh_router_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice router
+
 # Judges a Profile 0 link with the client role that subscribes through a router. rmw_zenoh_cpp stamps every Put it publishes,
 # and the link takes that timestamp while the plain decoder still refuses it without the role. The Rust tests drive the link with two runs
 # of rmw_zenohd, captured by scripts/lib/zenoh_rmw_router_data.py, three ways: each batch whole, one byte at a time and all
