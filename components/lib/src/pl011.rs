@@ -22,6 +22,8 @@ pub const ICR: usize = 0x044;
 
 /// Transmit FIFO full.
 pub const FR_TXFF: u32 = 1 << 5;
+/// Transmit FIFO empty: the PL011's transmitter-empty bit.
+pub const FR_TXFE: u32 = 1 << 7;
 /// Receive FIFO empty.
 pub const FR_RXFE: u32 = 1 << 4;
 /// The transmitter is shifting a character or holds one.
@@ -106,9 +108,10 @@ impl<R: Regs> Pl011<R> {
         Received { count, errors }
     }
 
-    /// The transmit-full, receive-empty and busy bits of the flag register.
+    /// The transmitter-empty bit of the flag register, which is what the
+    /// `serial-device` reply's `detail` field holds.
     pub fn flags(&self) -> u32 {
-        self.regs.read(FR) & (FR_TXFF | FR_RXFE | FR_BUSY)
+        self.regs.read(FR) & FR_TXFE
     }
 }
 
@@ -120,6 +123,9 @@ fn wait_until<R: Regs>(
     budget_ticks: u64,
     now: &mut impl FnMut() -> u64,
 ) -> bool {
+    if (regs.read(FR) & mask != 0) == set {
+        return true;
+    }
     let deadline = now().saturating_add(budget_ticks);
     let mut reads = 0u32;
     loop {
@@ -187,6 +193,8 @@ mod tests {
                     }
                     if self.tx_fifo.get() > 0 {
                         flags |= FR_BUSY;
+                    } else {
+                        flags |= FR_TXFE;
                     }
                     if self.rx.borrow().is_empty() {
                         flags |= FR_RXFE;
@@ -250,7 +258,7 @@ mod tests {
         let bytes: Vec<u8> = (0..40).collect();
         assert_eq!(uart.transmit(&bytes, &mut clock()), Ok(()));
         assert_eq!(*fake.tx_line.borrow(), bytes);
-        assert_eq!(uart.flags() & FR_BUSY, 0);
+        assert_eq!(uart.flags(), FR_TXFE);
     }
 
     #[test]
@@ -265,6 +273,23 @@ mod tests {
                 written: FIFO_DEPTH
             })
         );
+    }
+
+    #[test]
+    fn a_wait_that_needs_no_waiting_reads_no_clock() {
+        let fake = Fake::new();
+        let regs = &fake;
+        assert!(wait_until(&regs, FR_TXFF, false, BUDGET, &mut || -> u64 {
+            panic!("clock read")
+        }));
+    }
+
+    #[test]
+    fn flags_report_only_the_transmitter_empty_bit() {
+        let fake = Fake::new();
+        fake.rx.borrow_mut().extend([1u32]);
+        let uart = Pl011::configure(&fake, BUDGET);
+        assert_eq!(uart.flags(), FR_TXFE);
     }
 
     #[test]

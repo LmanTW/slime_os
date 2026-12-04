@@ -19,7 +19,8 @@ pub trait Port {
     /// Put `bytes` on the line. `Err` carries the bytes written before a timeout.
     fn write(&mut self, bytes: &[u8]) -> Result<(), usize>;
     /// Copy up to `out.len()` bytes that are ready now. Returns the count and
-    /// how many of those bytes carried a line error.
+    /// how many of those bytes carried a line error. The reply reports the
+    /// count only: the contract defines no field for the errors.
     fn read(&mut self, out: &mut [u8]) -> (usize, usize);
     /// The port's status flags, reported as the reply detail.
     fn flags(&self) -> u32;
@@ -116,9 +117,8 @@ fn serve_v2<P: Port>(port: Option<&mut P>, bytes: &[u8]) -> ReplyV2 {
         };
     }
     let mut data = [0u8; v2::MAX_READ];
-    let (count, errors) = port.read(&mut data[..length]);
-    let detail = port.flags() | ((errors as u32) << 16);
-    reply_v2(v2::STATUS_OK, count as u16, detail, &data[..count])
+    let (count, _) = port.read(&mut data[..length]);
+    reply_v2(v2::STATUS_OK, count as u16, port.flags(), &data[..count])
 }
 
 fn reply_v1(status: i32, bytes_written: u16, detail: u32) -> ReplyV1 {
@@ -237,6 +237,16 @@ mod tests {
         assert!(reply.data[4..].iter().all(|byte| *byte == 0));
         assert_eq!(port.ready.len(), 6);
         assert!(valid_serial_v2_reply(&reply));
+    }
+
+    #[test]
+    fn a_v2_reply_detail_is_the_ports_flags_and_nothing_else() {
+        let mut port = Fake {
+            ready: vec![1, 2],
+            ..Default::default()
+        };
+        let reply = v2_reply(serve(Some(&mut port), &request_v2(v2::OP_READ, 2, &[])));
+        assert_eq!(reply.detail, port.flags());
     }
 
     #[test]
