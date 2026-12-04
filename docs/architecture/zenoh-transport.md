@@ -757,29 +757,6 @@ operator target, and one run on one host is not a signed record.
 
 ### A checked-in `ros2` run of six tokens
 
-`zenoh_rmw_parity_live_check` runs the Rust link with the `entities` direction of `verification/zenoh-live`. The direction
-declares six tokens in one session and holds it open until the checker writes a line on stdin. It closes without
-withdrawing a token. The tokens are the node `slime_node` (id 10), a subscription in it on `/chatter` (12), a service server
-(13) and a service client (14) of `/add_two_ints`, the node `other_node` with node id 1 in `/robot` (20), and a publisher in
-it on `/robot/chatter` (21). The keys come from one function, `token_key`.
-
-The checker runs four `ros2` commands, all with `--no-daemon`, and reduces each output to fields:
-
-| When | Command | Fields the checker keeps |
-| --- | --- | --- |
-| Session open | `ros2 node list`, `ros2 topic list` | The names that start with `/` |
-| Session open | `ros2 topic info -v` for `/chatter` and `/robot/chatter` | The publisher and subscription counts, the node name and the namespace |
-| Session open | `ros2 node info` for `/slime_node` and `/robot/other_node` | The entity names in four sections |
-| After the close | `ros2 node list`, `ros2 topic list` | The names that start with `/` |
-
-One run on one host showed both nodes, one subscription on `/chatter`, one publisher on `/robot/chatter` in namespace
-`/robot`, and the service server and client of `/add_two_ints` in `slime_node`. After the close it showed no node and only the
-two built-in topics. The ROS install of that host has no `ros2 service` command, so `ros2 node info` is the only place a
-service entry shows. The readers skip a zenoh log line that `ros2` writes to stdout around its text.
-
-`scripts/lib/zenoh_rmw_parity_live_exam.py` judges 17 cases and refuses 60 corrupted records. The target is an operator
-target. One run on one host is not a signed record, and the item closes only with one.
-
 `zenoh_rmw_parity_live_check` runs the six tokens of the entity, node and topic slices through a live `rmw_zenohd`. Before
 it, no checked-in run showed what `ros2` lists for them. Each earlier exam judged the bytes the link writes. Its checker starts
 `rmw_zenohd` and the program in `verification/zenoh-live` with `entities`. The program declares six tokens and holds the session
@@ -1062,9 +1039,6 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
 - `just zenoh_rmw_parity_live_check` — a client-role link declares six tokens through a live `rmw_zenohd`, and `ros2` shows
   two nodes, a subscription, a service server and client, and a namespaced publisher while the session is open and none
   after it closes: 17 cases and 60 controls; an operator target, explicit, not part of `all`;
-- `just zenoh_rmw_parity_live_check` — a client-role link declares six tokens of two nodes through a live `rmw_zenohd`, and
-  `ros2` lists them while the session is open and not after it closes: 17 cases and 60 controls; an operator target,
-  explicit, not part of `all`;
 - `just zenoh_rmw_live_check` — a client-role link against a live `rmw_zenohd`, a talker and a listener: at least 12
   cases and 38 controls. The checker starts the router and the nodes, the operator names them in four environment
   variables, and CI does not run it; an operator target, explicit, not part of `all`;
