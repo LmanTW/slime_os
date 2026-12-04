@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a23fcd-d51a-75f6-aaa3-96eac4fc116a" "zenoh-parity-gr
   "A graph link with the client role writes a Put through a router that declared no subscriber"
   "`GraphSessionOf::send_put` writes a Put only on a key its peer declared a subscriber for, and `rmw_zenohd` declares none to a client. A graph link with the client role opens with a router and subscribes, and its first Put is `undeclared-key`. A probe against a live router showed this. With the check skipped for a client, the link wrote six Puts and a stock `demo_nodes_cpp listener` heard all six.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0/graph.rs";
       "components/lib/src/zenoh_rmw_link.rs";
