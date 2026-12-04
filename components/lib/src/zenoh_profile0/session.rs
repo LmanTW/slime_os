@@ -616,6 +616,8 @@ pub struct SessionOf<
     token_keys: SlotTable<MAX_TOKENS, B>,
     /// This listener takes an INIT_SYN that names a client.
     admit_clients: bool,
+    /// This listener answers an INIT_SYN as a router, and takes the INIT_SYN of a peer and of a client.
+    router: bool,
     queries: Queries,
 }
 
@@ -752,6 +754,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
             token_n: 0,
             token_keys: SlotTable::new(),
             admit_clients: false,
+            router: false,
             queries: Queries::default(),
         })
     }
@@ -764,6 +767,22 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         }
         self.admit_clients = true;
         Ok(self)
+    }
+
+    /// The same listener, built to answer an INIT_SYN as a router: its INIT_ACK carries `whatami` 0, and it takes the
+    /// INIT_SYN of a peer and of a client. Only a listener that has read nothing takes it.
+    pub fn with_router_role(mut self) -> Result<Self, SessionError> {
+        if self.role != Role::Listener || self.state != State::Idle {
+            return Err(SessionError::InvalidConfig);
+        }
+        self.router = true;
+        self.admit_clients = true;
+        Ok(self)
+    }
+
+    /// Whether this session has the router role.
+    pub const fn is_router(&self) -> bool {
+        self.router
     }
 
     /// The same session with the client role: its INIT_SYN carries `whatami` 2, and it takes an INIT_ACK of
@@ -1212,7 +1231,14 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         }
         // The extension answers an offer. A listener that offers nothing, or a peer that offered nothing,
         // gets the INIT_ACK a session with one run writes.
-        let sent = if self.offers_qos() && qos {
+        let sent = if self.router {
+            encode::init_ack_router(
+                out,
+                self.own_zid()?,
+                self.params.announced,
+                self.own_cookie()?,
+            )?
+        } else if self.offers_qos() && qos {
             encode::init_ack_qos(
                 out,
                 self.own_zid()?,
@@ -1233,7 +1259,8 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
             return Err(SessionError::Decode(Refusal::LengthExceedsBatch));
         }
         self.peer_batch = usize::from(batch_size);
-        self.peer_qos = qos;
+        // A router's INIT_ACK carries no extension, so the offer is not accepted and the lanes do not hold.
+        self.peer_qos = qos && !self.router;
         self.state = State::AwaitOpenSyn;
         Ok(Outcome::sending(sent))
     }

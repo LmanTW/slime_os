@@ -23,6 +23,10 @@ mod tests;
 #[path = "zenoh_profile0/client_tests.rs"]
 mod client_tests;
 
+#[cfg(test)]
+#[path = "zenoh_profile0/router_role_tests.rs"]
+mod router_role_tests;
+
 pub mod encode;
 pub mod fragment;
 pub mod graph;
