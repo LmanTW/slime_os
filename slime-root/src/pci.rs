@@ -1,7 +1,7 @@
 //! Binding one declared PCI function on qemu-arm-virt.
 //!
 //! The generation declares the function's address and identity on its
-//! io-resource budget entry (`contracts/io-resource/v2`). The root reads the
+//! io-resource budget entry (`contracts/io-resource/v3`). The root reads the
 //! identity from that function's configuration space and writes nothing to a
 //! function whose identity differs. On a match it sizes BAR 0, places it at the
 //! base of the 32-bit memory window, routes its INTx pin, and enables memory

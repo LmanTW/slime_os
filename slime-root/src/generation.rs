@@ -717,15 +717,17 @@ fn io_resource_budget_admission(
             // rather than letting a driver boot and fail its first MMIO (B84).
             device: crate::device::MAX_IO_DEVICES as u32,
             pci_function: None,
+            mmio_kind: None,
         })
         .map_err(|_| GenerationError::UnsatisfiableIoResourceBudget)?;
     // Only the qemu-arm-virt product root binds a PCI function, and
     // `slime_root_console_pl011` marks that profile. Any other root refuses a
-    // declared function here, so admission and the binder agree.
-    if !cfg!(all(slime_root_console_pl011, not(slime_boot_selector)))
-        && (0..budget.driver_count())
-            .filter_map(|index| budget.driver(index))
-            .any(|quota| quota.pci_function.is_some())
+    // declared function here, so admission and the binder agree. No root binds
+    // a declared MMIO device yet, so every root refuses one.
+    let binds_pci = cfg!(all(slime_root_console_pl011, not(slime_boot_selector)));
+    if (0..budget.driver_count())
+        .filter_map(|index| budget.driver(index))
+        .any(|quota| quota.mmio_kind.is_some() || (!binds_pci && quota.pci_function.is_some()))
     {
         return Err(GenerationError::UnsatisfiableIoResourceBudget);
     }

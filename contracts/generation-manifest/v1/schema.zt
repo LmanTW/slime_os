@@ -248,6 +248,12 @@ IoResourceBudgetEntry :: type {
   device? : Int;
   -- Omitted when the driver instance drives no PCI function.
   pciFunction? : PciFunctionEntry;
+  -- The declared MMIO device this driver instance drives (io-resource/v3), as
+  -- a kind the root knows and not an address. Omitted when it drives none. Kind
+  -- 1 is the second PL011 UART of QEMU virt. A root that binds declared MMIO
+  -- devices pins the address of each kind itself and refuses a kind it does
+  -- not know. A root that binds none refuses every declared device.
+  mmioKind? : Int;
 };
 
 -- B83 exact per-ring block authority. Each entry binds one client instance,

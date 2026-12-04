@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a23f93-62e0-758c-880f-f1b9a081bb6a" "io-resource-dec
   "A budget entry declares the MMIO device a driver instance drives"
   "The io-resource budget names the PCI function a driver instance drives, and nothing else. The root cannot declare a fixed MMIO device, such as the second PL011 of QEMU virt, only for the generations that ask for it. A pinned address on every qemu-arm-virt boot would shift the ordinals of virtio and PCI devices in other compositions. The serial port item `zenoh-serial-port` needs this declaration.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "contracts/io-resource/v3/**";
       "contracts/io-resource/model/io-resource.zt";
