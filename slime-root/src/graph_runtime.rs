@@ -243,6 +243,11 @@ pub(crate) static mut DEVICE_PAGE: FreePage = FreePage([0; GRANULE_SIZE]);
 pub(crate) static mut AUTHORITY_MMIO_PAGES: [FreePage; VIRTIO_MMIO_GRANULES] =
     [const { FreePage([0; GRANULE_SIZE]) }; VIRTIO_MMIO_GRANULES];
 
+/// The standing window onto the one declared MMIO device a generation names. The register granule stays mapped until its
+/// driver maps the frame into its own VSpace.
+#[cfg(all(not(slime_boot_selector), slime_root_console_pl011))]
+pub(crate) static mut MMIO_DEVICE_PAGE: FreePage = FreePage([0; GRANULE_SIZE]);
+
 /// The root's window onto the configuration space of the one PCI function a
 /// generation declares. Only the root reads or writes it.
 #[cfg(all(not(slime_boot_selector), slime_root_console_pl011))]
