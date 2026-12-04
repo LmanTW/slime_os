@@ -2740,16 +2740,6 @@ def rmw_graph_put_main(controls_only: bool) -> int:
     return 0
 
 
-LIVE_CRATE = ROOT / "verification" / "zenoh-live"
-# The ROS environment is read from the operator's shell, never from a path this checker invents: the pinned packages are
-# not in `flake.nix`, so the operator names them. A missing variable is a refusal, not a skipped run.
-LIVE_ENVIRONMENT = ("SLIME_ROS_ENV", "SLIME_RMW_ZENOHD", "SLIME_ROS_TALKER", "SLIME_ROS_LISTENER")
-LIVE_ROUTER_PORT = 7447
-LIVE_SETTLE_S = 3
-LIVE_PROGRAM_S = 60
-LISTENER_LINE = re.compile(r"I heard: \[(Hello Slime \d+)\]")
-
-
 def live_environment() -> dict[str, str]:
     missing = [name for name in LIVE_ENVIRONMENT if not _os.environ.get(name)]
     if missing:
