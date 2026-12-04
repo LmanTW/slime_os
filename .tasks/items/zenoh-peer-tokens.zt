@@ -29,7 +29,6 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
       "components/applications/lidar-publisher/**";
       "components/proto/src/zenoh_profile.rs";
       "contracts/zenoh-profile/v1/**";
-      "verification/zenoh-xcheck/**";
     };
     nonGoals = {
       h.nonGoal "INTEREST, in any session. zenoh-liveliness-roles reads and answers it in a client-role session, and a plain session keeps refusing it." h.agentDefault;
@@ -42,7 +41,7 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
     requirements = {
       h.req "decodes-the-upstream-bytes"
         "The decoder reads a token declaration and both token undeclaration forms (a null or restating wire-expression extension, and the bare form behind the network QoS extension), as the upstream encoder wrote them. Each decoded field equals the value the frame was built from."
-        { "zenoh_xcheck_check"; "zenoh_tokens_check"; };
+        { "zenoh_tokens_check"; };
       h.req "tracks-by-id"
         "The session holds a peer token by id alone. A declaration under a held id or past the table is declaration-limit. An undeclaration for an id not held is unknown-declaration. A frame refused midway leaves the table as it was, and closing the session empties it."
         { "zenoh_session_check"; "zenoh_tokens_check"; };
@@ -55,7 +54,6 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
     };
     acceptance = {
       h.observed "zenoh_tokens_check";
-      h.observed "zenoh_xcheck_check";
       h.observed "zenoh_encoder_check";
       h.observed "zenoh_session_check";
       h.observed "zenoh_stock_check";
@@ -65,6 +63,11 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
       h.observed "zenoh_liveliness_check";
     };
     decisions = {
+      h.decided "xcheck-is-its-own-item"
+        "This item does not bind zenoh_xcheck_check. The comparison of token frames with the upstream crates belongs to zenoh-peer-tokens-xcheck"
+        "the xcheck harness sends no token, so the target gives the same result with or without a decoder and cannot grade decodes-the-upstream-bytes; zenoh_tokens_check grades it with two frames pinned to upstream bytes"
+        (h.fromHuman "Unbind xcheck, plan it as its own item" "board answer on pull request 1370, 2026-12-04")
+        { "decodes-the-upstream-bytes"; };
       h.decided "ids-not-keys"
         "The session keeps the ids of peer tokens and no keys"
         "nothing in this item answers an INTEREST or lists a token, so a key would add 129 bytes of storage for each slot and move the arithmetic of contracts/zenoh-link-limits"
@@ -80,11 +83,6 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
         "the scenario's bytes are in scripts/lib/zenoh_queries_exam.py, a grader file that the exam pull request changes, and in the generated constants, which an implementation pull request may change only under the owns of an item that is #active, and zenoh-queries-token-swap owns the file"
         h.agentDefault
         { "defaults-unchanged"; };
-    };
-    knownLimits = {
-      h.knownLimit "zenoh_xcheck_check"
-        "The upstream comparison covers the plain DECLARE and the form behind the network QoS extension, on the plain demo keys and ids across every LEB128 width. It shows no rmw_zenoh or router traffic and no capture of a stock peer sending a token."
-        h.agentDefault;
     };
   };
 
