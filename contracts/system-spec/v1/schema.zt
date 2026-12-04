@@ -244,6 +244,7 @@ SystemIoResourceBudget :: type {
   bufferLoans : Int;
   device? : Int;
   pciFunction? : SystemPciFunction;
+  mmioKind? : Int;
 };
 
 -- IO4 exact network-destination authority, as `NetworkDestinationEntry`.

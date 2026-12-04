@@ -1,7 +1,7 @@
 //! Generation-authenticated per-driver hardware-resource budgets.
 use crate::sha256::Sha256;
 pub const MAGIC: [u8; 8] = *b"SLIMEIO\0";
-include!("generated/io_resource.rs");
+include!("generated/io_resource_v3.rs");
 pub const MAX_BYTES: usize = HEADER_BYTES + MAX_DRIVERS * ENTRY_BYTES;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {
@@ -18,6 +18,8 @@ pub enum DecodeError {
     BadPciFunction,
     /// Two driver instances named the same PCI function.
     DuplicatePciFunction,
+    /// Two driver instances named the same declared MMIO device.
+    DuplicateMmioDevice,
     Impossible,
 }
 /// The PCI function a driver instance drives, as its budget entry declares it.
@@ -77,6 +79,9 @@ pub struct DriverQuota {
     pub device: u32,
     /// The PCI function this driver instance drives, if any.
     pub pci_function: Option<PciFunction>,
+    /// The declared MMIO device this driver instance drives, if any. It is a
+    /// kind the root maps to an address it pins itself, never an address.
+    pub mmio_kind: Option<u32>,
 }
 #[derive(Debug, Clone, Copy)]
 pub struct IoResourceBudget<'a> {
@@ -132,6 +137,12 @@ impl<'a> IoResourceBudget<'a> {
                     && left.address() == right.address()
                 {
                     return Err(DecodeError::DuplicatePciFunction);
+                }
+                // A declared MMIO device is exclusive for the same reason.
+                if let (Some(left), Some(right)) = (earlier.mmio_kind, entry.mmio_kind)
+                    && left == right
+                {
+                    return Err(DecodeError::DuplicateMmioDevice);
                 }
             }
         }
@@ -227,6 +238,10 @@ fn decode_entry(bytes: &[u8], index: usize) -> Result<DriverQuota, DecodeError> 
             u32_at(entry, OFF_ENTRY_PCI_ADDRESS)?,
             u32_at(entry, OFF_ENTRY_PCI_IDENTITY)?,
         )?,
+        mmio_kind: match u32_at(entry, OFF_ENTRY_MMIO_KIND)? {
+            0 => None,
+            kind => Some(kind),
+        },
     })
 }
 fn u32_at(bytes: &[u8], offset: usize) -> Result<u32, DecodeError> {
@@ -269,6 +284,7 @@ mod tests {
             buffer_loans: 2,
             device,
             pci_function: None,
+            mmio_kind: None,
         }
     }
     const XHCI: PciFunction = PciFunction {
@@ -332,6 +348,11 @@ mod tests {
                     OFF_ENTRY_PCI_IDENTITY,
                     OFF_ENTRY_PCI_IDENTITY_END,
                     q.pci_function.map_or(0, |pci| pci.identity()),
+                ),
+                (
+                    OFF_ENTRY_MMIO_KIND,
+                    OFF_ENTRY_MMIO_KIND_END,
+                    q.mmio_kind.unwrap_or(0),
                 ),
             ] {
                 bytes[o + start..o + end].copy_from_slice(&value.to_le_bytes());
@@ -466,7 +487,60 @@ mod tests {
         );
     }
 
-    /// A version 1 table has 64-byte entries; reading it with the version 2
+    #[test]
+    fn a_declared_mmio_device_round_trips() {
+        let driver = DriverQuota {
+            mmio_kind: Some(1),
+            ..quota(1)
+        };
+        let bytes = build(&[driver]);
+        let budget = IoResourceBudget::decode(&bytes).unwrap();
+        assert_eq!(budget.driver(0).unwrap().mmio_kind, Some(1));
+        assert_eq!(budget.driver(0).unwrap().pci_function, None);
+    }
+
+    #[test]
+    fn a_zero_mmio_kind_declares_no_device() {
+        let bytes = build(&[quota(1)]);
+        let budget = IoResourceBudget::decode(&bytes).unwrap();
+        assert_eq!(budget.driver(0).unwrap().mmio_kind, None);
+    }
+
+    #[test]
+    fn two_drivers_cannot_name_one_mmio_device() {
+        let with = |id, device| DriverQuota {
+            mmio_kind: Some(1),
+            ..at(id, device)
+        };
+        assert_eq!(
+            IoResourceBudget::decode(&build(&[with(1, 0), with(2, 1)])).unwrap_err(),
+            DecodeError::DuplicateMmioDevice
+        );
+    }
+
+    #[test]
+    fn different_mmio_kinds_are_not_duplicates() {
+        let with = |id, device, kind| DriverQuota {
+            mmio_kind: Some(kind),
+            ..at(id, device)
+        };
+        assert!(IoResourceBudget::decode(&build(&[with(1, 0, 1), with(2, 1, 2)])).is_ok());
+    }
+
+    /// A version 2 table has 72-byte entries; reading it with the version 3
+    /// layout would misplace every field after the first entry.
+    #[test]
+    fn a_version_2_table_is_refused() {
+        let mut bytes = build(&[quota(1)]);
+        bytes[OFF_HEADER_FORMAT_VERSION..OFF_HEADER_FORMAT_VERSION_END]
+            .copy_from_slice(&2u32.to_le_bytes());
+        assert_eq!(
+            IoResourceBudget::decode(&bytes).unwrap_err(),
+            DecodeError::UnsupportedVersion
+        );
+    }
+
+    /// A version 1 table has 64-byte entries; reading it with the version 3
     /// layout would misplace every field after the first entry.
     #[test]
     fn a_version_1_table_is_refused() {
