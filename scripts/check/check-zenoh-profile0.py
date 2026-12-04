@@ -185,6 +185,7 @@ import zserial_wire
 import zenoh_service_arm
 import zenoh_service_component_exam
 import zenoh_service_fault_exam
+import zenoh_service_hostile_exam
 import zenoh_service_four_exam
 import zenoh_service_peer_exam
 import zenoh_grants_table_exam
@@ -4555,6 +4556,45 @@ def service_fault_main(controls_only: bool) -> int:
     return 0
 
 
+SERVICE_HOSTILE_CONTROLS = 80
+HOSTILE_LINE = re.compile(r"^\[(?:zenoh-service|zenoh-peer|mallory|zenoh-hostile-supervisor)\] ")
+
+
+def service_hostile_main(controls_only: bool) -> int:
+    """The composition with a holder that breaks the protocol. The facts are read first. The arm then boots the image under
+    QEMU, and the judge reads the lines of the service, the peer, the hostile holder and the supervisor."""
+    exam = zenoh_service_hostile_exam
+    try:
+        refusals = exam.fact_controls() + exam.controls()
+        if refusals != SERVICE_HOSTILE_CONTROLS:
+            fail(f"service-hostile: {refusals} controls, the checker pins {SERVICE_HOSTILE_CONTROLS}")
+        if controls_only:
+            print(f"zenoh profile 0 service-hostile judge: refused {refusals} corrupted inputs")
+            return 0
+        cases = exam.check_facts()
+    except exam.HostileExamError as error:
+        fail(f"service-hostile: {error}")
+    with tempfile.TemporaryDirectory() as scratch:
+        transcript = _Path(scratch) / "transcript.txt"
+        arm = subprocess.run(
+            [_sys.executable, str(ROOT / "scripts" / "check" / "check-sel4-io-network-plane.py"), "--arm", "zenoh-service-hostile", "--transcript", str(transcript)],
+            cwd=ROOT, capture_output=True, text=True, env={**_os.environ},
+        )
+        if arm.returncode != 0:
+            _sys.stderr.write((arm.stdout + arm.stderr)[-4000:])
+            fail(f"service-hostile: the zenoh-service-hostile arm exited {arm.returncode}")
+        lines = [line.strip() for line in transcript.read_text(encoding="utf-8").splitlines() if HOSTILE_LINE.match(line.strip())]
+    try:
+        published, denied, received = exam.judge(lines)
+    except exam.HostileExamError as error:
+        fail(f"service-hostile: {error}")
+    observed = cases + published + denied + received
+    print(f"[zenoh-profile0] slice=service-hostile cases={observed} refusals={refusals} controls={refusals}")
+    devloop_observations.record(casesObserved=observed, negativeControlsRefused=refusals)
+    print("zenoh profile 0 service-hostile check: a holder broke the protocol and the service answered it and served the others")
+    return 0
+
+
 SERVICE_STACK_BOOT_CONTROLS = 32
 
 
@@ -5239,7 +5279,7 @@ def lost_holder_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "router", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -5342,6 +5382,8 @@ def main() -> int:
         return service_booted_main(arguments.controls_only)
     if arguments.slice == "service-fault":
         return service_fault_main(arguments.controls_only)
+    if arguments.slice == "service-hostile":
+        return service_hostile_main(arguments.controls_only)
     if arguments.slice == "router":
         return router_main(arguments.controls_only)
     if arguments.slice == "stack-boot":

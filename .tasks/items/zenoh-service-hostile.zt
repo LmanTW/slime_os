@@ -1,0 +1,87 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a240c9-b847-71b9-b379-b05e40e896fe" "zenoh-service-hostile" "zenoh-service-core"
+  "A booted composition shows the Zenoh service answering a holder that breaks the protocol"
+  "The Zenoh service answers a control message of the wrong length with a denial. It completes a ring request that the queue refuses as malformed. It refuses a request from a holder that has detached. Host tests cover the server half. No boot has a holder that sends any of these, so the two branches of `holders.rs` that answer them have never run in a guest.")
+  with {
+    owns = {
+      "components/applications/zenoh-hostile-supervisor/**";
+      "components/applications/zenoh-holder-hostile/**";
+      "contracts/component-spec/v1/components/zenoh-hostile-supervisor.zti";
+      "contracts/component-spec/v1/components/zenoh-holder-hostile.zti";
+      "contracts/system-spec/v1/systems/sel4-zenoh-service-hostile.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-zenoh-service-hostile.zti";
+      "contracts/composition-inventory/v1/inventory.zti";
+      "contracts/system-image-closure/v3/closures/sel4-zenoh-service-hostile.zti";
+      "contracts/system-test-run/v2/runs/sel4-zenoh-service-hostile.zti";
+      "scripts/generate/generate-system-test-runs.py";
+      "Cargo.toml";
+      "Cargo.lock";
+    };
+    nonGoals = {
+      h.nonGoal "A holder that faults or dies. `zenoh-service-fault` covers a death, and the roster's expiry is graded on the host only." h.agentDefault;
+      h.nonGoal "A fault during an exchange. The supervisor spawns `alpha` after `mallory` has exited, so nothing is published while `mallory` runs." h.agentDefault;
+      h.nonGoal "A change to the service, the roster, the server half, the queue or the existing judges." h.agentDefault;
+      h.nonGoal "A fifth holder and a stalled link. Both stay documented limits." h.agentDefault;
+      h.nonGoal "A publish after the detach. The control endpoint answers a publish as unsupported whatever the session's state, so it shows nothing about a settled holder." h.agentDefault;
+      h.nonGoal "Whether the root frees the memory behind the hostile holder's ring. The judge reads what the service prints." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-composition-runs-the-hostile-holder-first"
+        "The system spec of `sel4-zenoh-service-hostile` (generation 179) declares the instance `zenoh-hostile-supervisor`, owned by `root`. It declares the instances `mallory`, `alpha`, `beta`, `zenoh-service` and `zenoh-peer`, owned by the supervisor. It declares no supervision binding. The supervisor spawns `alpha` only after it has read the exit of `mallory`."
+        { "zenoh_service_hostile_check"; };
+      h.req "the-service-answers-each-step"
+        "`mallory` attaches with one subscribe row. It sends 31 bytes on its control endpoint and is answered with the status -1. It writes a ring slot with the magic 0 and is answered with the status 4, malformed. It detaches and is answered with the status 0. It sends an attach and is answered with the status -1. The statuses are the ones the service gave in one boot."
+        { "zenoh_service_hostile_check"; };
+      h.req "the-service-ends-the-session-once"
+        "The service prints one attach and one detach for `mallory`, in that order. It prints no reclaim. `mallory` exits with the status 0, and the supervisor prints that line before the service attaches `alpha`."
+        { "zenoh_service_hostile_check"; };
+      h.req "the-survivors-exchange-after-the-hostile-holder"
+        "`alpha` attaches after the supervisor's line and publishes four samples. Each reaches 2 holders, the rows of `beta` and `mallory`. `beta` is delivered all four. The peer receives each once. `beta` is refused once. Every component exits with the status 0."
+        { "zenoh_service_hostile_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 80 inputs. 22 remove one declaration from a synthetic file set. 58 corrupt an honest transcript."
+        { "zenoh_service_hostile_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_hostile_check" {
+        h.count "casesObserved" 31;
+        h.count "negativeControlsRefused" 80;
+      };
+    };
+    decisions = {
+      h.decided "one-composition-with-a-hostile-holder-only"
+        "The composition holds one hostile holder. A fault in mid-exchange is not in it."
+        "the human chose one composition for the hostile holder only. A victim that faults after `alpha` has begun to publish is a second composition"
+        (h.fromHuman "One composition: hostile holder only" "Board question, 2026-12-04, answering how many compositions close the service gaps")
+        { "the-composition-runs-the-hostile-holder-first"; };
+      h.decided "a-supervisor-orders-the-holders"
+        "A new component `zenoh-hostile-supervisor` spawns `mallory` before `alpha` and waits for its exit."
+        "the service ends once every named holder has settled. `beta` stays attached while `mallory` sends its last request, so the service still reads that endpoint"
+        h.agentDefault
+        { "the-composition-runs-the-hostile-holder-first"; "the-service-ends-the-session-once"; };
+      h.decided "the-late-request-is-an-attach"
+        "The request after the detach is an attach."
+        "a publish on the control endpoint is answered as unsupported in every state. An attach is refused because the session has ended, so it shows the settled state"
+        h.agentDefault
+        { "the-service-answers-each-step"; };
+      h.decided "the-reach-counts-rows"
+        "The judge pins `reached=2` for each publication."
+        "the core counts every holder with a subscribe row on the key, whatever its session, and the roster exam states it. A boot that printed another number would show a change to the core"
+        h.agentDefault
+        { "the-survivors-exchange-after-the-hostile-holder"; };
+      h.decided "the-service-is-built-for-three-holders-here"
+        "The system spec declares limits of 3 holders and 3 grant rows for this composition. The component is built for 4 holders and 6 rows and serves a table below that."
+        "the composition holds the three holders the exam needs. The component refuses a table above its build size and serves one below it"
+        h.agentDefault
+        { "the-composition-runs-the-hostile-holder-first"; };
+      h.decided "no-implementation-pull-request-before-the-code"
+        "The planning pull request lands the exam and the item as `#planned`. The implementation pull request adds the components and the composition and sets `intent = #active`."
+        "the exam reads files that do not exist yet, so the recipe fails until the composition lands"
+        h.agentDefault
+        { "the-composition-runs-the-hostile-holder-first"; };
+    };
+  };
+
+item
