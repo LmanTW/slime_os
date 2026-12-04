@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a20e0a-ffa7-7721-a468-30b0e8c47190" "zenoh-peer-toke
   "A Profile 0 peer session decodes and tracks the liveliness tokens a peer declares and withdraws"
   "The plain Profile 0 session refuses a token declaration and a token undeclaration as unsupported-message, so a peer that declares a token gets a refusal and the link ends. Only the graph session and the client role read them, and each has its own decoder. Upstream eclipse-zenoh 1.0.0 writes D_TOKEN as `1e 66 <id> 00 <key>` and U_TOKEN with a null wire-expression extension. A working tree decoded and tracked both in the plain session and wrote them with the encoder. This item takes the token part of it. INTEREST is not in it: zenoh-liveliness-roles reads and answers an INTEREST in a client-role session, for tokens with a prefix key, and a plain session keeps refusing it. The exam is zenoh_tokens_check, added by zenoh-peer-tokens-session-exam.")
   with {
-    intent = #planned;
+    intent = #active;
     depends = {
       "01a208f8-8fee-75a7-a7db-ea499dafbd6a";
     };

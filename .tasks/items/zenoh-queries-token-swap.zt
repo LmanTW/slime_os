@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a22c46-e1c7-77ae-8403-271c59b10833" "zenoh-queries-t
   "The queries exam refuses a token through an alias, not a token declaration"
   "zenoh_queries_check pins the scenario refuse-token-declaration, a token declaration under a full key, as unsupported-message. zenoh-peer-tokens makes a plain session take that frame, so the scenario cannot stay. This item replaces it with refuse-token-through-alias, a token declared under a key alias the session does not hold, which a session that takes tokens still refuses. The exam keeps 15 refusals, 34 cases and 113 controls. The generated constants in components/lib/src/zenoh_queries/fixtures.rs carry the old bytes, and the Rust test the_constants_are_the_handed_off_record compares them with the exam's record, so zenoh_queries_check fails on main from this pull request until the pull request that implements zenoh-peer-tokens sets this item #active and regenerates them. This item owns the file for that reason.")
   with {
-    intent = #planned;
+    intent = #active;
     depends = {
       "01a20e0a-ffa7-7721-a468-30b0e8c47190";
     };

@@ -120,6 +120,8 @@ fn owned(events: &crate::zenoh_profile0::session::Events<'_>) -> Vec<Ev> {
             Event::Dropped { .. } => unreachable!("a session with one run drops nothing"),
             Event::QueryableDeclared { id } => Ev::QueryableDeclared(id),
             Event::QueryableUndeclared { .. }
+            | Event::TokenDeclared { .. }
+            | Event::TokenUndeclared { .. }
             | Event::QueryReceived { .. }
             | Event::ReplyDelivered { .. }
             | Event::QueryFinished { .. } => unreachable!("this exam carries no query"),
@@ -987,6 +989,8 @@ fn bounded(frame: &crate::zenoh_profile0::Frame<'_>) {
             | Network::Oam
             | Network::DeclareQueryable { .. }
             | Network::UndeclareQueryable { .. }
+            | Network::DeclareToken { .. }
+            | Network::UndeclareToken { .. }
             | Network::Request { .. }
             | Network::Response { .. }
             | Network::ResponseFinal { .. }

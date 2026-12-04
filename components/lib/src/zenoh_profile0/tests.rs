@@ -99,6 +99,12 @@ fn network_summary(message: &Network<'_>) -> String {
             )
         }
         Network::UndeclareQueryable { id } => format!("UNDECLARE_QUERYABLE:id={id}"),
+        Network::DeclareToken {
+            id,
+            mapping: m,
+            key,
+        } => format!("DECLARE_TOKEN:id={id},mapping={},key={key}", mapping(*m)),
+        Network::UndeclareToken { id } => format!("UNDECLARE_TOKEN:id={id}"),
         Network::Request {
             id,
             mapping: m,
@@ -255,7 +261,7 @@ fn run(vector: &Vector<'_>) -> String {
 #[test]
 fn corpus_agrees() {
     let all = vectors();
-    assert_eq!(all.len(), 129, "the corpus changed size");
+    assert_eq!(all.len(), 128, "the corpus changed size");
     let mut wrong = Vec::new();
     for vector in &all {
         let got = run(vector);
@@ -420,6 +426,8 @@ fn byte_flips_never_panic_and_stay_bounded() {
                             | Network::Oam
                             | Network::DeclareQueryable { .. }
                             | Network::UndeclareQueryable { .. }
+                            | Network::DeclareToken { .. }
+                            | Network::UndeclareToken { .. }
                             | Network::Request { .. }
                             | Network::Response { .. }
                             | Network::ResponseFinal { .. }

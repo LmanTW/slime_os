@@ -76,6 +76,8 @@ idDeclareSubscriber :: Int = 2;
 idUndeclareSubscriber :: Int = 3;
 idDeclareQueryable :: Int = 4;
 idUndeclareQueryable :: Int = 5;
+idDeclareToken :: Int = 6;
+idUndeclareToken :: Int = 7;
 -- The query messages, carried inside a FRAME beside PUSH.
 idRequest :: Int = 28;
 idResponse :: Int = 27;
@@ -185,6 +187,8 @@ profile ::= {
   idUndeclareSubscriber =;
   idDeclareQueryable =;
   idUndeclareQueryable =;
+  idDeclareToken =;
+  idUndeclareToken =;
   idRequest =;
   idResponse =;
   idResponseFinal =;

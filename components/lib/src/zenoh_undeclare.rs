@@ -257,6 +257,8 @@ fn bounded(frame: &crate::zenoh_profile0::Frame<'_>) {
             | Network::Oam
             | Network::DeclareQueryable { .. }
             | Network::UndeclareQueryable { .. }
+            | Network::DeclareToken { .. }
+            | Network::UndeclareToken { .. }
             | Network::Request { .. }
             | Network::Response { .. }
             | Network::ResponseFinal { .. }
