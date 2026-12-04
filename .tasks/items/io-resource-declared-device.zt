@@ -1,0 +1,67 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a23f93-62e0-758c-880f-f1b9a081bb6a" "io-resource-declared-device" "contracts"
+  "A budget entry declares the MMIO device a driver instance drives"
+  "The io-resource budget names the PCI function a driver instance drives, and nothing else. The root cannot declare a fixed MMIO device, such as the second PL011 of QEMU virt, only for the generations that ask for it. A pinned address on every qemu-arm-virt boot would shift the ordinals of virtio and PCI devices in other compositions. The serial port item `zenoh-serial-port` needs this declaration.")
+  with {
+    intent = #planned;
+    owns = {
+      "contracts/io-resource/v3/**";
+      "contracts/io-resource/model/io-resource.zt";
+      "contracts/generation-manifest/v1/schema.zt";
+      "contracts/system-spec/v1/schema.zt";
+      "contracts/block-authority/v1/schema.zt";
+      "boot-contracts/src/io_resource.rs";
+      "boot-contracts/src/generated/io_resource_v3.rs";
+      "scripts/build/generation_resources.py";
+      "scripts/build/io_resource_contract.py";
+      "scripts/generate/generate-boot-bindings.py";
+      "slime-root/src/generation.rs";
+      "slime-root/src/pci.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A root that binds a declared MMIO device. This item adds the declaration and makes every root refuse it. The root binding is a later item." h.agentDefault;
+      h.nonGoal "A physical address in a generation. The entry names a kind, and a root maps each kind it knows to an address that the root pins." h.agentDefault;
+      h.nonGoal "A change to `scripts/lib/boot_contracts.py`. The v3 layout is a module of its own under `scripts/build/`, as `contracts/resource-reader/v1` is, so that no grader file changes." h.agentDefault;
+      h.nonGoal "A negative control for the generator. The item changes a format and its reader, and the shared generator has none for this contract." h.agentDefault;
+      h.nonGoal "The docs that name `io-resource/v2`. A docs change is a process path, so it lands in its own pull request." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-entry-carries-one-kind-word"
+        "An entry of `contracts/io-resource/v3` is 76 bytes. It adds one `mmio_kind` word after the PCI words. A zero word means the entry declares no device."
+        { "contracts_source_check"; };
+      h.req "the-reader-refuses-an-older-table"
+        "The reader refuses a table of version 1 and a table of version 2, because their entries have another size."
+        { "test_host"; };
+      h.req "a-kind-is-exclusive"
+        "The builder refuses a kind that two drivers name, and the reader refuses it too. Both refuse a kind of 0 or above 0xFFFFFFFF."
+        { "test_host"; };
+      h.req "every-root-refuses-a-declared-device"
+        "No root binds a declared MMIO device yet. Admission refuses a generation that declares one, on every root."
+        { "test_host"; };
+    };
+    acceptance = {
+      h.observed "contracts_source_check";
+      h.observed "test_host";
+    };
+    decisions = {
+      h.decided "a-kind-and-not-an-address"
+        "The entry carries a kind that the root maps to an address it pins. It never carries an address."
+        "a generation that named an address could grant a driver an arbitrary register bank. A kind lets the root decide which banks exist"
+        h.agentDefault
+        { "the-entry-carries-one-kind-word"; };
+      h.decided "a-new-format-version"
+        "The declaration is `contracts/io-resource/v3`, with entries of 76 bytes. The wire has no optional slots."
+        "the reader refuses a total length that is not the header plus the count times the entry size. A version 2 reader would misplace every field after the first entry"
+        (h.fromHuman "Go ahead with io-resource v3" "board question on the budget field, 2026-12-02, choosing io-resource v3 over a driver-name gate and over stopping")
+        { "the-entry-carries-one-kind-word"; "the-reader-refuses-an-older-table"; };
+      h.decided "the-layout-is-a-builder-module"
+        "The generated Python layout of v3 is `scripts/build/io_resource_contract.py`. `scripts/lib/boot_contracts.py` keeps its v2 section."
+        "`boot_contracts.py` grades bound targets, so a change to it needs a new item and cannot ride an implementation pull request. `contracts/resource-reader/v1` took the same route"
+        h.agentDefault
+        { "the-entry-carries-one-kind-word"; };
+    };
+  };
+
+item
