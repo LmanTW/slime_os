@@ -24,6 +24,7 @@ const RESOLUTION: u8 = p::DEFAULT_RESOLUTION as u8;
 const VERSION: u8 = p::PROTOCOL_VERSION as u8;
 const WHATAMI_PEER: u8 = p::WHATAMI_PEER as u8;
 const WHATAMI_CLIENT: u8 = p::WHATAMI_CLIENT as u8;
+const WHATAMI_ROUTER: u8 = p::WHATAMI_ROUTER as u8;
 const GID_LEN_BYTE: u8 = GID_BYTES as u8;
 /// Batch size an INIT states by omitting its size parameters.
 const DEFAULT_BATCH_SIZE: u16 = u16::MAX;
@@ -246,6 +247,16 @@ pub fn init_ack(
     cookie: &[u8],
 ) -> Result<usize, EncodeError> {
     init(out, zid, batch_size, Some(cookie), false, WHATAMI_PEER)
+}
+
+/// INIT_ACK as a router: the peer form with `whatami` 0 and no other byte different.
+pub fn init_ack_router(
+    out: &mut [u8],
+    zid: &[u8],
+    batch_size: u16,
+    cookie: &[u8],
+) -> Result<usize, EncodeError> {
+    init(out, zid, batch_size, Some(cookie), false, WHATAMI_ROUTER)
 }
 
 /// INIT_ACK that accepts the peer's QoS offer, one byte after the rest of the message.

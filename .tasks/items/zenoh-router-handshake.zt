@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a23fad-241b-730d-ae4a-a3dc2579400d" "zenoh-router-ha
   "A Profile 0 listener takes the router role and answers an INIT_SYN as `rmw_zenohd` does"
   "A Profile 0 listener answers every INIT_SYN as a peer, with `whatami` 1, and refuses the INIT_SYN of a client or a router. `rmw_zenohd` is a router and answers with `whatami` 0. No session of this repository announces itself as a router. A client-role connector can open a session only with a process that is not ours.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";
