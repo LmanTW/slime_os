@@ -147,6 +147,7 @@ import zenoh_rmw_component_exam
 import zenoh_rmw_peer_component_exam
 import zenoh_rmw_data_exam
 import zenoh_rmw_client_exam
+import zenoh_router_exam
 import zenoh_rmw_client_put_exam
 import zenoh_rmw_token_exam
 import zenoh_rmw_entity_exam
@@ -4535,6 +4536,61 @@ def reclaim_release_main(controls_only: bool) -> int:
     return 0
 
 
+ROUTER_FILTER = "zenoh_profile0::router_role_tests::"
+# The exam's own Rust test, by name: a filter that matches nothing passes silently.
+ROUTER_TESTS = tuple(f"zenoh_profile0::router_role_tests::{name}" for name in (
+    "the_router_exam",
+))
+
+
+def exam_lines_router(output: str) -> list[str]:
+    """The `[zenoh-exam] router ...` lines of a run, with the marker removed."""
+    return [line for line in exam_lines(output) if line.startswith("router ")]
+
+
+def run_router() -> list[str]:
+    # The captures reach the Rust test only through this variable, one run to a line: name, INIT_SYN, INIT_ACK, OPEN_ACK.
+    environment = {**_os.environ, "ZENOH_RMW_ROUTER_RUNS": "\n".join(" ".join(run) for run in zenoh_rmw_router.RUNS)}
+    stdout, output = cargo_tests((ROUTER_FILTER,), environment)
+    passed = tests_passed(output)
+    missing = [name for name in ROUTER_TESTS if name not in passed]
+    if missing:
+        fail(f"router: the exam's tests did not run and pass ({len(missing)} of {len(ROUTER_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines_router(stdout)
+
+
+def router_main(controls_only: bool) -> int:
+    sample = "\n".join(f"test {name} ... ok" for name in ROUTER_TESTS[1:])
+    if all(name in tests_passed(sample) for name in ROUTER_TESTS):
+        fail("control: a run with a router exam test missing was read as complete")
+    exam = zenoh_router_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        positive, refusals = exam.judge(exam.good_lines())
+    except exam.RouterExamError as error:
+        fail(str(error))
+    if positive + refusals != exam.PINNED_CASES:
+        fail(f"router: an honest transcript is {positive + refusals} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"router: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"router: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"router: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 router judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = exam.judge(run_router())
+    except exam.RouterExamError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=router cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 router check: a listener with the router role wrote the INIT_ACK and the OPEN_ACK of rmw_zenohd, and a listener with no router role still refused a client and a router")
+    return 0
+
+
 GRANTS_TABLE_TEST = "every_table_decodes_to_its_rows_or_is_refused"
 TABLE_LINE = re.compile(r"\[zenoh-exam\] (grantstable .*)$")
 
@@ -5047,7 +5103,7 @@ def lost_holder_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "router", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -5146,6 +5202,8 @@ def main() -> int:
         return service_booted_main(arguments.controls_only)
     if arguments.slice == "service-fault":
         return service_fault_main(arguments.controls_only)
+    if arguments.slice == "router":
+        return router_main(arguments.controls_only)
     if arguments.slice == "stack-boot":
         return stack_boot_main(arguments.controls_only)
     if arguments.slice == "stack-compositions":
