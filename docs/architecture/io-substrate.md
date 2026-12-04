@@ -14,7 +14,7 @@ completion schema.
 Current owners:
 
 - generic queue/epoch/lease format: `contracts/io-queue/v1/`;
-- hardware authority and budgets: `contracts/io-resource/v2/`,
+- hardware authority and budgets: `contracts/io-resource/v3/`,
   `contracts/block-authority/v1/`, `boot-contracts/src/io_resource.rs`, and
   `slime-root/src/{device,io_resource,pci}.rs`;
 - shared ring adapters: `components/lib/src/`;
@@ -97,6 +97,10 @@ IO1's budget supplies a per-instance device ordinal throughout device identity.
 Since io-resource v2, a budget entry may also declare one PCI function: its
 bus, device and function, and its vendor and device identity. The
 [PCI function binding](#pci-function-binding) section states which root binds it.
+Since io-resource v3, a budget entry may also declare one MMIO device by kind. The kind
+is a number, never an address. A root that binds declared devices maps each kind it
+knows to an address it pins itself. No root binds one yet, so admission refuses a
+generation that declares one.
 `sel4-recovery` declares a writable recovery disk and byte-identity-checked
 read-only guard disk; `sel4-transfer` declares a source and receiver. Each has two
 driver instances; read-only refusal belongs to driver ring authority.
