@@ -39,8 +39,8 @@ main :: { write : FsWrite; env : Env; } -> Unit ! { * fs.WholeWriteEffects; * en
   = caps => [
     root := env.get caps.env "SLIME_BOOT_BINDINGS_ROOT" ?? ".";
     bindings := render s.format;
-    pythonPath := t.join "" { root; "/io_resource.py"; };
-    rustPath := t.join "" { root; "/io_resource.rs"; };
+    pythonPath := t.join "" { root; "/io_resource_v3.py"; };
+    rustPath := t.join "" { root; "/io_resource_v3.rs"; };
     fs.writeAll caps.write pythonPath bindings.python;
     fs.writeAll caps.write rustPath bindings.rust
   ];

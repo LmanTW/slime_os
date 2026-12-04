@@ -1,7 +1,7 @@
 //! Generation-authenticated per-driver hardware-resource budgets.
 use crate::sha256::Sha256;
 pub const MAGIC: [u8; 8] = *b"SLIMEIO\0";
-include!("generated/io_resource.rs");
+include!("generated/io_resource_v3.rs");
 pub const MAX_BYTES: usize = HEADER_BYTES + MAX_DRIVERS * ENTRY_BYTES;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DecodeError {

@@ -97,6 +97,11 @@ GENERATORS = (
         "normalized_interface_schemas.rs",
     ),
     (
+        ROOT / "contracts" / "io-resource" / "v2" / "schema.zt",
+        "io_resource.py",
+        "io_resource.rs",
+    ),
+    (
         ROOT / "contracts" / "network-application" / "v4" / "schema.zt",
         "network_application.py",
         "network_application.rs",
@@ -144,8 +149,8 @@ BUILDER_GENERATORS = (
     ),
     (
         ROOT / "contracts" / "io-resource" / "v3" / "gen_rust.zt",
-        "io_resource.py",
-        "io_resource.rs",
+        "io_resource_v3.py",
+        "io_resource_v3.rs",
         ROOT / "scripts" / "build" / "io_resource_contract.py",
     ),
 )
