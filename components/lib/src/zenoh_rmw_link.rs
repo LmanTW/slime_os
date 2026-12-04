@@ -599,3 +599,7 @@ include!("zenoh_rmw_link/exam.rs");
 #[cfg(test)]
 #[path = "zenoh_rmw_link/client_tests.rs"]
 mod client_tests;
+
+#[cfg(test)]
+#[path = "zenoh_rmw_link/put_tests.rs"]
+mod put_tests;

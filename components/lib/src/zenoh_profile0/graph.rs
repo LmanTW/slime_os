@@ -907,7 +907,7 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
                 id >> 32 == Kind::Subscriber.tag() && held == key.as_bytes()
             })
         });
-        if !declared {
+        if !declared && !self.inner.is_client() {
             return Err(SessionError::UndeclaredKey.into());
         }
         let outcome = self.inner.graph_send_put(key, attachment, payload, out)?;
