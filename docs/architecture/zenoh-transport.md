@@ -443,9 +443,17 @@ The declared stack is 32768 bytes. The measured depth of the call path varies by
 bounds it and does not pin it. The measurement is a debug build on x86_64 and covers the frames of the core, the link, the
 server and the arrays of `main`.
 
+A holder that faults another way is reclaimed the same way. One boot of `sel4-zenoh-service-fault` ran with `victim` changed to
+execute an undefined instruction in place of the null write. The root reported `kind=UserException`, where a null write is
+`kind=VirtualMemory`. It then printed `terminated cause=fault` and `holder reclaimed task=4 charges=2 actions=2`. The supervisor read
+the fault, and the service printed `holder reclaimed holder=victim cause=dead`. seL4 printed no `Caught` line for either kind, so
+the arm's failure markers did not change. The service learns of a death through its supervision handle and never reads the kind.
+That boot ran on a working tree with the change and was not committed, so no recipe grades it. The composition keeps its null write.
+
 What is not shown: a second boot, a boot with more than four holders, a malformed request from a holder component, or a stalled
 link under QEMU. No boot has a holder that faults during an exchange, because the supervisor spawns `alpha` after it has read the
-fault. No boot has a fault of another kind than a null write. The release of the memory behind a reclaimed holder's
+fault. No graded boot has a fault of another kind than a null write, and no boot of any kind has an unknown syscall or a
+capability fault. The release of the memory behind a reclaimed holder's
 buffers is not graded. The stack depth on seL4 is measured in one run of each of three compositions, with
 four samples each. A fault during an exchange, a stalled link or more rows can need more. A run that overflows the stack prints no line. The host test
 does not cover the network attachment, `holders::serve` or `holders::drive`. The seL4 line counts them, in those runs.
