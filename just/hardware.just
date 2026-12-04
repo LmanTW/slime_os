@@ -153,6 +153,17 @@ zenoh_rmw_graph_client_check:
 zenoh_rmw_client_put_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-client-put
 
+# Judges the Put path of a Profile 0 graph link with the client role. A router declares no subscriber to a client, and a graph
+# session refused a Put on a key its peer did not declare, so a graph link that opened with a router could subscribe and never
+# publish. A graph link with the role writes a Put on a valid key with no such declaration, and a graph link with no role still
+# refuses one. The Rust tests drive the link through the handshakes of two runs of rmw_zenohd, captured by
+# scripts/lib/zenoh_rmw_router_data.py, three ways, and publish four Puts. The bytes equal what the plain client-role link
+# writes. The expectation is scripts/lib/zenoh_rmw_graph_put_exam.py. No router runs here. Nothing needs a registry or a ROS
+# install.
+[group('hardware')]
+zenoh_rmw_graph_put_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-graph-put
+
 # Judges the liveliness tokens a Profile 0 link with the client role writes. ros2 builds `ros2 node list` and `ros2 topic list`
 # from tokens under @ros2_lv, so a node that writes none is invisible to them. A link with the role declares the node token and
 # the publisher token of a node, withdraws one and closes. The Rust tests drive the link through the handshakes of two runs of

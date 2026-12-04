@@ -1,0 +1,75 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a23fcd-d51a-75f6-aaa3-96eac4fc116a" "zenoh-parity-graph-put" "zenoh-transport"
+  "A graph link with the client role writes a Put through a router that declared no subscriber"
+  "`GraphSessionOf::send_put` writes a Put only on a key its peer declared a subscriber for, and `rmw_zenohd` declares none to a client. A graph link with the client role opens with a router and subscribes, and its first Put is `undeclared-key`. A probe against a live router showed this. With the check skipped for a client, the link wrote six Puts and a stock `demo_nodes_cpp listener` heard all six.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_profile0/graph.rs";
+      "components/lib/src/zenoh_rmw_link.rs";
+      "components/lib/src/zenoh_rmw_link/**";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the plain session or the plain link. Their client-role Put is judged by `zenoh_rmw_client_put_check` and stays as it is." h.agentDefault;
+      h.nonGoal "A change to what a graph link with no client role writes or refuses. It still refuses a Put on a key its peer did not declare." h.agentDefault;
+      h.nonGoal "A Put in fragments, a Put with a timestamp, a Put on a key other than the chatter key, and a payload over 32 bytes." h.agentDefault;
+      h.nonGoal "An INTEREST the link writes and the answer it reads, and a liveliness token the graph link writes. Each needs its own item." h.agentDefault;
+      h.nonGoal "A live router and a ROS install. The exam replays two runs that `rmw_zenohd` wrote. A checked-in live run of the graph link is a later item." h.agentDefault;
+      h.nonGoal "A component, a composition, a system spec or a QEMU gate that runs the link." h.agentDefault;
+    };
+    requirements = {
+      h.req "graph-client-writes-puts-with-no-peer-declaration"
+        "A graph link with the client role, open with each captured router handshake, writes four Puts on the chatter key. Each FRAME equals what `zenoh_wire.push_put` writes in the peer form with the sender mapping. The link writes the same bytes fed whole, one byte at a time and all at once."
+        { "zenoh_rmw_graph_put_check"; };
+      h.req "graph-put-bytes-equal-the-plain-link"
+        "The bytes the graph link wrote before its close are the bytes `zenoh_rmw_client_put_exam` builds for the plain client-role link: the client INIT_SYN, the OPEN_SYN and the four FRAMEs."
+        { "zenoh_rmw_graph_put_check"; };
+      h.req "graph-put-closes-clean"
+        "A local close writes a CLOSE with reason 0. The link then holds no queued sample and no subscription."
+        { "zenoh_rmw_graph_put_check"; };
+      h.req "graph-put-refuses-what-it-must"
+        "A graph link with no client role refuses a Put on an undeclared key as `undeclared-key`. A graph link with the client role refuses a Put before the session is open as `not-open`. It refuses a payload over the bound as `over-bound` and a short attachment as `encode`. It refuses a Put while the send slot holds a batch as `send-busy`."
+        { "zenoh_rmw_graph_put_check"; };
+      h.req "defaults-unchanged"
+        "A graph session and a graph link with no client role, and the plain session and link, decode and encode as before. The captured rmw_zenoh sessions, the graph, the data path, the plain client-role link and its Put path are reproduced unchanged."
+        { "zenoh_rmw_check"; "zenoh_rmw_graph_check"; "zenoh_rmw_link_check"; "zenoh_rmw_data_check"; "zenoh_rmw_data_link_check"; "zenoh_rmw_client_check"; "zenoh_rmw_router_link_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_graph_client_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 68 corrupted records before it judges the run: 63 transcripts and the 5 corrupted handshake records the plain Put exam also refuses."
+        { "zenoh_rmw_graph_put_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_graph_put_check" {
+        h.count "casesObserved" 25;
+        h.count "negativeControlsRefused" 68;
+      };
+      h.observed "zenoh_rmw_check";
+      h.observed "zenoh_rmw_graph_check";
+      h.observed "zenoh_rmw_link_check";
+      h.observed "zenoh_rmw_data_check";
+      h.observed "zenoh_rmw_data_link_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_router_link_check";
+      h.observed "zenoh_rmw_client_put_check";
+      h.observed "zenoh_rmw_graph_client_check";
+    };
+    decisions = {
+      h.decided "the-graph-link-skips-the-declared-key-check-for-a-client"
+        "`GraphSessionOf::send_put` skips the declared-key check when the session has the client role. A session with no role keeps it."
+        "a router declares no subscriber to a client, and the plain session already skips the check for a whole Put with the client role"
+        h.agentDefault
+        { "graph-client-writes-puts-with-no-peer-declaration"; "graph-put-refuses-what-it-must"; };
+      h.decided "the-graph-put-exam-reuses-the-plain-put-reference"
+        "The exam builds the bytes of each Put from `zenoh_rmw_client_put_exam`, so the plain link and the graph link are held to one reference."
+        "two copies of the byte builders could drift apart, and the router's acceptance of those bytes is already shown for the plain link"
+        h.agentDefault
+        { "graph-put-bytes-equal-the-plain-link"; };
+      h.decided "the-live-direction-is-a-later-item"
+        "This item judges the bytes with a scripted stream. A checked-in live run of the graph link with a stock listener is not part of it."
+        "a live run needs an operator target and a signed record, and the probe that found the gap already ran live once"
+        h.agentDefault
+        { "graph-client-writes-puts-with-no-peer-declaration"; };
+    };
+  };
+
+item
