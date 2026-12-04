@@ -33,7 +33,10 @@ pub fn probe_authority_devices(
         // `slime_root_console_pl011` marks the qemu-arm-virt profile, the one
         // machine whose PCIe host this root pins.
         #[cfg(slime_root_console_pl011)]
-        bind_declared_pci_functions(bootinfo, allocator, generation, &mut inventory)?;
+        {
+            bind_declared_pci_functions(bootinfo, allocator, generation, &mut inventory)?;
+            bind_declared_mmio_devices(bootinfo, allocator, generation, &mut inventory)?;
+        }
         #[cfg(not(slime_root_console_pl011))]
         let _ = generation;
         Ok(inventory)
@@ -166,6 +169,62 @@ fn bind_declared_pci_functions(
             binding.address,
             binding.command,
             binding.irq
+        );
+    }
+    Ok(())
+}
+
+/// Bind the one MMIO device the generation's io-resource budget declares, at the budget's own device ordinal.
+///
+/// The budget names a kind and never an address: this root maps each kind it knows to an address it pins, and stops on a
+/// kind it does not know. Kind 1 is the second PL011 of QEMU virt.
+#[cfg(all(not(slime_boot_selector), slime_root_console_pl011))]
+fn bind_declared_mmio_devices(
+    bootinfo: &sel4::BootInfo,
+    allocator: &mut ObjectAllocator,
+    generation: &boot_contracts::generation::Generation<'_>,
+    inventory: &mut AuthorityInventory,
+) -> Result<(), Stop> {
+    let Some(Ok(budget)) = generation::io_resource_budget_object(generation) else {
+        return Ok(());
+    };
+    for quota in (0..budget.driver_count()).filter_map(|index| budget.driver(index)) {
+        let Some(kind) = quota.mmio_kind else {
+            continue;
+        };
+        let paddr = match kind {
+            device::MMIO_KIND_PL011_SECOND => device::QEMU_PL011_SECOND_PADDR,
+            _ => return Err(stop!("mmio kind={kind} is not one this root binds")),
+        };
+        if quota.device as usize != inventory.len() {
+            return Err(stop!(
+                "mmio kind={kind} device={} expected device={}",
+                quota.device,
+                inventory.len()
+            ));
+        }
+        let base = ptr::addr_of!(MMIO_DEVICE_PAGE) as usize;
+        ScratchPage::claim(bootinfo, base)
+            .map_err(|error| stop!("mmio window unavailable: {error:?}"))?;
+        let region = device::DeviceRegion::map(
+            allocator,
+            sel4::init_thread::slot::VSPACE.cap(),
+            base,
+            paddr,
+        )
+        .map_err(|error| stop!("mmio kind={kind} unmapped: {error:?}"))?;
+        let first = inventory
+            .free_regions(1)
+            .ok_or_else(|| stop!("mmio kind={kind} has no free inventory region"))?;
+        inventory
+            .install_region(first, region)
+            .map_err(|_| stop!("mmio kind={kind} region taken"))?;
+        if !inventory.push_device(AuthorityDevice::transport(first, 0)) {
+            return Err(stop!("mmio kind={kind} exceeds the device ceiling"));
+        }
+        crate::diagnostic_println!(
+            "SLIME_ROOT io authority inventory devices={} mode=declared",
+            inventory.len()
         );
     }
     Ok(())

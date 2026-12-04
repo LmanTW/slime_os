@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2400c-41de-704d-8186-98fe1a670b13" "root-size-decla
   "The root-size budget holds the root that binds a declared MMIO device"
   "The root binding of a declared MMIO device adds a binder to the boot role and two constants to the ioResource role. root_size_check refuses it. The boot role holds 5904 code lines against 5850, and the series holds 33704 against 33650. The ioResource role holds 3469 of its 3500. A root that binds the second PL011 of QEMU virt cannot land until the two ceilings rise.")
   with {
-    intent = #planned;
+    intent = #active;
     depends = {
       "01a23f93-62e0-758c-880f-f1b9a081bb6a";
     };
