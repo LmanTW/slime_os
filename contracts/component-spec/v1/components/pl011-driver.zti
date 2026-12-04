@@ -1,0 +1,65 @@
+{
+  formatVersion = 1;
+  name = "pl011-driver";
+  componentType = "service";
+  version = "1.0.0";
+  owner = "root";
+  purpose = "Polled PL011 write and read on a declared device page, serving serial-device v2; resident and refusing when bound no device.";
+  implementation = {
+    provider = "workspace";
+    binary = "pl011-driver";
+    contentHash = "";
+  };
+  provides = [];
+  requires = [
+    "device";
+    "endpoint";
+    "mmioRegion";
+  ];
+  interfaces = [];
+  dependencies = [];
+  communication = {
+    semantic = "none";
+    qos = [];
+  };
+  configuration = [];
+  lifecycle = [
+    "Initialize";
+    "Start";
+    "Ready";
+    "Running";
+    "Error";
+  ];
+  runtime = {
+    executionEnvironment = "aarch64-sel4-qemu-virt";
+    resource = {
+      stackBytes = 16384;
+      spawnBudget = 0;
+      extraThreads = 0;
+      bufferBytePages = 0;
+      bufferCount = 0;
+      mappingCount = 0;
+      loanCount = 0;
+      privatePageQuota = 0;
+    };
+    devices = [
+      "device";
+    ];
+  };
+  health = "required";
+  lifetime = "bounded";
+  compatibility = {
+    platform = "aarch64-sel4-qemu-virt";
+    interface = "contracts/serial-device/v2";
+    dependency = "none";
+    resource = "atMost";
+    runtime = "exact";
+    qos = "none";
+  };
+  test = {
+    testCondition = "sel4_serial_graph_check boots the sel4-serial composition under QEMU, where the root declares the second PL011 and the probe writes and reads through this driver";
+    expectedResult = "the driver binds the port, answers a write with ok, and answers a read with the bytes the FIFO holds, an empty read with no bytes at once";
+    passFailCriteria = "[pl011-driver] port bound fifo=16";
+    requiredTestEnvironment = "sel4_serial_graph_check";
+  };
+}

@@ -300,6 +300,11 @@ opt-level = "s"
 codegen-units = 1
 debug = false
 
+[profile.release.package.slime-component-pl011-driver]
+opt-level = "s"
+codegen-units = 1
+debug = false
+
 [profile.release.package.slime-component-mavlink-heartbeat]
 opt-level = "s"
 codegen-units = 1

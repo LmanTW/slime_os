@@ -2,7 +2,7 @@
 #![no_main]
 
 //! Bounded serial transmit over the one device page the generation grants
-//! this driver, serving `contracts/serial-device/v1` on its endpoint. Each
+//! this driver, serving `contracts/serial-device/v1` and `v2` on its endpoint. Each
 //! request arrives as a call and is answered through the caller's reply
 //! capability, so the driver never waits on a client.
 //!
@@ -20,13 +20,9 @@
 
 mod line;
 
+use slime_components::pl011_serve::{Port as ServePort, serve};
 use slime_components::uart16550::{Line, Regs, Uart};
-use slime_proto::serial_device::{
-    FORMAT_VERSION, MAX_PAYLOAD, OP_WRITE, SERIAL_MAGIC, STATUS_BAD_LENGTH, STATUS_BAD_OP,
-    STATUS_MALFORMED, STATUS_NO_DEVICE, STATUS_OK, STATUS_TIMEOUT, WireSerialReply,
-    WireSerialRequest,
-};
-use slime_proto::valid_serial_request;
+use slime_proto::serial_device_v2::REPLY_LEN;
 use slime_rt::console_line::Line as ConsoleLine;
 use slime_rt::{
     MAX_CAPS_PER_MSG, MAX_MSG, debug_write, exit, io_device_bind, io_mmio_map, monotonic_frequency,
@@ -41,6 +37,26 @@ const MMIO_SLOT: u32 = 2;
 const MMIO_BASE: u64 = 0x0000_0020_0000_0000;
 const PAGE: u32 = 4096;
 const VIRTIO_MAGIC: u32 = 0x7472_6976;
+
+/// The configured UART as `pl011_serve` sees it. This driver has no receive
+/// path, so a read of the port is always empty.
+struct Bound {
+    uart: Uart<Port>,
+}
+
+impl ServePort for Bound {
+    fn write(&mut self, bytes: &[u8]) -> Result<(), usize> {
+        self.uart
+            .transmit(bytes, &mut now)
+            .map_err(|timeout| timeout.written)
+    }
+    fn read(&mut self, _: &mut [u8]) -> (usize, usize) {
+        (0, 0)
+    }
+    fn flags(&self) -> u32 {
+        self.uart.line_status()
+    }
+}
 
 /// The mapped device page: the first 4 KiB of the port, at `MMIO_BASE`.
 #[derive(Clone, Copy)]
@@ -113,7 +129,7 @@ fn main(_: u32) {
                 debug_write(b"[uart16550-driver] no line configuration, refusing requests\n");
                 None
             }
-            Some(line) => bring_up(page, line),
+            Some(line) => bring_up(page, line).map(|uart| Bound { uart }),
         },
     };
 
@@ -124,11 +140,12 @@ fn main(_: u32) {
         if received < 0 {
             fail(b"peer receive");
         }
-        let answer = serve(uart.as_mut(), &bytes[..received as usize]).encode();
+        let mut answer = [0u8; REPLY_LEN];
+        let len = serve(uart.as_mut(), &bytes[..received as usize]).encode(&mut answer);
         // The request arrived as a call, so its sender is parked on this
         // answer and the reply capability cannot block. That capability lives
         // only until the next receive, so the answer goes out first.
-        if reply(&answer) < 0 {
+        if reply(&answer[..len]) < 0 {
             fail(b"answer");
         }
     }
@@ -176,45 +193,8 @@ fn bring_up(page: Page, line: Line) -> Option<Uart<Port>> {
     }
 }
 
-/// Answer one request: the protocol's identity, the operation, the length,
-/// then the canonical encoding, each with its own status, then the device.
-fn serve(uart: Option<&mut Uart<Port>>, bytes: &[u8]) -> WireSerialReply {
-    let Some(request) = WireSerialRequest::decode(bytes)
-        .filter(|request| request.magic == SERIAL_MAGIC && request.version == FORMAT_VERSION)
-    else {
-        return answer(STATUS_MALFORMED, 0, 0);
-    };
-    if request.op != OP_WRITE {
-        return answer(STATUS_BAD_OP, 0, 0);
-    }
-    let length = request.length as usize;
-    if !(1..=MAX_PAYLOAD).contains(&length) {
-        return answer(STATUS_BAD_LENGTH, 0, 0);
-    }
-    if !valid_serial_request(&request) {
-        return answer(STATUS_MALFORMED, 0, 0);
-    }
-    let Some(uart) = uart else {
-        return answer(STATUS_NO_DEVICE, 0, 0);
-    };
-    match uart.transmit(&request.payload[..length], &mut now) {
-        Ok(()) => answer(STATUS_OK, length as u16, uart.line_status()),
-        Err(timeout) => answer(STATUS_TIMEOUT, timeout.written as u16, uart.line_status()),
-    }
-}
-
 fn now() -> u64 {
     monotonic_read().unwrap_or_else(|_| fail(b"monotonic read"))
-}
-
-fn answer(status: i32, bytes_written: u16, detail: u32) -> WireSerialReply {
-    WireSerialReply {
-        magic: SERIAL_MAGIC,
-        version: FORMAT_VERSION,
-        bytes_written,
-        status,
-        detail,
-    }
 }
 
 fn fail(reason: &[u8]) -> ! {
