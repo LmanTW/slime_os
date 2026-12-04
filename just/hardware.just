@@ -554,6 +554,15 @@ zenoh_service_stack_check:
 zenoh_service_fault_check:
     python3 scripts/check/check-zenoh-profile0.py --slice service-fault
 
+# Judges the composition that runs the Zenoh service with a holder that breaks the protocol, and boots it. The holder sends a
+# control message of the wrong length, writes a ring slot with a bad magic, detaches, and sends one more request. The service
+# must answer each one, print no reclaim, and still serve `alpha` and `beta`, which exchange four samples after the hostile
+# holder has exited. The expectation is scripts/lib/zenoh_service_hostile_exam.py. The recipe is in no aggregate. It fails
+# until the composition lands.
+[group('hardware')]
+zenoh_service_hostile_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice service-hostile
+
 # Judges the stack depth the Zenoh service measures on seL4. The service fills 61440 bytes of its stack with a known byte, and
 # prints one line at exit with the depth the run reached. The judge requires the paint, the line and the declared stack in
 # the source, and then boots `sel4-zenoh-service-four` and requires the depth to exceed the unpainted part and not exceed the

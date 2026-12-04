@@ -1517,6 +1517,40 @@ def run_zenoh_service_fault_arm(transcript_path: Path | None) -> None:
     print("[zenoh-service-fault] chains matched")
 
 
+ZENOH_SERVICE_HOSTILE_CLOSURE = "sel4-zenoh-service-hostile"
+ZENOH_SERVICE_HOSTILE_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("zenoh-service-hostile admission", (r"SLIME_ROOT generation admitted number=179 executables=\d+ instances=\d+ grants=\d+ ",)),
+    ("zenoh-service-hostile steps", (
+        r"\[zenoh-service\] holder attached holder=mallory rows=1",
+        r"\[mallory\] short-control status=-?\d+",
+        r"\[mallory\] bad-slot status=-?\d+",
+        r"\[mallory\] detach status=-?\d+",
+        r"\[mallory\] late-send status=-?\d+",
+        r"\[mallory\] done",
+        r"\[zenoh-hostile-supervisor\] holder mallory exited cleanly",
+    )),
+    ("zenoh-service-hostile survivors", (
+        r"\[zenoh-service\] published holder=alpha row=0 sequence=3 reached=\d+ peer=(?:none|sent)",
+        r"\[zenoh-hostile-supervisor\] all components exited cleanly",
+    )),
+)
+
+
+def run_zenoh_service_hostile_arm(transcript_path: Path | None) -> None:
+    """Boot the Zenoh service with a holder that breaks the protocol and print what the service said."""
+    image = build_image(ZENOH_SERVICE_HOSTILE_CLOSURE)
+    terminal = re.compile(ZENOH_SERVICE_HOSTILE_CHAINS[-1][1][-1] + "|" + "|".join(FAILURE_MARKERS))
+    transcript = run_plane(image=image, timeout=TIMEOUT, terminal_condition=terminal, fail=fail, pins_path=PINS)
+    if transcript_path is not None:
+        transcript_path.write_text(transcript, encoding="utf-8")
+    try:
+        match_marker_contract(transcript, ZENOH_SERVICE_HOSTILE_CHAINS, FAILURE_MARKERS, fail)
+    except SystemExit:
+        print(transcript)
+        raise
+    print("[zenoh-service-hostile] chains matched")
+
+
 def run_zenoh_rmw_arm(transcript_path: Path | None) -> None:
     """Boot the rmw_zenoh node and its native peer over the network service's loopback and judge what they printed.
 
@@ -1797,7 +1831,7 @@ def run_http_public_arm(image: Path, transcript_path: Path | None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Boot and check the seL4 I/O network proof planes")
     parser.add_argument("--no-build", action="store_true")
-    parser.add_argument("--arm", choices=("authority", "tcp", "local", "lifetime", "service-fault", "driver-reset", "tcp-impairment", "tcp-listener", "tcp-options", "tcp-buffers", "root-diagnostics", "root-console", "link-wake", "net", "zenoh", "zenoh-service", "zenoh-service-four", "zenoh-service-fault", "zenoh-rmw", "zenoh-external", "http", "http-public", "all"), default="all")
+    parser.add_argument("--arm", choices=("authority", "tcp", "local", "lifetime", "service-fault", "driver-reset", "tcp-impairment", "tcp-listener", "tcp-options", "tcp-buffers", "root-diagnostics", "root-console", "link-wake", "net", "zenoh", "zenoh-service", "zenoh-service-four", "zenoh-service-fault", "zenoh-service-hostile", "zenoh-rmw", "zenoh-external", "http", "http-public", "all"), default="all")
     parser.add_argument("--controls-only", action="store_true", help="zenoh-external arm only: run the judges against their mutated evidence, without QEMU or a listener")
     parser.add_argument("--allow-public", action="store_true", help="explicitly authorize the opt-in public DNS/HTTP smoke")
     parser.add_argument("--http-case", choices=tuple(case.name for case in http_peer.cases()))
@@ -2010,6 +2044,9 @@ def main() -> None:
     if arguments.arm == "zenoh-service-fault":
         run_zenoh_service_fault_arm(arguments.transcript)
         print("zenoh profile 0 service-fault check: a holder faulted and the service reclaimed it")
+    if arguments.arm == "zenoh-service-hostile":
+        run_zenoh_service_hostile_arm(arguments.transcript)
+        print("zenoh profile 0 service-hostile check: a holder broke the protocol and the service answered it")
     if arguments.arm == "zenoh-rmw" and arguments.controls_only:
         try:
             refused = zenoh_rmw_arm.controls()
