@@ -5,8 +5,8 @@
 //! name, the INIT_SYN, the INIT_ACK and the OPEN_ACK in hex. The `[zenoh-exam] router` lines are what
 //! `scripts/lib/zenoh_router_exam.py` judges; each is printed after the assertions of its scenario passed.
 
-use super::session::{Config, Role, Session, SessionError, State};
-use super::{Bounds, MAX_BATCH_BYTES, decode_batch_client, encode};
+use super::session::{Config, MAX_EVENTS, Params, Role, Session, SessionError, SessionOf, State};
+use super::{Bounds, MAX_BATCH_BYTES, MAX_KEY_BYTES, decode_batch_client, encode};
 use std::string::String;
 use std::vec::Vec;
 
@@ -267,6 +267,38 @@ fn a_client_connector_opens_with_a_router() {
         state_name(client.state()),
         state_name(router.state())
     ));
+}
+
+/// A router listener that holds two runs writes an INIT_ACK with no QoS extension, so its lanes do not hold.
+#[test]
+fn a_router_listener_with_two_runs_does_not_claim_the_lanes() {
+    type Two = SessionOf<1, 2, MAX_KEY_BYTES, MAX_EVENTS, 2>;
+    let mut router = Two::with_lanes(
+        Role::Listener,
+        &config(&ZID, &COOKIE, 60_000, 0),
+        Params::DEMO,
+        2,
+    )
+    .expect("listener")
+    .with_router_role()
+    .expect("router role");
+    let mut out = [0u8; MAX_BATCH_BYTES];
+    let length = encode::init_syn_client_qos(&mut out, &PEER_ZID, 512).expect("INIT_SYN");
+    let offer = out[..length].to_vec();
+    let mut reply = [0u8; MAX_BATCH_BYTES];
+    let sent = router
+        .on_batch(&offer, 1, &mut reply)
+        .expect("INIT_ACK")
+        .sent;
+    let written = reply[..sent].to_vec();
+    let mut bare = [0u8; MAX_BATCH_BYTES];
+    let length = encode::init_ack_router(&mut bare, &ZID, Params::DEMO.announced, &COOKIE)
+        .expect("INIT_ACK");
+    assert_eq!(written, bare[..length], "the INIT_ACK carries an extension");
+    assert!(
+        !router.lanes(),
+        "the lanes hold on an offer the INIT_ACK did not accept"
+    );
 }
 
 #[test]

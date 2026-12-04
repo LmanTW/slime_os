@@ -1259,7 +1259,8 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
             return Err(SessionError::Decode(Refusal::LengthExceedsBatch));
         }
         self.peer_batch = usize::from(batch_size);
-        self.peer_qos = qos;
+        // A router's INIT_ACK carries no extension, so the offer is not accepted and the lanes do not hold.
+        self.peer_qos = qos && !self.router;
         self.state = State::AwaitOpenSyn;
         Ok(Outcome::sending(sent))
     }
