@@ -131,12 +131,11 @@ def good_lines() -> list[str]:
     for name, syn, ack, open_ack in router.RUNS:
         lines.append(f"router fed {name} {syn} {ack} {open_ack}")
         lines.append(f"router init-ack {name} {ack}")
-        lines.append(f"router open-ack {name} {open_ack}")
+        lines.append(f"router open-ack {name} {hexed(open_syn(init_ack_fields(bytes.fromhex(ack))[1]))} {open_ack}")
         lines.append(f"router opened {name} state=open")
     for label, whatami in (("peer", WHATAMI_PEER), ("client", WHATAMI_CLIENT)):
-        lines.append(f"router answers {label} {hexed(listener_ack(WHATAMI_ROUTER))}")
-        _need(syn_as(whatami)[2] & 3 == whatami, f"the INIT_SYN of a {label} does not carry its whatami")
-    lines.append(f"router default-ack peer {hexed(listener_ack(WHATAMI_PEER))}")
+        lines.append(f"router answers {label} {hexed(syn_as(whatami))} {hexed(listener_ack(WHATAMI_ROUTER))}")
+    lines.append(f"router default-ack peer {hexed(syn_as(WHATAMI_PEER))} {hexed(listener_ack(WHATAMI_PEER))}")
     for label, cls in PLAIN_REFUSALS:
         lines.append(f"router refused plain-listener {label} {cls} state=idle")
     for label, cls in ROLE_REFUSALS:
@@ -223,7 +222,6 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
             last = fields[-1]
             changed = last[:-1] + ("0" if last[-1] != "0" else "1")
             out.append((f"{kind} line {index} with a changed last field", [*good[:index], " ".join([*fields[:-1], changed]), *good[index + 1 :]]))
-    classes = sorted({line.split(" ")[4] for line in good if line.startswith("router refused plain-listener ")})
     out.append(("a plain-listener refusal reported as invalid-config", [good[i].replace(" unsupported-whatami ", " invalid-config ", 1) if i == kinds["refused"][0] else good[i] for i in range(len(good))]))
     out.append(("a role refusal reported as unsupported-whatami", [good[i].replace(" invalid-config", " unsupported-whatami", 1) if i == kinds["refused"][2] else good[i] for i in range(len(good))]))
     out.append(("an answer to a peer written in the peer form", [good[i].replace(listener_ack(WHATAMI_ROUTER).hex(), listener_ack(WHATAMI_PEER).hex(), 1) if i == kinds["answers"][0] else good[i] for i in range(len(good))]))
@@ -232,8 +230,12 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     out.append(("a plain listener left in another state", [good[i].replace("state=idle", "state=closed", 1) if i == kinds["refused"][0] else good[i] for i in range(len(good))]))
     out.append(("a session left in another state", [good[i].replace("state=open", "state=await-open-syn", 1) if i == kinds["opened"][0] else good[i] for i in range(len(good))]))
     out.append(("a pair that did not open", [good[i].replace("router=open", "router=await-open-syn", 1) if i == kinds["paired"][0] else good[i] for i in range(len(good))]))
+    out.append(("an answer to a peer that read a client INIT_SYN", [good[i].replace(syn_as(WHATAMI_PEER).hex(), syn_as(WHATAMI_CLIENT).hex(), 1) if i == kinds["answers"][0] else good[i] for i in range(len(good))]))
+    out.append(("an answer to a client that read a peer INIT_SYN", [good[i].replace(syn_as(WHATAMI_CLIENT).hex(), syn_as(WHATAMI_PEER).hex(), 1) if i == kinds["answers"][1] else good[i] for i in range(len(good))]))
+    out.append(("a default answer that read a client INIT_SYN", [good[i].replace(syn_as(WHATAMI_PEER).hex(), syn_as(WHATAMI_CLIENT).hex(), 1) if i == kinds["default-ack"][0] else good[i] for i in range(len(good))]))
+    out.append(("an OPEN_ACK that answered an OPEN_SYN with another cookie", [good[i].replace(open_syn(init_ack_fields(bytes.fromhex(router.RUNS[0][2]))[1]).hex(), open_syn(init_ack_fields(bytes.fromhex(router.RUNS[1][2]))[1]).hex(), 1) if i == kinds["open-ack"][0] else good[i] for i in range(len(good))]))
+    out.append(("an OPEN_ACK that answered an OPEN_SYN without a cookie", [good[i].replace(open_syn(init_ack_fields(bytes.fromhex(router.RUNS[0][2]))[1]).hex(), open_syn(b"").hex(), 1) if i == kinds["open-ack"][0] else good[i] for i in range(len(good))]))
     out.append(("a capture the test was not given", [good[i].replace(router.RUNS[0][2], router.RUNS[1][2], 1) if i == kinds["fed"][0] else good[i] for i in range(len(good))]))
-    _ = classes
     return out
 
 
@@ -265,7 +267,7 @@ def all_controls() -> int:
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
 PINNED_CASES = 16
 PINNED_REFUSALS = len(PLAIN_REFUSALS) + len(ROLE_REFUSALS)
-PINNED_CONTROLS = 60
+PINNED_CONTROLS = 65
 
 
 def item_pins() -> tuple[int, int]:

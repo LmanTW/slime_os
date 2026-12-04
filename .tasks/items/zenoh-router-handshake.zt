@@ -9,6 +9,9 @@ item :: s.Item = (h.task "01a23fad-241b-730d-ae4a-a3dc2579400d" "zenoh-router-ha
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";
     };
+    -- Order: `zenoh-peer-tokens` owns the same two globs and its implementation changes `session.rs` near the fields this item
+    -- changes. Whichever implementation pull request lands second rebases on the first. This item states no `depends`, because
+    -- neither needs the other's behaviour.
     nonGoals = {
       h.nonGoal "Forwarding. A listener with the router role keeps one session, forwards nothing between sessions and keeps no subscription table of other sessions." h.agentDefault;
       h.nonGoal "Scouting, gossip and a router that dials another router. The listener answers an INIT_SYN it is sent and sends none." h.agentDefault;
@@ -22,10 +25,10 @@ item :: s.Item = (h.task "01a23fad-241b-730d-ae4a-a3dc2579400d" "zenoh-router-ha
         "A listener with the router role holds the ZID, the cookie and the batch of a captured router. On the INIT_SYN the capture's client wrote, it writes the INIT_ACK of that router byte for byte. This holds for both captured runs."
         { "zenoh_router_check"; };
       h.req "the-router-writes-the-captured-open-ack"
-        "The same listener holds the lease and the initial sequence number of the capture. It answers an OPEN_SYN that echoes its cookie with the OPEN_ACK of the router byte for byte. It is then open."
+        "The same listener holds the lease and the initial sequence number of the capture. It answers an OPEN_SYN that echoes its cookie with the OPEN_ACK of the router byte for byte. It is then open. The transcript carries the OPEN_SYN the listener read."
         { "zenoh_router_check"; };
       h.req "a-peer-and-a-client-are-answered-as-a-router"
-        "A listener with the router role answers the INIT_SYN of a peer and of a client. Its INIT_ACK differs from the peer form in the `whatami` bits only. A client-role connector and this listener both reach `open`."
+        "A listener with the router role answers the INIT_SYN of a peer and of a client. Its INIT_ACK differs from the peer form in the `whatami` bits only. The transcript carries the INIT_SYN each answer read. A client-role connector and this listener both reach `open`."
         { "zenoh_router_check"; };
       h.req "the-default-listener-is-unchanged"
         "A listener with no router role answers a peer's INIT_SYN with the peer form. It refuses the INIT_SYN of a client and of a router as `unsupported-whatami`. It stays idle."
@@ -34,13 +37,13 @@ item :: s.Item = (h.task "01a23fad-241b-730d-ae4a-a3dc2579400d" "zenoh-router-ha
         "The router role is refused as `invalid-config` on a connector and on a listener that has read an INIT_SYN."
         { "zenoh_router_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 60 inputs. 48 corrupt an honest transcript and 12 corrupt the captures it is built from."
+        "The judge refuses 65 inputs. 53 corrupt an honest transcript and 12 corrupt the captures it is built from."
         { "zenoh_router_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_router_check" {
         h.count "casesObserved" 16;
-        h.count "negativeControlsRefused" 60;
+        h.count "negativeControlsRefused" 65;
       };
     };
     decisions = {
