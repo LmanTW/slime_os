@@ -862,12 +862,15 @@ not answered.
 
 A listener takes a client with `SessionOf::with_client_admission`. The link has no such call.
 
-| `INIT_SYN` `whatami` | Listener with no admission | Listener with admission |
-| --- | --- | --- |
-| 1, a peer | Taken | Taken |
-| 2, a client | `unsupported-whatami` | Taken, and the `INIT_ACK` is a peer's |
-| 0, a router | `unsupported-whatami` | `unsupported-whatami` |
-| 3, reserved | `malformed-message` | `malformed-message` |
+| `INIT_SYN` `whatami` | Listener with no admission | Listener with admission | Listener with the router role |
+| --- | --- | --- | --- |
+| 1, a peer | Taken | Taken | Taken, and the `INIT_ACK` is a router's |
+| 2, a client | `unsupported-whatami` | Taken, and the `INIT_ACK` is a peer's | Taken, and the `INIT_ACK` is a router's |
+| 0, a router | `unsupported-whatami` | `unsupported-whatami` | `unsupported-whatami` |
+| 3, reserved | `malformed-message` | `malformed-message` | `malformed-message` |
+
+The router role exam drives the first two rows of the router column and the first three rows of the no-admission column. The last
+two rows of the router column follow from the decoder that the admission column also uses. No exam drives them.
 
 `scripts/lib/zenoh_liveliness_exam.py` judges 19 cases and 15 refusals, and refuses 128 corrupted records. The Rust test drives a client-role
 session through a router's handshake and prints the answer frames, the token counts and the refusals. The judge compares
@@ -898,6 +901,32 @@ Known limits:
   FRAME down the lane path only when it is not a client.
 - The captures show no liveliness token, no `Put` with the encoding flag, no sample larger than one frame and no router
   with a non-default configuration.
+
+## Router role
+
+A listener announces itself as a peer. `rmw_zenohd` is a router and answers with `whatami` 0. A listener takes the router
+role with `SessionOf::with_router_role`. The call also turns on the admission above. `SessionOf::is_router` reads the role.
+`Params` and `Config` do not carry it, and `contracts/zenoh-profile/v1` is unchanged.
+
+The `INIT_ACK` of a listener with the router role is the peer's `INIT_ACK` with `whatami` 0. It differs from the peer form in
+the low two bits of the packed byte at offset 2, and in no other byte. For a 16-byte ZID the byte is `0xf0` against `0xf1`. It carries no QoS extension, even when the
+listener holds two or more runs. Such a listener does not record the peer's QoS offer, so `lanes()` is false on both sides.
+
+Only a listener that has read nothing takes the role. A connector refuses it, and so does a listener that has read an
+`INIT_SYN`. Both refusals are `invalid-config`. A listener with no router role writes what it wrote before.
+
+`scripts/lib/zenoh_router_exam.py` judges the role against the two handshakes in `scripts/lib/zenoh_rmw_router.py`. A
+listener built with the ZID, cookie, lease and initial sequence number of a capture writes that router's 72-byte
+`INIT_ACK` and 6-byte `OPEN_ACK` byte for byte, in both runs. The exam judges 12 cases and 4 refusals, and it refuses 65
+corrupted records. A client-role connector opens a session with the listener.
+
+Known limits:
+
+- The listener keeps one session. It forwards nothing and keeps no subscription table of other sessions.
+- The reference is two captures of one router version, `rmw_zenohd` 0.6.10-r1. No stock client has been run against the
+  listener.
+- The exam runs the session on the host. No link, component or QEMU boot carries the role.
+- `just zenoh_router_check` is in no aggregate.
 
 ## Queries
 
