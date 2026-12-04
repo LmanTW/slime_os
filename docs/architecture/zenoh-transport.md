@@ -227,7 +227,15 @@ refuses a configuration that sets it. The plain decoder, `Network`, `Event` and
 `SessionError` gain no variant, so the stock-peer, undeclare and subscribers exams keep every pinned
 refusal.
 
-A graph session takes these, and the plain session refuses each of them:
+A graph session takes these. The plain session takes a narrower form of the first two rows and refuses the rest:
+
+- **Declarations.** It takes a subscriber, a queryable and a token, and the withdrawal of each. A subscriber or a
+  queryable names its key in full or through an alias, and a token names its key in full. A wildcard key is refused as
+  `wildcard-keyexpr`, where a graph session takes one for a subscriber or a queryable. See Queries and Peer tokens.
+- **Refused.** The INIT extensions, a `Put` with a timestamp, and an `INTEREST`. A client-role session takes the
+  timestamp and the `INTEREST`.
+
+The table gives what the graph session does with each:
 
 | The peer sends | The graph session |
 | --- | --- |
@@ -958,6 +966,30 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   a session with negotiated lanes. That session applies such a frame as it applies a reliable one.
 - **No service.** The plain link ignores query events, and the Zenoh service answers no query.
 
+## Peer tokens
+
+A Profile 0 session takes the liveliness tokens a peer declares and withdraws, and holds them by id. It holds no key,
+so the storage arithmetic of `contracts/zenoh-link-limits` does not move. The decoder reads `Network::DeclareToken` and
+`Network::UndeclareToken`, whose ids are in `contracts/zenoh-profile/v1`.
+
+- **Declaration.** A token names its key in full, with the named bit set and no extension. The sender or the receiver
+  mapping is read. A key alias is refused as `unsupported-message`, a wildcard key as `wildcard-keyexpr`, and an
+  extension as `unsupported-extension`.
+- **Withdrawal.** The decoder reads the two forms upstream writes: the wire-expression extension, null or restating the key,
+  and the bare form behind the network QoS extension. A reserved flag is `malformed-message`, and an unnamed
+  expression with a suffix is `invalid-keyexpr`. The session ignores any key a withdrawal carries.
+- **Table.** `MAX_PEER_TOKENS` is 2. The session reports `TokenDeclared` and `TokenUndeclared`. A declaration under a held
+  id, or past the table, is refused as `declaration-limit`. A withdrawal of an id not held is `unknown-declaration`.
+- **Frames.** The table is journaled with the rest of a frame's changes. A frame refused midway leaves it as it was.
+  Closing the session empties it.
+- **Stays refused.** An INTEREST. A client-role session reads and answers it (see Answering an INTEREST), and a plain
+  session still refuses it.
+
+`just zenoh_tokens_check` judges this. The judge `scripts/lib/zenoh_tokens_exam.py` builds six frames from named values, and
+the Rust test `zenoh_tokens::the_peer_tokens_exam` prints the values it decoded. Two frames carry bytes the
+eclipse-zenoh 1.0.0 encoder wrote. No exam compares a token frame with the upstream crates in both directions;
+`zenoh-peer-tokens-xcheck` plans that.
+
 ## Limitations
 
 - `sel4-zenoh` crosses the loopback backend, so there is no packet capture there. The
@@ -1042,6 +1074,9 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   asking it, replayed into sessions of ours, with the host reference `scripts/lib/zenoh_queries_exam.py`
   reproducing the queryable declaration, request, both responses, final response and undeclaration byte for byte,
   and 15 variants refused by name and class;
+- `just zenoh_tokens_check` — six token frames built from named values and decoded to those values, three scenarios of
+  the session's token table by id, and eight variants refused by name and class. Two frames carry bytes the
+  eclipse-zenoh 1.0.0 encoder wrote. The judge `scripts/lib/zenoh_tokens_exam.py` refuses 43 corrupted records;
 - `just zenoh_rmw_check` — 60 batches from three sessions of an `rmw_zenoh_cpp` peer, replayed into a graph
   session. The host reference `scripts/lib/zenoh_rmw_wire.py` writes every captured frame again byte for
   byte. The session's `INIT_ACK` and its silence after the handshake are judged. 11 variants are
