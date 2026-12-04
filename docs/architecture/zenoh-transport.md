@@ -229,9 +229,9 @@ refusal.
 
 A graph session takes these. The plain session takes a narrower form of the first two rows and refuses the rest:
 
-- **Declarations.** It takes a subscriber, a queryable and a token, and the withdrawal of a queryable and of a token, each
-  on a key in full. A wildcard key is refused as `wildcard-keyexpr`, where a graph session takes one for a subscriber or
-  a queryable. See Queries and Peer tokens.
+- **Declarations.** It takes a subscriber, a queryable and a token, and the withdrawal of each. A subscriber or a
+  queryable names its key in full or through an alias, and a token names its key in full. A wildcard key is refused as
+  `wildcard-keyexpr`, where a graph session takes one for a subscriber or a queryable. See Queries and Peer tokens.
 - **Refused.** The INIT extensions, a `Put` with a timestamp, and an `INTEREST`. A client-role session takes the
   timestamp and the `INTEREST`.
 
