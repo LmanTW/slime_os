@@ -1,0 +1,55 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2400c-41de-704d-8186-98fe1a670b13" "root-size-declared-mmio" "planes-mechanism"
+  "The root-size budget holds the root that binds a declared MMIO device"
+  "The root binding of a declared MMIO device adds a binder to the boot role and two constants to the ioResource role. root_size_check refuses it. The boot role holds 5904 code lines against 5850, and the series holds 33704 against 33650. The ioResource role holds 3469 of its 3500. A root that binds the second PL011 of QEMU virt cannot land until the two ceilings rise.")
+  with {
+    intent = #planned;
+    depends = {
+      "01a23f93-62e0-758c-880f-f1b9a081bb6a";
+    };
+    owns = {
+      "slime-root/src/graph_runtime/platform.rs";
+      "slime-root/src/graph_runtime.rs";
+      "slime-root/src/device.rs";
+      "slime-root/src/generation.rs";
+    };
+    supersedes = {
+      "01a222c9-eca3-785a-a9e5-0bb9991951ea/boot-within-5850";
+      "01a222c9-eca3-785a-a9e5-0bb9991951ea/series-within-33650";
+    };
+    nonGoals = {
+      h.nonGoal "A lower count in any role. The binder's lines stay where they are, and this item moves two ceilings and no role assignment." h.agentDefault;
+      h.nonGoal "The ioResource ceiling. The role holds 3469 of 3500 with the binding, so it needs no raise." h.agentDefault;
+      h.nonGoal "An acceptance that fails on main. Main holds boot at 5847 and the series at 33645, so activating this item alone passes it. The implementation pull request carries the binder." h.agentDefault;
+    };
+    requirements = {
+      h.req "boot-within-5950"
+        "root_size_check counts at most 5950 code lines in the boot role, and reports the count as bootCodeLines. It replaces boot-within-5850 of root-size-interrupt-wait."
+        { "root_size_check"; };
+      h.req "series-within-33750"
+        "root_size_check counts at most 33750 code lines in the series, and reports the count as seriesCodeLines. It replaces series-within-33650 of root-size-interrupt-wait."
+        { "root_size_check"; };
+    };
+    acceptance = {
+      h.observedWhere "root_size_check" {
+        h.atMost "bootCodeLines" 5950;
+        h.atMost "seriesCodeLines" 33750;
+      };
+    };
+    decisions = {
+      h.decided "graders-change-in-the-planning-pull-request"
+        "The planning pull request of this item changes scripts/check/check-root-size.py: the boot ceiling rises from 5850 to 5950, and the series ceiling from 33650 to 33750."
+        "the size checker grades promises, so it changes only in a pull request that adds an item, as root-size-interrupt-wait did"
+        (h.fromHuman "Raise the boot and series ceilings by 100" "board question on the root binding, 2026-12-04, choosing a ceiling raise of 100 over moving the binder into ioResource and over trimming its checks")
+        { "boot-within-5950"; "series-within-33750"; };
+      h.decided "ceilings-are-measured-counts-rounded-up"
+        "Each new ceiling is the count the root holds with the binder, rounded up to a multiple of 50. Boot 5904 gives 5950, and the series 33704 gives 33750."
+        "the checker's rule for every role ceiling is the measured count rounded up to a multiple of 50. The counts come from a draft of the binder on a scratch branch, and the implementation pull request may hold a different count"
+        h.agentDefault
+        { "boot-within-5950"; "series-within-33750"; };
+    };
+  };
+
+item
