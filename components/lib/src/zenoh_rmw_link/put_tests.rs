@@ -225,17 +225,29 @@ impl Rig {
         let handle = self.link.handle();
         self.link.open(handle, 0).expect("the INIT_SYN is queued");
         self.settle();
-        for batch in [&run.ack, &run.open_ack] {
-            match mode {
-                Mode::Whole | Mode::Coalesced => self.feed(&framed(batch)),
-                Mode::Bytewise => {
+        match mode {
+            Mode::Whole => {
+                for batch in [&run.ack, &run.open_ack] {
+                    self.feed(&framed(batch));
+                    self.settle();
+                }
+            }
+            Mode::Bytewise => {
+                for batch in [&run.ack, &run.open_ack] {
                     for byte in framed(batch) {
                         self.feed(&[byte]);
                         self.pump();
                     }
+                    self.settle();
                 }
             }
-            self.settle();
+            // Both handshake batches reach the link in one read, before it pumps.
+            Mode::Coalesced => {
+                let mut both = framed(&run.ack);
+                both.extend_from_slice(&framed(&run.open_ack));
+                self.feed(&both);
+                self.settle();
+            }
         }
         assert_eq!(self.link.session().state(), State::Open);
     }

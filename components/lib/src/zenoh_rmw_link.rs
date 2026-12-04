@@ -238,8 +238,9 @@ impl<
     }
 
     /// The same link with the client role on its session: it announces itself as a client and takes the INIT_ACK of a
-    /// router. A listener, and a link that has begun its handshake, are `InvalidConfig`. The link still writes only the
-    /// subscription of its owner, and no Put, token or INTEREST.
+    /// router. A listener, and a link that has begun its handshake, are `InvalidConfig`. The link writes the
+    /// subscription of its owner and, through `send_put`, a Put on a key its peer declared no subscriber for. It writes
+    /// no token and no INTEREST.
     pub fn with_client_role(mut self) -> Result<Self, SessionError> {
         self.session = self.session.with_client_role()?;
         Ok(self)
@@ -365,9 +366,9 @@ impl<
         self.queue(outcome.batch(&body))
     }
 
-    /// Queues a Put on `key`, which the peer must have declared a subscriber for. `attachment` is from
-    /// [`encode::attachment`]. Refused with [`GraphLinkError::SendBusy`], changing nothing, while a batch is
-    /// waiting to be sent.
+    /// Queues a Put on `key`, which the peer must have declared a subscriber for unless the link has the client role.
+    /// `attachment` is from [`encode::attachment`]. Refused with [`GraphLinkError::SendBusy`], changing nothing, while a
+    /// batch is waiting to be sent.
     pub fn send_put(
         &mut self,
         handle: GraphHandle,

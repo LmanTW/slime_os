@@ -889,9 +889,10 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
         Ok(self.plain(&outcome))
     }
 
-    /// Writes a Put on `key`, which the peer must have declared a subscriber for. `attachment` is from
-    /// [`super::encode::attachment`]. A key the peer did not declare is [`SessionError::UndeclaredKey`], and a
-    /// Put that does not fit the payload bound or one FRAME is over the bound.
+    /// Writes a Put on `key`, which the peer must have declared a subscriber for unless this session has the client
+    /// role, which a router's peer needs because a router declares none. `attachment` is from
+    /// [`super::encode::attachment`]. A key the peer did not declare is [`SessionError::UndeclaredKey`] on a session
+    /// with no client role, and a Put that does not fit the payload bound or one FRAME is over the bound.
     pub fn send_put(
         &mut self,
         key: &str,
