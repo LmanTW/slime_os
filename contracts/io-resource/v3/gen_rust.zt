@@ -1,5 +1,9 @@
+env ::= import stdlib.env;
+fs ::= import stdlib.fs;
 refl ::= import stdlib.reflect;
 n ::= import stdlib.num;
+t ::= import stdlib.text;
+s ::= import "schema.zt";
 w ::= import wire.python;
 r ::= import wire.rust;
 c ::= import wire.codec;
@@ -31,4 +35,14 @@ render :: Format -> { python : Text; rust : Text; }
   = format => if w.recordsValid (records format)
     then { python = pythonBindings format; rust = rustBindings format; }
     else { python = "INVALID_IO_RESOURCE_SCHEMA"; rust = "INVALID_IO_RESOURCE_SCHEMA"; };
-{ render =; }
+main :: { write : FsWrite; env : Env; } -> Unit ! { * fs.WholeWriteEffects; * env.GetEffects; }
+  = caps => [
+    root := env.get caps.env "SLIME_BOOT_BINDINGS_ROOT" ?? ".";
+    bindings := render s.format;
+    pythonPath := t.join "" { root; "/io_resource.py"; };
+    rustPath := t.join "" { root; "/io_resource.rs"; };
+    fs.writeAll caps.write pythonPath bindings.python;
+    fs.writeAll caps.write rustPath bindings.rust
+  ];
+
+main

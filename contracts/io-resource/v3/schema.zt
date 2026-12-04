@@ -4,10 +4,6 @@
 -- entries are 72 bytes and carry no MMIO device word, and version 1 entries are
 -- 64 bytes, so a budget of either version is refused rather than read with a
 -- different entry size.
-env ::= import stdlib.env;
-fs ::= import stdlib.fs;
-gen ::= import "gen_rust.zt";
-t ::= import stdlib.text;
 formatVersion :: Int = 3;
 headerBytes :: Int = 32;
 entryBytes :: Int = 76;
@@ -75,13 +71,4 @@ entryLayout :: List WireField = {
   { name = "mmio_kind"; width = 4; signed = false; byteArray = false; };
 };
 format ::= { formatVersion =; headerBytes =; entryBytes =; maxDrivers =; headerFields = headerSchema.fields ?? {;}; entryFields = entrySchema.fields ?? {;}; headerLayout =; entryLayout =; };
-main :: { write : FsWrite; env : Env; } -> Unit ! { * fs.WholeWriteEffects; * env.GetEffects; }
-  = caps => [
-    root := env.get caps.env "SLIME_BOOT_BINDINGS_ROOT" ?? ".";
-    bindings := gen.render format;
-    pythonPath := t.join "" { root; "/io_resource.py"; };
-    rustPath := t.join "" { root; "/io_resource.rs"; };
-    fs.writeAll caps.write pythonPath bindings.python;
-    fs.writeAll caps.write rustPath bindings.rust
-  ];
-main
+{ format =; }
