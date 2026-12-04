@@ -253,9 +253,10 @@ attachment the whole `FRAME` is refused. The session stays open, and the graph l
 A second subscription is `subscriber-limit`.
 
 `send_put` writes a Put with the sender mapping and the attachment. The peer must have declared a subscriber
-on that key. Without one the Put is `undeclared-key`, and a payload over the bound is `over-bound`. The
-graph session holds the peer's subscribers in its own table, and the inner session's table holds none.
-`session.rs` therefore gains a method that writes the Put after the graph session made that check.
+on that key. Without one the Put is `undeclared-key`, and a payload over the bound is `over-bound`. A session with the
+client role skips the declared-key check, because a router declares no subscriber to a client. The graph session holds the
+peer's subscribers in its own table, and the inner session's table holds none. `session.rs` therefore gains a method that
+writes the Put after the graph session made that check.
 
 A peer sends one `INTEREST` for `@ros2_lv/<domain>/**` before it sends data. A peer that gets no answer
 holds its first publication for about 10 s. The session answers it with a `DeclareFinal` that
@@ -817,13 +818,22 @@ ends on any session refusal. A refused `INIT_ACK` therefore closes the graph lin
 awaiting its `INIT_ACK`.
 
 The graph link with the role writes the client `INIT_SYN`, the `OPEN_SYN` that echoes the router's cookie and the
-subscription of its owner, and delivers the samples a router forwards. It writes no Put, no token and no `INTEREST`.
-`GraphSessionOf::send_put` still needs a subscriber that the peer declared, and a router declares none to a client.
+subscription of its owner. It delivers the samples a router forwards. It writes no token and no `INTEREST`. It writes a Put
+through `send_put` on a key its peer declared no subscriber for. A graph session with no client role still refuses that Put
+as `undeclared-key`.
 
 `scripts/lib/zenoh_rmw_graph_client_exam.py` judges the link through the two handshakes of `zenoh_rmw_router_data`, fed
 whole, one byte at a time and all at once. It builds the expected bytes from `zenoh_rmw_router_link_exam`, so the plain
 client-role link and the graph link are held to one reference. The exam judges 50 cases and 4 refusals, and refuses 112
 corrupted records. No router runs in it.
+
+`scripts/lib/zenoh_rmw_graph_put_exam.py` judges the Put path of the graph link with the role. The Rust test
+`zenoh_rmw_link::put_tests::the_graph_put_exam` opens the link with each captured handshake. It feeds the handshake whole,
+one byte at a time, and with both batches in one read. It writes four Puts on the chatter key, closes, and prints one line
+for each step. The bytes equal what the plain client-role link writes, because the exam builds them from `zenoh_rmw_client_put_exam`.
+The exam judges 20 cases and 5 refusals, and refuses 68 corrupted records. A probe against a live `rmw_zenohd` showed the
+need. Before the change the first Put was `undeclared-key` and a stock `listener` heard none. After it the link wrote six
+Puts and the listener heard all six. The probe is not a checked-in run.
 
 ### Answering an INTEREST
 
@@ -880,8 +890,8 @@ in any capture here.
 
 Known limits:
 
-- The plain session, the plain link, the graph session and the graph link take the role. The graph link subscribes and
-  receives under it, and writes no Put, token or `INTEREST`.
+- The plain session, the plain link, the graph session and the graph link take the role. The graph link subscribes,
+  receives and writes a Put under it, and writes no token or `INTEREST`.
 - A third node, an enclave other than `/`, a domain other than 0, and a subscription or service token of the second node are
   not judged. A type outside `std_msgs`, a payload over 32 bytes, and a payload in fragments are not judged on a topic. The link has no alias writer. The token is in the plain form, and `ros2` accepted it in the run above.
 - A router writes nothing back, so the link cannot tell a matched Put from a dropped one.
@@ -1082,6 +1092,9 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
 - `just zenoh_rmw_client_put_check` — a client-role link writes four Puts through the handshakes of two `rmw_zenohd` runs:
   25 cases and 66 controls. No router runs, and a link with no role still refuses an undeclared key; explicit, not part of
   `all`;
+- `just zenoh_rmw_graph_put_check` — a graph link with the client role writes four Puts through the handshakes of two
+  `rmw_zenohd` runs: 20 cases, 5 refusals and 68 controls. No router runs, and a graph link with no role still refuses an
+  undeclared key; explicit, not part of `all`;
 - `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 50 cases, 4
   refusals and 113 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
 - `just zenoh_rmw_booted_check` — the `sel4-zenoh-rmw` boot: 17 cases and 65 controls, and the arm under QEMU;
