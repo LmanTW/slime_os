@@ -13,6 +13,10 @@
 //!   topic, and holds the session open until a line arrives on stdin. The checker runs `ros2` while the session is open
 //!   and then writes that line. The link then closes without withdrawing a token. This program never learns what `ros2`
 //!   listed. `scripts/lib/zenoh_rmw_discover_exam.py` judges that.
+//! * `entities`: the link declares six liveliness tokens: the node `slime_node`, a subscription, a service server and a
+//!   service client in it, the node `other_node` in `/robot`, and a publisher in that node. It holds the session open
+//!   until a line arrives on stdin and closes without withdrawing a token, as `discover` does.
+//!   `scripts/lib/zenoh_rmw_parity_live_exam.py` judges what `ros2` listed.
 
 use std::io::{BufRead, ErrorKind, Read, Write};
 use std::net::TcpStream;
@@ -489,7 +493,7 @@ fn main() -> ExitCode {
         "discover" => discover(),
         "entities" => entities(),
         other => Err(format!(
-            "a direction is `inbound`, `outbound` or `discover`, not {other:?}"
+            "a direction is `inbound`, `outbound`, `discover` or `entities`, not {other:?}"
         )),
     };
     match result {
