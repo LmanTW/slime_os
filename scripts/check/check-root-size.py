@@ -147,10 +147,10 @@ class Role:
 
 # Each role ceiling is the role's count on the commit that landed this script,
 # rounded up to a multiple of 50. Five are newer. `boot` is 5950 and
-# `ioResource` is 3500: `boot` is the count the role holds once the root binds a
-# declared MMIO device, 5904, rounded up to a multiple of 50. `ioResource` is the
-# count it held once the root dispatched a declared interrupt, 3464, rounded up
-# to 50; the PCI binding added `src/pci.rs` to `ioResource`. `fixture` is 1050
+# `ioResource` is 3500: `boot` is the count in the draft of the declared MMIO
+# binder, 5904, rounded up to a multiple of 50. `ioResource` is the count it held
+# once the root dispatched a declared interrupt, 3464, rounded up to 50; the PCI
+# binding added `src/pci.rs` to `ioResource`. `fixture` is 1050
 # with the 440 lines that build and settle the fixture tasks. `core` is 14950
 # and `timer` is 1650: each is the count the role holds with its part of
 # `services/policy.rs`, 14925 and 1612, rounded up to a multiple of 50.
@@ -278,8 +278,8 @@ SERIES = ("core", "boot", "ioResource", "sharedBuffer", "dispatch", "enforcement
 # 33941 after the fixture's child crate left `slime-root/`, and 33073 once a
 # product root compiled no fixture. It held 32893 once the test-only functions
 # of product types stood in test items, 33335 once the root bound a declared
-# PCI function, 33640 once it dispatched a declared interrupt, and 33704 once it
-# bound a declared MMIO device; the ceiling is that count rounded up to 50.
+# PCI function, and 33640 once it dispatched a declared interrupt. The draft of the
+# declared MMIO binder holds 33704; the ceiling is that count rounded up to 50.
 SERIES_CEILING = 33750
 # The binary alone compiled 9301 code lines, in 13 files, on the commit that
 # landed this measure, and 1119 lines, in `src/main.rs` and
