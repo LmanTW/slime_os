@@ -177,7 +177,8 @@ fn bind_declared_pci_functions(
 /// Bind the one MMIO device the generation's io-resource budget declares, at the budget's own device ordinal.
 ///
 /// The budget names a kind and never an address: this root maps each kind it knows to an address it pins, and stops on a
-/// kind it does not know. Kind 1 is the second PL011 of QEMU virt.
+/// kind it does not know. Kind 1 is the second PL011 of QEMU virt. Its driver polls: the root routes no interrupt for it,
+/// so an entry with `irq_sources` above zero stops the root.
 #[cfg(all(not(slime_boot_selector), slime_root_console_pl011))]
 fn bind_declared_mmio_devices(
     bootinfo: &sel4::BootInfo,
@@ -196,6 +197,12 @@ fn bind_declared_mmio_devices(
             device::MMIO_KIND_PL011_SECOND => device::QEMU_PL011_SECOND_PADDR,
             _ => return Err(stop!("mmio kind={kind} is not one this root binds")),
         };
+        // A transport derives its interrupt from a virtio address, which this device lacks.
+        if quota.irq_sources != 0 {
+            return Err(stop!(
+                "mmio kind={kind} declares an interrupt this root does not route"
+            ));
+        }
         if quota.device as usize != inventory.len() {
             return Err(stop!(
                 "mmio kind={kind} device={} expected device={}",
