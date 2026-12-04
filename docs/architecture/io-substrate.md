@@ -101,9 +101,11 @@ Since io-resource v3, a budget entry may also declare one MMIO device by kind. T
 is a number, never an address. A root that binds declared devices maps each kind it
 knows to an address it pins itself. Only the qemu-arm-virt product root binds one.
 Every other root refuses a generation that declares one at admission. Kind 1 is the
-second PL011 of QEMU virt, at `0x0904_0000`. The root maps it as device zero of the
-inventory. The root routes no interrupt for it, so an entry for kind 1 with an
-interrupt source stops the root. A kind the root does not know also stops it.
+second PL011 of QEMU virt, at `0x0904_0000`. The root binds it after the virtio scan
+and the PCI binding, at the budget's device ordinal. The ordinal must equal the next
+free inventory ordinal, or the root stops. The root routes no interrupt for it, so an
+entry for kind 1 with an interrupt source stops the root. A kind the root does not
+know also stops it.
 `sel4-recovery` declares a writable recovery disk and byte-identity-checked
 read-only guard disk; `sel4-transfer` declares a source and receiver. Each has two
 driver instances; read-only refusal belongs to driver ring authority.
