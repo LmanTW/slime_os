@@ -227,7 +227,15 @@ refuses a configuration that sets it. The plain decoder, `Network`, `Event` and
 `SessionError` gain no variant, so the stock-peer, undeclare and subscribers exams keep every pinned
 refusal.
 
-A graph session takes these. The plain session refuses each of them except a token declaration and a token withdrawal, which it takes and holds by id (see Peer tokens):
+A graph session takes these. The plain session takes a narrower form of the first two rows and refuses the rest:
+
+- **Declarations.** It takes a subscriber, a queryable and a token, and the withdrawal of a queryable and of a token, each
+  on a key in full. A wildcard key is refused as `wildcard-keyexpr`, where a graph session takes one for a subscriber or
+  a queryable. See Queries and Peer tokens.
+- **Refused.** The INIT extensions, a `Put` with a timestamp, and an `INTEREST`. A client-role session takes the
+  timestamp and the `INTEREST`.
+
+The table gives what the graph session does with each:
 
 | The peer sends | The graph session |
 | --- | --- |
