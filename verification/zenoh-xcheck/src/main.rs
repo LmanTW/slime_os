@@ -31,8 +31,8 @@ use zenoh_protocol::{
     network::{
         Mapping, NetworkBody, NetworkMessage,
         declare::{
-            self, Declare, DeclareBody, DeclareSubscriber, UndeclareSubscriber,
-            common::ext::WireExprType,
+            self, Declare, DeclareBody, DeclareSubscriber, DeclareToken, UndeclareSubscriber,
+            UndeclareToken, common::ext::WireExprType,
         },
         push::Push,
     },
@@ -1102,6 +1102,133 @@ fn part_e() {
     }
 }
 
+// ---------- F: token frames, in both directions, at every LEB128 width of the id ----------
+
+/// The ids the judge names, `XCHECK_IDS` in `scripts/lib/zenoh_tokens_exam.py`: both edges of the one-byte to
+/// four-byte LEB128 widths, and the lower edge of the five-byte width.
+const TOKEN_IDS: [u32; 9] = [
+    1, 127, 128, 16383, 16384, 2097151, 2097152, 268435455, 268435456,
+];
+const TOKEN_KEY: &str = "@/liveliness/slime/node";
+
+fn up_token(id: u32, key: &str) -> NetworkMessage {
+    net(NetworkBody::Declare(Declare {
+        interest_id: None,
+        ext_qos: declare::ext::QoSType::DEFAULT,
+        ext_tstamp: None,
+        ext_nodeid: declare::ext::NodeIdType::DEFAULT,
+        body: DeclareBody::DeclareToken(DeclareToken {
+            id,
+            wire_expr: wire(key, Mapping::Sender),
+        }),
+    }))
+}
+
+fn up_untoken(id: u32, restate: Option<&str>) -> NetworkMessage {
+    net(NetworkBody::Declare(Declare {
+        interest_id: None,
+        ext_qos: declare::ext::QoSType::DEFAULT,
+        ext_tstamp: None,
+        ext_nodeid: declare::ext::NodeIdType::DEFAULT,
+        body: DeclareBody::UndeclareToken(UndeclareToken {
+            id,
+            ext_wire_expr: match restate {
+                Some(key) => WireExprType {
+                    wire_expr: wire(key, Mapping::Sender),
+                },
+                None => WireExprType::null(),
+            },
+        }),
+    }))
+}
+
+/// Compares what our decoder read from `bytes` with the message upstream was asked to encode.
+fn ours_reads(bytes: &[u8], theirs: &NetworkMessage) -> Result<(), String> {
+    let Ok(Message::Frame(frame)) = decode_batch(bytes) else {
+        return Err("our decoder refused a frame upstream wrote".into());
+    };
+    let mut messages = frame.messages();
+    let (Some(first), None) = (messages.next(), messages.next()) else {
+        return Err("not one message".into());
+    };
+    match (&first, &theirs.body) {
+        (
+            Network::DeclareToken { id, mapping, key },
+            NetworkBody::Declare(Declare {
+                body: DeclareBody::DeclareToken(d),
+                ..
+            }),
+        ) => {
+            if *id != d.id
+                || mapping_up(*mapping) != d.wire_expr.mapping
+                || *key != d.wire_expr.suffix.as_ref()
+            {
+                return Err("token differs".into());
+            }
+        }
+        (
+            Network::UndeclareToken { id },
+            NetworkBody::Declare(Declare {
+                body: DeclareBody::UndeclareToken(u),
+                ..
+            }),
+        ) => {
+            if *id != u.id {
+                return Err("withdrawal differs".into());
+            }
+        }
+        _ => return Err("a different kind of message".into()),
+    }
+    Ok(())
+}
+
+fn part_f(tally: &mut Tally) -> Vec<(String, String)> {
+    let mut frames = Vec::new();
+    for id in TOKEN_IDS {
+        let forms: [(&str, u32, NetworkMessage); 3] = [
+            ("declare", 5, up_token(id, TOKEN_KEY)),
+            ("undeclare-null", 6, up_untoken(id, None)),
+            ("undeclare-keyed", 6, up_untoken(id, Some(TOKEN_KEY))),
+        ];
+        for (form, sn, message) in forms {
+            let upstream = up_encode(&up_frame(sn, vec![message.clone()]));
+            frames.push((format!("{form}:{id}"), hex(&upstream)));
+            match ours_reads(&upstream, &message) {
+                Ok(()) => tally.ok(),
+                Err(why) => tally.bad(format!("{form}:{id} upstream -> ours: {why}")),
+            }
+            // Our encoder writes the declaration and the withdrawal with a null wire expression. It writes
+            // no withdrawal that restates the key, so that form is compared in one direction only.
+            let written = match form {
+                "declare" => Some(our_batch(|out| {
+                    let mut frame = ours::FrameEncoder::new(out, sn)?;
+                    frame.declare_token(id, OurMapping::Sender, TOKEN_KEY)?;
+                    frame.finish()
+                })),
+                "undeclare-null" => Some(our_batch(|out| {
+                    let mut frame = ours::FrameEncoder::new(out, sn)?;
+                    frame.undeclare_token(id)?;
+                    frame.finish()
+                })),
+                _ => None,
+            };
+            let Some(written) = written else { continue };
+            match written {
+                Err(why) => tally.bad(format!("{form}:{id} ours encodes: {why}")),
+                Ok(bytes) if bytes != upstream => {
+                    tally.bad(format!("{form}:{id} ours {} upstream {}", hex(&bytes), hex(&upstream)))
+                }
+                Ok(bytes) => match up_decode(&bytes) {
+                    Ok(read) if read == up_frame(sn, vec![message]) => tally.ok(),
+                    Ok(_) => tally.bad(format!("{form}:{id} ours -> upstream: read differently")),
+                    Err(why) => tally.bad(format!("{form}:{id} ours -> upstream: {why}")),
+                },
+            }
+        }
+    }
+    frames
+}
+
 fn report(title: &str, t: &Tally) {
     let verdict = if t.failed.is_empty() { "PASS" } else { "FAIL" };
     println!(
@@ -1170,6 +1297,13 @@ fn main() {
 
     part_e();
 
+    let mut f = Tally::default();
+    let token_frames = part_f(&mut f);
+    report(
+        "F  token frames: upstream's three forms read by ours, and ours read by upstream, at every id width",
+        &f,
+    );
+
     println!(
         "[zenoh-xcheck] encoder cases={cases} compared={} differ={} refused={}",
         enc.checked,
@@ -1199,6 +1333,15 @@ fn main() {
         c.failed.len()
     );
 
+    println!(
+        "[zenoh-xcheck] declarations cases={} differ={}",
+        f.checked,
+        f.failed.len()
+    );
+    for (name, hexed) in &token_frames {
+        println!("[zenoh-xcheck] token {name} {hexed}");
+    }
+
     println!("D  informational: hand-derived refusals vs upstream");
     part_d();
 
@@ -1206,7 +1349,8 @@ fn main() {
         && enc.failed.is_empty()
         && dec.failed.is_empty()
         && upr.failed.is_empty()
-        && c.failed.is_empty());
+        && c.failed.is_empty()
+        && f.failed.is_empty());
     std::process::exit(if any { 1 } else { 0 });
 }
 

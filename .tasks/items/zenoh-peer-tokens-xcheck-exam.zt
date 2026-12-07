@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a24efd-3011-705c-ac95-70601ff2a6a7" "zenoh-peer-toke
   "The xcheck judge requires the token frames the harness compares with the upstream crates"
   "zenoh-peer-tokens-xcheck plans an upstream comparison of token frames, and the xcheck judge reads no line for it. This item adds the line. The judge scripts/check/check-zenoh-profile0.py requires a declarations line of 45 cases and no difference, and 27 token lines, one for each form the upstream 1.0.0 encoder writes at each of nine ids from one LEB128 byte to five. Each token line must equal the frame the host reference scripts/lib/zenoh_tokens_exam.py builds, and the reference was checked against the upstream crate: all 27 frames are equal. The count that two area requirements pin moves from 6036 to 6081, so this item supersedes them. zenoh_xcheck_check fails on main from this pull request until the harness in verification/zenoh-xcheck prints the new lines, which zenoh-peer-tokens-xcheck does.")
   with {
-    intent = #planned;
+    intent = #active;
     depends = {
       "01a24060-825e-73e9-86ce-c1853b920cf3";
     };
