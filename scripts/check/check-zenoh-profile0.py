@@ -4556,7 +4556,7 @@ def service_fault_main(controls_only: bool) -> int:
     return 0
 
 
-SERVICE_HOSTILE_CONTROLS = 80
+SERVICE_HOSTILE_CONTROLS = 83
 HOSTILE_LINE = re.compile(r"^\[(?:zenoh-service|zenoh-peer|mallory|zenoh-hostile-supervisor)\] ")
 
 

@@ -41,13 +41,13 @@ item :: s.Item = (h.task "01a240c9-b847-71b9-b379-b05e40e896fe" "zenoh-service-h
         "`alpha` attaches after the supervisor's line and publishes four samples. Each reaches 2 holders, the rows of `beta` and `mallory`. `beta` is delivered all four. The peer receives each once. `beta` is refused once. Every component exits with the status 0."
         { "zenoh_service_hostile_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 80 inputs. 22 remove one declaration from a synthetic file set. 58 corrupt an honest transcript."
+        "The judge refuses 83 inputs. 22 remove one declaration from a synthetic file set. 61 corrupt an honest transcript."
         { "zenoh_service_hostile_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_service_hostile_check" {
         h.count "casesObserved" 31;
-        h.count "negativeControlsRefused" 80;
+        h.count "negativeControlsRefused" 83;
       };
     };
     decisions = {
