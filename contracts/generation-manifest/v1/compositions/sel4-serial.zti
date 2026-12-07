@@ -1,0 +1,663 @@
+{
+  bootAction = "product";
+  bootstrapInstance = "init";
+  executables = [
+    {
+      commandProfile = [];
+      name = "console";
+      object = "sha256:console";
+      role = "service";
+      spawnBudget = 0;
+    };
+    {
+      commandProfile = [];
+      name = "echo-agent";
+      object = "sha256:echo-agent";
+      role = "application";
+      spawnBudget = 0;
+    };
+    {
+      commandProfile = [];
+      name = "init";
+      object = "sha256:init";
+      role = "init";
+      spawnBudget = 18;
+    };
+    {
+      commandProfile = [];
+      name = "pl011-driver";
+      object = "sha256:pl011-driver";
+      role = "service";
+      spawnBudget = 0;
+    };
+    {
+      commandProfile = [];
+      name = "serial-probe";
+      object = "sha256:serial-probe";
+      role = "application";
+      spawnBudget = 0;
+    };
+    {
+      commandProfile = [];
+      name = "slisp";
+      object = "sha256:slisp";
+      role = "application";
+      spawnBudget = 0;
+    };
+    {
+      commandProfile = [
+        "echo";
+        "sysinfo";
+      ];
+      name = "spawn-service";
+      object = "sha256:spawn-service";
+      role = "service";
+      spawnBudget = 8;
+    };
+    {
+      commandProfile = [];
+      name = "sysinfo";
+      object = "sha256:sysinfo";
+      role = "application";
+      spawnBudget = 0;
+    };
+    {
+      commandProfile = [];
+      name = "uart16550-driver";
+      object = "sha256:uart16550-driver";
+      role = "service";
+      spawnBudget = 0;
+    };
+  ];
+  formatVersion = 1;
+  generation = 169;
+  grants = [
+    {
+      name = "init-console";
+      capabilityKind = "executable";
+      rights = [
+        "exec";
+        "spawn";
+      ];
+      source = "init";
+      target = "console";
+      transferable = false;
+    };
+    {
+      name = "init-pl011-driver";
+      capabilityKind = "executable";
+      rights = [
+        "exec";
+        "spawn";
+      ];
+      source = "init";
+      target = "pl011-driver";
+      transferable = false;
+    };
+    {
+      name = "init-serial-probe";
+      capabilityKind = "executable";
+      rights = [
+        "exec";
+        "spawn";
+      ];
+      source = "init";
+      target = "serial-probe";
+      transferable = false;
+    };
+    {
+      name = "init-slisp";
+      capabilityKind = "executable";
+      rights = [
+        "exec";
+        "spawn";
+      ];
+      source = "init";
+      target = "slisp";
+      transferable = false;
+    };
+    {
+      name = "init-spawn-service";
+      capabilityKind = "executable";
+      rights = [
+        "exec";
+        "spawn";
+      ];
+      source = "init";
+      target = "spawn-service";
+      transferable = false;
+    };
+    {
+      name = "init-uart16550-driver";
+      capabilityKind = "executable";
+      rights = [
+        "exec";
+        "spawn";
+      ];
+      source = "init";
+      target = "uart16550-driver";
+      transferable = false;
+    };
+    {
+      name = "pl011-port-device";
+      capabilityKind = "device";
+      rights = [
+        "mapMmio";
+      ];
+      source = "pl011-driver";
+      target = "pl011-driver";
+      transferable = false;
+    };
+    {
+      name = "pl011-port-mmio";
+      capabilityKind = "mmioRegion";
+      rights = [
+        "mapMmio";
+      ];
+      source = "pl011-driver";
+      target = "pl011-driver";
+      transferable = false;
+    };
+    {
+      name = "probe-noport-rpc";
+      capabilityKind = "endpoint";
+      rights = [
+        "send";
+        "recv";
+      ];
+      source = "serial-probe";
+      target = "uart16550-driver";
+      transferable = false;
+    };
+    {
+      name = "probe-pl011-rpc";
+      capabilityKind = "endpoint";
+      rights = [
+        "send";
+        "recv";
+      ];
+      source = "serial-probe";
+      target = "pl011-driver";
+      transferable = false;
+    };
+    {
+      name = "slisp-console-rpc";
+      capabilityKind = "endpoint";
+      rights = [
+        "send";
+        "recv";
+      ];
+      source = "slisp";
+      target = "console";
+      transferable = false;
+    };
+    {
+      name = "slisp-input";
+      capabilityKind = "input";
+      rights = [
+        "inputRead";
+      ];
+      source = "slisp";
+      target = "slisp";
+      transferable = false;
+    };
+    {
+      name = "spawn-service-echo";
+      capabilityKind = "executable";
+      rights = [
+        "exec";
+        "spawn";
+      ];
+      source = "init";
+      target = "echo-agent";
+      transferable = false;
+    };
+    {
+      name = "spawn-service-echo-context";
+      capabilityKind = "endpoint";
+      rights = [
+        "send";
+        "recv";
+      ];
+      source = "spawn-service";
+      target = "echo-agent";
+      transferable = false;
+    };
+    {
+      name = "spawn-service-rpc";
+      capabilityKind = "endpoint";
+      rights = [
+        "send";
+        "recv";
+      ];
+      source = "slisp";
+      target = "spawn-service";
+      transferable = false;
+    };
+    {
+      name = "spawn-service-shared-buffer-factory";
+      capabilityKind = "sharedBufferFactory";
+      rights = [
+        "bufferCreate";
+      ];
+      source = "init";
+      target = "spawn-service";
+      transferable = false;
+    };
+    {
+      name = "spawn-service-sysinfo";
+      capabilityKind = "executable";
+      rights = [
+        "exec";
+        "spawn";
+      ];
+      source = "init";
+      target = "sysinfo";
+      transferable = false;
+    };
+    {
+      name = "spawn-service-sysinfo-context";
+      capabilityKind = "endpoint";
+      rights = [
+        "send";
+        "recv";
+      ];
+      source = "spawn-service";
+      target = "sysinfo";
+      transferable = false;
+    };
+    {
+      name = "uart-port-device";
+      capabilityKind = "device";
+      rights = [
+        "mapMmio";
+      ];
+      source = "uart16550-driver";
+      target = "uart16550-driver";
+      transferable = false;
+    };
+    {
+      name = "uart-port-mmio";
+      capabilityKind = "mmioRegion";
+      rights = [
+        "mapMmio";
+      ];
+      source = "uart16550-driver";
+      target = "uart16550-driver";
+      transferable = false;
+    };
+  ];
+  health = {
+    bootAttempts = 3;
+    requiredInstances = [
+      "console";
+      "init";
+      "pl011-driver";
+      "slisp";
+      "spawn-service";
+      "uart16550-driver";
+    ];
+  };
+  instances = [
+    {
+      autostart = true;
+      bindings = [
+        {
+          grant = "slisp-console-rpc";
+          slot = 0;
+          slotReason = "componentAbi";
+        };
+      ];
+      dependencies = [
+        "init";
+      ];
+      executable = "console";
+      health = "required";
+      lifetime = "bounded";
+      name = "console";
+      owner = "init";
+    };
+    {
+      autostart = false;
+      bindings = [
+        {
+          grant = "spawn-service-echo-context";
+          slot = 0;
+          slotReason = "componentAbi";
+        };
+      ];
+      dependencies = [
+        "spawn-service";
+      ];
+      executable = "echo-agent";
+      health = "optional";
+      lifetime = "bounded";
+      name = "echo-agent";
+      owner = "spawn-service";
+    };
+    {
+      autostart = true;
+      bindings = [
+        {
+          grant = "init-console";
+          slot = 1;
+          slotReason = "bootLayout";
+        };
+        {
+          grant = "init-pl011-driver";
+          slot = 10;
+          slotReason = "bootLayout";
+        };
+        {
+          grant = "init-serial-probe";
+          slot = 12;
+          slotReason = "bootLayout";
+        };
+        {
+          grant = "init-slisp";
+          slot = 9;
+          slotReason = "bootLayout";
+        };
+        {
+          grant = "init-spawn-service";
+          slot = 5;
+          slotReason = "bootLayout";
+        };
+        {
+          grant = "init-uart16550-driver";
+          slot = 11;
+          slotReason = "bootLayout";
+        };
+        {
+          grant = "spawn-service-echo";
+          slot = 7;
+          slotReason = "bootLayout";
+        };
+        {
+          grant = "spawn-service-shared-buffer-factory";
+          slot = 8;
+          slotReason = "bootLayout";
+        };
+        {
+          grant = "spawn-service-sysinfo";
+          slot = 6;
+          slotReason = "bootLayout";
+        };
+      ];
+      dependencies = [];
+      executable = "init";
+      health = "required";
+      lifetime = "bounded";
+      name = "init";
+      owner = "root";
+    };
+    {
+      autostart = true;
+      bindings = [
+        {
+          grant = "pl011-port-device";
+          slot = 1;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "pl011-port-mmio";
+          slot = 2;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "probe-pl011-rpc";
+          slot = 0;
+          slotReason = "componentAbi";
+        };
+      ];
+      dependencies = [];
+      executable = "pl011-driver";
+      health = "required";
+      lifetime = "bounded";
+      name = "pl011-driver";
+      owner = "init";
+    };
+    {
+      autostart = true;
+      bindings = [
+        {
+          grant = "probe-noport-rpc";
+          slot = 1;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "probe-pl011-rpc";
+          slot = 0;
+          slotReason = "componentAbi";
+        };
+      ];
+      dependencies = [
+        "pl011-driver";
+        "uart16550-driver";
+      ];
+      executable = "serial-probe";
+      health = "optional";
+      lifetime = "bounded";
+      name = "serial-probe";
+      owner = "init";
+    };
+    {
+      autostart = true;
+      bindings = [
+        {
+          grant = "slisp-console-rpc";
+          slot = 0;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "slisp-input";
+          slot = 1;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "spawn-service-rpc";
+          slot = 2;
+          slotReason = "componentAbi";
+        };
+      ];
+      dependencies = [
+        "console";
+        "spawn-service";
+      ];
+      executable = "slisp";
+      health = "required";
+      lifetime = "bounded";
+      name = "slisp";
+      owner = "init";
+    };
+    {
+      autostart = true;
+      bindings = [
+        {
+          grant = "spawn-service-echo";
+          slot = 2;
+          slotReason = "allocatorOrder";
+        };
+        {
+          grant = "spawn-service-echo-context";
+          slot = 5;
+          slotReason = "allocatorOrder";
+        };
+        {
+          grant = "spawn-service-rpc";
+        };
+        {
+          grant = "spawn-service-shared-buffer-factory";
+          slot = 4;
+          slotReason = "allocatorOrder";
+        };
+        {
+          grant = "spawn-service-sysinfo";
+        };
+        {
+          grant = "spawn-service-sysinfo-context";
+        };
+      ];
+      dependencies = [
+        "init";
+      ];
+      executable = "spawn-service";
+      health = "required";
+      lifetime = "bounded";
+      name = "spawn-service";
+      owner = "init";
+    };
+    {
+      autostart = false;
+      bindings = [
+        {
+          grant = "spawn-service-sysinfo-context";
+          slot = 0;
+          slotReason = "componentAbi";
+        };
+      ];
+      dependencies = [
+        "spawn-service";
+      ];
+      executable = "sysinfo";
+      health = "optional";
+      lifetime = "bounded";
+      name = "sysinfo";
+      owner = "spawn-service";
+    };
+    {
+      autostart = true;
+      bindings = [
+        {
+          grant = "probe-noport-rpc";
+          slot = 0;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "uart-port-device";
+          slot = 1;
+          slotReason = "componentAbi";
+        };
+        {
+          grant = "uart-port-mmio";
+          slot = 2;
+          slotReason = "componentAbi";
+        };
+      ];
+      dependencies = [];
+      executable = "uart16550-driver";
+      health = "required";
+      lifetime = "bounded";
+      name = "uart16550-driver";
+      owner = "init";
+    };
+  ];
+  mintedBindings = [];
+  interfaceSchemas = [];
+  objects = [
+    {
+      id = "boot-layout";
+      kind = "resource";
+      size = 4096;
+    };
+    {
+      id = "io-resource-budget";
+      kind = "resource";
+      size = 4096;
+    };
+    {
+      id = "sha256:console";
+      kind = "component";
+      size = 65536;
+    };
+    {
+      id = "sha256:echo-agent";
+      kind = "component";
+      size = 65536;
+    };
+    {
+      id = "sha256:init";
+      kind = "bootstrap";
+      size = 65536;
+    };
+    {
+      id = "sha256:pl011-driver";
+      kind = "component";
+      size = 65536;
+    };
+    {
+      id = "sha256:serial-probe";
+      kind = "component";
+      size = 65536;
+    };
+    {
+      id = "sha256:slisp";
+      kind = "component";
+      size = 131072;
+    };
+    {
+      id = "sha256:spawn-service";
+      kind = "component";
+      size = 65536;
+    };
+    {
+      id = "sha256:sysinfo";
+      kind = "component";
+      size = 65536;
+    };
+    {
+      id = "sha256:uart16550-driver";
+      kind = "component";
+      size = 65536;
+    };
+    {
+      id = "shared-buffer-budget";
+      kind = "resource";
+      size = 4096;
+    };
+  ];
+  privateMemoryBudget = [];
+  sharedBufferBudget = [
+    {
+      bufferCount = 1;
+      bytePages = 4;
+      holder = "spawn-service";
+      loanCount = 1;
+      mappingCount = 2;
+    };
+  ];
+  state = [
+    {
+      name = "echo-agent-session";
+      owner = "echo-agent";
+      policy = "ephemeral";
+      schemaVersion = 1;
+    };
+  ];
+  target = "aarch64-sel4-qemu-virt";
+  ioResourceBudget = [
+    {
+      bufferLoans = 0;
+      device = 0;
+      dmaMappings = 0;
+      dmaPages = 0;
+      holder = "pl011-driver";
+      irqSources = 0;
+      mmioBytes = 4096;
+      mmioKind = 1;
+      mmioMappings = 1;
+      outstandingRequests = 0;
+    };
+    {
+      bufferLoans = 0;
+      device = 1;
+      dmaMappings = 0;
+      dmaPages = 0;
+      holder = "uart16550-driver";
+      irqSources = 0;
+      mmioBytes = 4096;
+      mmioMappings = 1;
+      outstandingRequests = 0;
+    };
+  ];
+}
