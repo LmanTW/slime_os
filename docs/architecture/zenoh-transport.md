@@ -474,7 +474,7 @@ the fault, and the service printed `holder reclaimed holder=victim cause=dead`. 
 the arm's failure markers did not change. The service learns of a death through its supervision handle and never reads the kind.
 That boot ran on a working tree with the change and was not committed, so no recipe grades it. The composition keeps its null write.
 
-What is not shown: a boot with more than four holders, a mid-exchange fault of a holder that attached, or a stalled
+What is not shown: a second boot, a boot with more than four holders, or a stalled
 link under QEMU. A malformed request from a holder component is shown by one composition, `sel4-zenoh-service-hostile`, with four statuses. No boot has a holder that faults during an exchange, because the supervisor spawns `alpha` after it has read the
 fault. No graded boot has a fault of another kind than a null write, and no boot of any kind has an unknown syscall or a
 capability fault. The release of the memory behind a reclaimed holder's
