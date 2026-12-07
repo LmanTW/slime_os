@@ -28,8 +28,10 @@ prints. The expectation is pinned here, never read from the harness: the 17 corp
 batches as upstream's own encoder now produces them, a 6000-case sweep in which
 our encoder equals upstream's byte for byte (5993 compared, 7 refused as a
 non-canonical Zenoh ID), our decoder accepts what upstream encodes, upstream reads
-and re-encodes ours, an 11-batch session read back identically, and eight Zenoh ID
-probes whose outcome this file derives from the byte pattern. It needs the crates
+and re-encodes ours, an 11-batch session read back identically, 45 token-frame
+cases (the three forms upstream writes at nine ids across every LEB128 width of the id,
+read by our decoder, and the two forms our encoder writes, read by upstream), and eight
+Zenoh ID probes whose outcome this file derives from the byte pattern. It needs the crates
 from a registry, so it is explicit and not in CI.
 
 The harness prints one `[zenoh-xcheck] <word> ...` line per result:
@@ -40,6 +42,8 @@ The harness prints one `[zenoh-xcheck] <word> ...` line per result:
   decoder cases=N differ=N                         our decoder against upstream's bytes
   reader compared=N differ=N                       upstream reading and re-encoding ours
   session batches=N checked=N differ=N             one session, every batch read back
+  declarations cases=N differ=N                    token frames, in both directions, at every id width
+  token <form>:<id> <hex>                          upstream's encoding of one token frame
   zid <hex> upstream=<v> encode=<v> wire-upstream=<v> wire-ours=<v>
                                                    one Zenoh ID probe, in both directions
 
@@ -400,6 +404,8 @@ XCHECK_SWEEP = 6000
 XCHECK_REFUSED = 7
 XCHECK_SESSION_BATCHES = 11
 XCHECK_SESSION_CHECKED = 27
+# Token frames compared with upstream: three forms upstream writes at nine ids, read by our decoder, and the two forms our encoder writes at those ids, read by upstream. A case is one frame read one way.
+XCHECK_DECLARATIONS = zenoh_tokens_exam.XCHECK_CASES
 # Zenoh IDs: upstream holds one as a little-endian integer, so it refuses zero and
 # drops trailing zero bytes; Profile 0 refuses a trailing zero byte so that every
 # ID it accepts round-trips.
@@ -819,6 +825,19 @@ def judge_xcheck(lines: list[str]) -> tuple[int, int]:
     expect("decoder", keyed(lines, "decoder"), {"cases": XCHECK_SWEEP, "differ": 0})
     expect("reader", keyed(lines, "reader"), {"compared": compared, "differ": 0})
     expect("session", keyed(lines, "session"), {"batches": XCHECK_SESSION_BATCHES, "checked": XCHECK_SESSION_CHECKED, "differ": 0})
+    expect("declarations", keyed(lines, "declarations"), {"cases": XCHECK_DECLARATIONS, "differ": 0})
+    tokens: dict[str, str] = {}
+    for line in lines:
+        fields = line.split()
+        if len(fields) == 3 and fields[0] == "token":
+            if fields[1] in tokens:
+                fail(f"xcheck: token frame {fields[1]} reported twice")
+            tokens[fields[1]] = fields[2]
+    wanted_tokens = zenoh_tokens_exam.xcheck_frames()
+    exactly("xcheck token frames", tuple(wanted_tokens), list(tokens))
+    for name, hexed in tokens.items():
+        if hexed != wanted_tokens[name]:
+            fail(f"xcheck token {name}: upstream encodes {hexed}, the reference builds {wanted_tokens[name]}")
 
     reasons = [line.split()[1:] for line in lines if line.split()[:1] == ["refusal"]]
     if reasons != [["ZidNotCanonical", str(XCHECK_REFUSED)]]:
@@ -842,7 +861,7 @@ def judge_xcheck(lines: list[str]) -> tuple[int, int]:
         }
         if seen != wanted:
             fail(f"xcheck Zenoh ID {zid}: {seen}, expected {wanted}")
-    return len(corpus) + XCHECK_SWEEP + XCHECK_SESSION_BATCHES + len(probes), XCHECK_REFUSED
+    return len(corpus) + XCHECK_SWEEP + XCHECK_SESSION_BATCHES + XCHECK_DECLARATIONS + len(probes), XCHECK_REFUSED
 
 
 def xcheck_good_lines() -> list[str]:
@@ -854,7 +873,9 @@ def xcheck_good_lines() -> list[str]:
         f"decoder cases={XCHECK_SWEEP} differ=0",
         f"reader compared={compared} differ=0",
         f"session batches={XCHECK_SESSION_BATCHES} checked={XCHECK_SESSION_CHECKED} differ=0",
+        f"declarations cases={XCHECK_DECLARATIONS} differ=0",
     ]
+    lines += [f"token {name} {hexed}" for name, hexed in zenoh_tokens_exam.xcheck_frames().items()]
     for zid in XCHECK_ZIDS:
         raw = bytes.fromhex(zid)
         up = "refuses" if not any(raw) else "accepts"
@@ -886,6 +907,15 @@ def xcheck_controls() -> int:
         ("a reader difference", swap("reader ", f"reader compared={compared} differ=1")),
         ("a session difference", swap("session ", f"session batches={XCHECK_SESSION_BATCHES} checked={XCHECK_SESSION_CHECKED} differ=1")),
         ("a short session", swap("session ", f"session batches=10 checked={XCHECK_SESSION_CHECKED} differ=0")),
+        ("a declarations difference", swap("declarations ", f"declarations cases={XCHECK_DECLARATIONS} differ=1")),
+        ("a short declarations sweep", swap("declarations ", f"declarations cases={XCHECK_DECLARATIONS - 1} differ=0")),
+        ("a dropped declarations line", [line for line in good if not line.startswith("declarations ")]),
+        ("a duplicated declarations line", good + [good[next(i for i, line in enumerate(good) if line.startswith("declarations "))]]),
+        ("a dropped token frame", [line for line in good if not line.startswith("token declare:1 ")]),
+        ("a duplicated token frame", good + [next(line for line in good if line.startswith("token declare:1 "))]),
+        ("a corrupted token frame", swap("token declare:1 ", "token declare:1 " + good[next(i for i, line in enumerate(good) if line.startswith("token declare:1 "))].split()[2][:-1] + "0")),
+        ("a token frame at an id width the exam does not name", good + ["token declare:3 25051e66030017402f6c6976656c696e6573732f736c696d652f6e6f6465"]),
+        ("the five-byte id frame dropped", [line for line in good if not line.startswith("token declare:268435456 ")]),
         ("a short sweep", swap("encoder ", f"encoder cases=5999 compared={compared - 1} differ=0 refused={XCHECK_REFUSED}")),
         ("the Zenoh ID rule silently dropped", swap("encoder ", f"encoder cases={XCHECK_SWEEP} compared={XCHECK_SWEEP} differ=0 refused=0")),
         ("an unexplained refusal", good + ["refusal KeyTooLong 1"]),

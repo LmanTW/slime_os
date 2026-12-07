@@ -17,7 +17,7 @@ item :: s.Item = (h.task "01a21b8f-6229-7556-b496-0627c93c69a9" "zenoh-peer-toke
     nonGoals = {
       h.nonGoal "A decoder or a session table for tokens. zenoh-peer-tokens owns them." h.agentDefault;
       h.nonGoal "INTEREST and the encoder's bytes. zenoh-liveliness-roles reads and answers an INTEREST in a client-role session and its exam judges that. A plain session keeps refusing an INTEREST." h.agentDefault;
-      h.nonGoal "The xcheck harness in verification/zenoh-xcheck and its declarations line. The comparison with the upstream crates belongs to zenoh-peer-tokens." h.agentDefault;
+      h.nonGoal "The xcheck harness in verification/zenoh-xcheck and its declarations line. The comparison with the upstream crates belongs to zenoh-peer-tokens-xcheck." h.agentDefault;
       h.nonGoal "The scenario refuse-token-declaration in the queries exam and its generated constants. No single pull request class may carry both." h.agentDefault;
     };
     requirements = {
@@ -55,7 +55,7 @@ item :: s.Item = (h.task "01a21b8f-6229-7556-b496-0627c93c69a9" "zenoh-peer-toke
         h.agentDefault
         { "frames-decode-to-their-values"; };
       h.decided "judge-only-here"
-        "This item adds the judge and the recipe and leaves the xcheck harness to zenoh-peer-tokens"
+        "This item adds the judge and the recipe and leaves the xcheck harness to zenoh-peer-tokens-xcheck"
         "verification/zenoh-xcheck is verification code an implementation pull request may change, and the judge's line for it needs the harness to print it"
         h.agentDefault
         { "reference-reproduces-upstream"; };
