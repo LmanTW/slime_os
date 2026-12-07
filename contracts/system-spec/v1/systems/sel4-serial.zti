@@ -399,6 +399,12 @@
       reason = "componentAbi";
     };
     {
+      holder = "serial-probe";
+      grant = "probe-pl011-rpc";
+      slot = 0;
+      reason = "allocatorOrder";
+    };
+    {
       holder = "uart16550-driver";
       grant = "probe-noport-rpc";
       slot = 0;
