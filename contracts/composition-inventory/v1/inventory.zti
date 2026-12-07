@@ -521,6 +521,14 @@
       systemSpec = "contracts/system-spec/v1/systems/sel4-scheduling-class.zti";
     };
     {
+      baseline = "";
+      composition = "sel4-serial";
+      deferralReason = "";
+      owningGate = "sel4_serial_graph_check";
+      state = "specNative";
+      systemSpec = "contracts/system-spec/v1/systems/sel4-serial.zti";
+    };
+    {
       baseline = "contracts/system-spec/v1/baselines/sel4-slisp.zti";
       composition = "sel4-slisp";
       deferralReason = "";

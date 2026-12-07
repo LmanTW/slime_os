@@ -252,21 +252,7 @@ ARM_DEVICES: dict[str, dict[str, tuple[str, ...]]] = {
 # A planning exclusion belongs to one invocation, never to its whole checker.
 # Any implementation artifact appearing requires removing the exclusion first.
 # Rows are (canonical item UUID, checker filename, closure name, artifact paths).
-PLANNED_RUNS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
-    "sel4-serial": (
-        "01a10778-adf1-7d64-a4e8-851e425c03e9",
-        "check-sel4-component-graph.py",
-        "sel4-serial",
-        (
-            "contracts/system-spec/v1/systems/sel4-serial.zti",
-            "contracts/generation-manifest/v1/compositions/sel4-serial.zti",
-            "contracts/system-image-closure/v3/closures/sel4-serial.zti",
-            "contracts/system-test-run/v2/runs/sel4-serial.zti",
-            "components/services/pl011-driver",
-            "components/testkit/serial-probe",
-        ),
-    ),
-}
+PLANNED_RUNS: dict[str, tuple[str, str, str, tuple[str, ...]]] = {}
 
 # Checkers that boot no seL4 QEMU plane of their own, so they own no test run:
 # board gates, host-only contract gates, aggregate composers that delegate to

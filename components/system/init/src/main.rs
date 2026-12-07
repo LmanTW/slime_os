@@ -145,8 +145,8 @@ fn main(startup_arg: u32) {
         let component_pwm = spawn_declared(b"executable:pwm-servo-driver");
         let component_pl011 = spawn_declared(b"executable:pl011-driver");
         let component_uart = spawn_declared(b"executable:uart16550-driver");
-        // The probe runs its cases and exits, so no supervision handle waits on it.
-        let _ = spawn_declared(b"executable:serial-probe");
+        // The probe stays live after its cases, as a required instance, so it is supervised.
+        let component_probe = spawn_declared(b"executable:serial-probe");
         let component_heartbeat = spawn_declared(b"executable:mavlink-heartbeat");
         let slisp_executable =
             slime_rt::resolve_binding(b"executable:slisp").unwrap_or_else(|_| slime_rt::exit(1));
@@ -160,6 +160,7 @@ fn main(startup_arg: u32) {
             component_pwm,
             component_pl011,
             component_uart,
+            component_probe,
             component_heartbeat,
             Some(component_slisp),
         ]);
