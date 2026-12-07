@@ -22,6 +22,7 @@ pub mod link_frames;
 #[cfg(feature = "component-runtime")]
 pub mod network_io;
 pub mod pl011;
+pub mod pl011_probe;
 pub mod pl011_serve;
 #[cfg(feature = "component-runtime")]
 pub mod private_memory_adaptive;

@@ -1,0 +1,60 @@
+{
+  formatVersion = 1;
+  name = "serial-probe";
+  componentType = "application";
+  version = "1.0.0";
+  owner = "init";
+  purpose = "Runs nine serial-device v2 cases against the PL011 driver and against a 16550 driver bound to no device, and prints one line for each.";
+  implementation = {
+    provider = "workspace";
+    binary = "serial-probe";
+    contentHash = "";
+  };
+  provides = [];
+  requires = [
+    "endpoint";
+  ];
+  interfaces = [];
+  dependencies = [];
+  communication = {
+    semantic = "none";
+    qos = [];
+  };
+  configuration = [];
+  lifecycle = [
+    "Initialize";
+    "Start";
+    "Running";
+    "Error";
+  ];
+  runtime = {
+    executionEnvironment = "aarch64-sel4-qemu-virt";
+    resource = {
+      stackBytes = 16384;
+      spawnBudget = 0;
+      extraThreads = 0;
+      bufferBytePages = 0;
+      bufferCount = 0;
+      mappingCount = 0;
+      loanCount = 0;
+      privatePageQuota = 0;
+    };
+    devices = [];
+  };
+  health = "optional";
+  lifetime = "bounded";
+  compatibility = {
+    platform = "aarch64-sel4-qemu-virt";
+    interface = "contracts/serial-device/v2";
+    dependency = "none";
+    resource = "atMost";
+    runtime = "exact";
+    qos = "none";
+  };
+  test = {
+    testCondition = "sel4_serial_graph_check boots the sel4-serial composition under QEMU with the second serial port attached, and the gate's host end sends a 24-byte burst once the probe is awaiting it";
+    expectedResult = "the probe writes 12 and 4 bytes to the host end, joins the 24-byte burst from at least two reads, and sees the five refusals";
+    passFailCriteria = "[serial-probe] serial probe complete cases=9 refused=5";
+    requiredTestEnvironment = "sel4_serial_graph_check";
+  };
+}

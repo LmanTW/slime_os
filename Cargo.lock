@@ -1804,6 +1804,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "slime-component-serial-probe"
+version = "0.1.0"
+dependencies = [
+ "slime-build-support",
+ "slime-components",
+ "slime-proto",
+ "slime-rt",
+]
+
+[[package]]
 name = "slime-component-spawn-service"
 version = "0.1.0"
 dependencies = [
