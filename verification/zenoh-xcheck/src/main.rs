@@ -13,6 +13,11 @@
 //! * E: Zenoh ID edge cases. Upstream holds an ID as a little-endian integer, so it refuses zero
 //!   and drops trailing zero bytes; Profile 0 refuses such an ID so that every ID it accepts
 //!   round-trips.
+//! * F: token frames at nine ids across every LEB128 width of the id. Our decoder must read the
+//!   three forms upstream writes (a declaration and a withdrawal that is null or restates the key).
+//!   For the two forms our encoder writes, its bytes must equal upstream's and upstream must read
+//!   them to the intended frame. Our encoder writes no keyed withdrawal, so that form is compared
+//!   one way only.
 //! * D: how many hand-derived refusals upstream also rejects. Informational: upstream accepts
 //!   much that Profile 0 refuses on purpose.
 
