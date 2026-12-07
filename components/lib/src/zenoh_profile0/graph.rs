@@ -839,6 +839,11 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
         self.interest.first().map(|(id, key)| (id as u32, key))
     }
 
+    /// The ids of the liveliness tokens this side holds, in the order it declared them.
+    pub fn tokens_held(&self) -> &[u32] {
+        self.inner.tokens_held()
+    }
+
     /// The subscription this side declared: its id and key.
     pub fn local_subscription(&self) -> Option<(u32, &str)> {
         Some((self.inner.subscriber_id()?, self.inner.subscriber_key()?))
@@ -886,6 +891,27 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
         out: &mut [u8],
     ) -> Result<GraphOutcome, GraphError> {
         let outcome = self.inner.send_declare_subscriber(id, key, out)?;
+        Ok(self.plain(&outcome))
+    }
+
+    /// Writes a FRAME declaring the liveliness token `id` under `key`. Only a session with the client role writes one.
+    pub fn send_declare_token(
+        &mut self,
+        id: u32,
+        key: &str,
+        out: &mut [u8],
+    ) -> Result<GraphOutcome, GraphError> {
+        let outcome = self.inner.send_declare_token(id, key, out)?;
+        Ok(self.plain(&outcome))
+    }
+
+    /// Writes a FRAME withdrawing the liveliness token `id`.
+    pub fn send_undeclare_token(
+        &mut self,
+        id: u32,
+        out: &mut [u8],
+    ) -> Result<GraphOutcome, GraphError> {
+        let outcome = self.inner.send_undeclare_token(id, out)?;
         Ok(self.plain(&outcome))
     }
 
