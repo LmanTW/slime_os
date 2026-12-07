@@ -826,9 +826,23 @@ ends on any session refusal. A refused `INIT_ACK` therefore closes the graph lin
 awaiting its `INIT_ACK`.
 
 The graph link with the role writes the client `INIT_SYN`, the `OPEN_SYN` that echoes the router's cookie and the
-subscription of its owner. It delivers the samples a router forwards. It writes no token and no `INTEREST`. It writes a Put
-through `send_put` on a key its peer declared no subscriber for. A graph session with no client role still refuses that Put
-as `undeclared-key`.
+subscription of its owner. It delivers the samples a router forwards. It writes no `INTEREST`. It writes a Put through
+`send_put` on a key its peer declared no subscriber for. A graph session with no client role still refuses that Put as
+`undeclared-key`.
+
+`GraphLinkOf::declare_token` and `withdraw_token` write a liveliness token and withdraw it. Both defer to the inner session.
+That session holds the cap, the duplicate check and the key table. It refuses a session with no client role as
+`invalid-config`. The graph session reads `tokens_held` from the same table. A router lists a node from the tokens its client
+writes. A graph link with the role is therefore visible to `ros2` once it declares one.
+
+`scripts/lib/zenoh_rmw_graph_token_exam.py` judges those calls. The Rust test `zenoh_rmw_link::token_tests::the_graph_token_exam`
+opens the link with each captured handshake. It feeds the handshake whole, one byte at a time, and with both batches in one
+read. It declares the node token and the publisher token of `slime_node`, withdraws the publisher token and closes. The bytes
+equal what the plain client-role link writes, because the exam builds them from `zenoh_rmw_token_exam`. The `held` line is
+read from the link's own token set. The exam judges 26 cases and 6 refusals, and refuses 87 corrupted records. A probe against
+a live `rmw_zenohd` showed the need. A graph link with the role declared a node token and a publisher token. `ros2` listed
+`/slime_node` and `/chatter` while the session was open, and it listed no node after the close. The probe is not a checked-in
+run.
 
 `scripts/lib/zenoh_rmw_graph_client_exam.py` judges the link through the two handshakes of `zenoh_rmw_router_data`, fed
 whole, one byte at a time and all at once. It builds the expected bytes from `zenoh_rmw_router_link_exam`, so the plain
@@ -899,7 +913,7 @@ in any capture here.
 Known limits:
 
 - The plain session, the plain link, the graph session and the graph link take the role. The graph link subscribes,
-  receives and writes a Put under it, and writes no token or `INTEREST`.
+  receives, writes a Put and declares a token under it, and writes no `INTEREST`.
 - A third node, an enclave other than `/`, a domain other than 0, and a subscription or service token of the second node are
   not judged. A type outside `std_msgs`, a payload over 32 bytes, and a payload in fragments are not judged on a topic. The link has no alias writer. The token is in the plain form, and `ros2` accepted it in the run above.
 - A router writes nothing back, so the link cannot tell a matched Put from a dropped one.
@@ -1130,6 +1144,9 @@ eclipse-zenoh 1.0.0 encoder wrote. No exam compares a token frame with the upstr
 - `just zenoh_rmw_graph_put_check` — a graph link with the client role writes four Puts through the handshakes of two
   `rmw_zenohd` runs: 20 cases, 5 refusals and 68 controls. No router runs, and a graph link with no role still refuses an
   undeclared key; explicit, not part of `all`;
+- `just zenoh_rmw_graph_token_check` — a graph link with the client role declares the node and publisher tokens of
+  `slime_node` and withdraws one, through the handshakes of two `rmw_zenohd` runs: 26 cases, 6 refusals and 87 controls. No
+  router runs, and a graph link with no role still writes none; explicit, not part of `all`;
 - `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 50 cases, 4
   refusals and 113 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
 - `just zenoh_rmw_booted_check` — the `sel4-zenoh-rmw` boot: 17 cases and 65 controls, and the arm under QEMU;
