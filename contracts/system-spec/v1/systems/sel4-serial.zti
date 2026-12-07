@@ -38,6 +38,7 @@
     {
       component = "serial-probe";
       owner = "init";
+      health = "required";
       dependencies = [
         "pl011-driver";
         "uart16550-driver";

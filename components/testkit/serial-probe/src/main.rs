@@ -7,14 +7,16 @@
 //!
 //! The component owns two endpoints and the clock. The cases, the requests and
 //! every line they print are the library's, so the host tests judge the same
-//! sequence the gate reads. The probe exits once it has printed its closing
-//! line, so it stays quiet while the shell's input is asserted.
+//! sequence the gate reads. Once it has printed its closing line the probe
+//! prints nothing more and yields forever, so it stays quiet while the shell's
+//! input is asserted.
 
 use slime_components::pl011_probe::{self, Peer, Sink};
 use slime_proto::serial_device_v2::{REPLY_LEN, REQUEST_LEN};
 use slime_rt::console_line::Line;
 use slime_rt::{
     MAX_MSG, call, debug_write, exit, monotonic_frequency, monotonic_read, resolve_binding,
+    yield_now,
 };
 
 slime_rt::entry!(main);
@@ -80,5 +82,11 @@ fn main(_: u32) {
     let outcome = pl011_probe::run(&mut pl011, &mut noport, &mut Console, &mut now, wait);
     if outcome.cases != pl011_probe::CASES {
         fail(b"cases");
+    }
+    // The composition counts this instance as required, and the root prints its
+    // healthy line only while no required instance has completed. Staying live
+    // keeps the line reachable whenever the probe finishes before Slisp does.
+    loop {
+        yield_now();
     }
 }

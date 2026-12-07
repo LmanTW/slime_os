@@ -293,6 +293,7 @@
       "console";
       "init";
       "pl011-driver";
+      "serial-probe";
       "slisp";
       "spawn-service";
       "uart16550-driver";
@@ -436,7 +437,7 @@
         "uart16550-driver";
       ];
       executable = "serial-probe";
-      health = "optional";
+      health = "required";
       lifetime = "bounded";
       name = "serial-probe";
       owner = "init";
