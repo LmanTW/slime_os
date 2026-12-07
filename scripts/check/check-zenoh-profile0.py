@@ -161,6 +161,7 @@ import zenoh_rmw_router_data
 import zenoh_rmw_router_link_exam
 import zenoh_rmw_graph_client_exam
 import zenoh_rmw_graph_put_exam
+import zenoh_rmw_graph_token_exam
 import zenoh_rmw_data_link_exam
 import zenoh_rmw_link_exam
 import zenoh_lanes_exam
@@ -2740,6 +2741,73 @@ def rmw_graph_put_main(controls_only: bool) -> int:
     return 0
 
 
+RMW_GRAPH_TOKEN_FILTER = "zenoh_rmw_link::token_tests::"
+# The exam's own Rust tests, by name: a filter that matches nothing passes silently.
+RMW_GRAPH_TOKEN_TESTS = tuple(f"zenoh_rmw_link::token_tests::{name}" for name in (
+    "the_graph_token_exam",
+))
+
+
+def exam_lines_graph_token(output: str) -> list[str]:
+    """The `[zenoh-exam] graphtoken ...` lines of a run, with the marker removed."""
+    return [line for line in exam_lines(output) if line.startswith("graphtoken ")]
+
+
+def run_rmw_graph_token() -> list[str]:
+    # The router link exam runs first and is judged on this path: a token path built on a link that no longer takes a
+    # router's handshake proves nothing, and the plain token exam is the reference this one is held to.
+    try:
+        zenoh_rmw_router_link_exam.judge(run_rmw_router_link())
+    except zenoh_rmw_router_link_exam.RouterLinkExamError as error:
+        fail(str(error))
+    # The handshakes reach the Rust test only through this variable, one run to a line: name, INIT_SYN, INIT_ACK,
+    # OPEN_ACK and the four forwarded FRAMEs.
+    rows = ("\n".join(" ".join((name, syn, ack, open_ack, *forwarded)) for name, syn, ack, open_ack, forwarded in zenoh_rmw_router_data.RUNS))
+    stdout, output = cargo_tests((RMW_GRAPH_TOKEN_FILTER,), {**_os.environ, "ZENOH_RMW_ROUTER_DATA_RUNS": rows})
+    passed = tests_passed(output)
+    missing = [name for name in RMW_GRAPH_TOKEN_TESTS if name not in passed]
+    if missing:
+        fail(f"rmw-graph-token: the exam's tests did not run and pass ({len(missing)} of {len(RMW_GRAPH_TOKEN_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines_graph_token(stdout)
+
+
+def rmw_graph_token_main(controls_only: bool) -> int:
+    try:
+        zenoh_rmw_client_put_exam.all_controls()
+        zenoh_rmw_router_link_exam.all_controls()
+    except (zenoh_rmw_client_put_exam.ClientPutExamError, zenoh_rmw_router_link_exam.RouterLinkExamError) as error:
+        fail(str(error))
+    sample = "\n".join(f"test {name} ... ok" for name in RMW_GRAPH_TOKEN_TESTS[1:])
+    if all(name in tests_passed(sample) for name in RMW_GRAPH_TOKEN_TESTS):
+        fail("control: a run with an rmw-graph-token exam test missing was read as complete")
+    exam = zenoh_rmw_graph_token_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        positive, refusals = exam.judge(exam.good_lines())
+    except exam.GraphTokenExamError as error:
+        fail(str(error))
+    if positive + refusals != exam.PINNED_CASES:
+        fail(f"rmw-graph-token: an honest transcript is {positive + refusals} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-graph-token: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"rmw-graph-token: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-graph-token: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 rmw-graph-token judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = exam.judge(run_rmw_graph_token())
+    except exam.GraphTokenExamError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=rmw-graph-token cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 rmw-graph-token check: a graph link with the client role declared the node and publisher tokens of slime_node and withdrew one, with the bytes of the plain client-role link, and a graph link with no role still wrote none")
+    return 0
+
+
 def live_environment() -> dict[str, str]:
     missing = [name for name in LIVE_ENVIRONMENT if not _os.environ.get(name)]
     if missing:
@@ -5171,7 +5239,7 @@ def lost_holder_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-graph-put", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "router", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "router", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -5200,6 +5268,8 @@ def main() -> int:
         return rmw_router_link_main(arguments.controls_only)
     if arguments.slice == "rmw-graph-client":
         return rmw_graph_client_main(arguments.controls_only)
+    if arguments.slice == "rmw-graph-token":
+        return rmw_graph_token_main(arguments.controls_only)
     if arguments.slice == "rmw-graph-put":
         return rmw_graph_put_main(arguments.controls_only)
     if arguments.slice == "rmw-client-put":
