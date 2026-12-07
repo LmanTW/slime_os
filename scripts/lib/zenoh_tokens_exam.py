@@ -270,6 +270,28 @@ def all_controls() -> int:
     return transcript_controls() + reference_controls()
 
 
+# The ids the cross-check compares, one for each width of a LEB128 id from one byte to five, at both edges of the
+# width. Upstream accepts the same ids.
+XCHECK_IDS = (1, 127, 128, 16383, 16384, 2097151, 2097152, 268435455, 268435456)
+# The three forms the upstream encoder writes, which our decoder must read. Our encoder writes the first two, so only
+# those are compared in that direction: it writes no withdrawal that restates the key.
+XCHECK_FORMS = ("declare", "undeclare-null", "undeclare-keyed")
+XCHECK_ENCODED_FORMS = ("declare", "undeclare-null")
+# One case is one frame read one way: each id and upstream form once by our decoder, each id and our form once by
+# upstream's decoder, and each of those compared with the bytes the other side writes.
+XCHECK_CASES = len(XCHECK_IDS) * (len(XCHECK_FORMS) + len(XCHECK_ENCODED_FORMS))
+
+
+def xcheck_frames() -> dict[str, str]:
+    """`<form>:<id>` -> the frame the host reference builds, which the eclipse-zenoh 1.0.0 encoder also wrote."""
+    out: dict[str, str] = {}
+    for token_id in XCHECK_IDS:
+        out[f"declare:{token_id}"] = zenoh_wire.frame(5, d_token(token_id)).hex()
+        out[f"undeclare-null:{token_id}"] = zenoh_wire.frame(6, u_token_null(token_id)).hex()
+        out[f"undeclare-keyed:{token_id}"] = zenoh_wire.frame(6, u_token_keyed(token_id)).hex()
+    return out
+
+
 # What the item fixes, held here as well so the gate stays correct after the item is completed and retired
 # to .tasks/terminal. While the item is open its stored body is compared with these; both counts are exact.
 PINNED_CASES = 17

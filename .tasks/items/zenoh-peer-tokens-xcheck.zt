@@ -15,15 +15,17 @@ item :: s.Item = (h.task "01a24060-825e-73e9-86ce-c1853b920cf3" "zenoh-peer-toke
     nonGoals = {
       h.nonGoal "A decoder or a session table for tokens. zenoh-peer-tokens owns them." h.agentDefault;
       h.nonGoal "INTEREST. zenoh-liveliness-roles owns it." h.agentDefault;
-      h.nonGoal "The judge line and the host reference encoders. They are grader files and need their own planning pull request before this item starts." h.agentDefault;
+      h.nonGoal "The judge line and the host reference. They are grader files, and zenoh-peer-tokens-xcheck-exam adds them before this item starts." h.agentDefault;
     };
     requirements = {
       h.req "token-frames-agree-with-upstream"
-        "For each id width from one to five LEB128 bytes, a token declaration and both withdrawal forms that our encoder writes are read by the upstream codec to the same id and key, and the ones the upstream encoder writes are read by our decoder to the same values. The harness prints a declarations line with its case count and zero differences."
+        "For each id width from one to five LEB128 bytes, a token declaration and the withdrawal that our encoder writes, with a null wire expression, is read by the upstream codec to the same id and key. A declaration and both withdrawal forms that the upstream encoder writes, a null wire expression and one that restates the key, are read by our decoder to the same values. The harness prints a declarations line of 45 cases and no difference, and 27 token lines that equal the frames the judge builds."
         { "zenoh_xcheck_check"; };
     };
     acceptance = {
-      h.observed "zenoh_xcheck_check";
+      h.observedWhere "zenoh_xcheck_check" {
+        h.count "casesObserved" 6081;
+      };
     };
     decisions = {
       h.decided "split-from-peer-tokens"

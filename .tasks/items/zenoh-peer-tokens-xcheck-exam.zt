@@ -1,0 +1,58 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a24efd-3011-705c-ac95-70601ff2a6a7" "zenoh-peer-tokens-xcheck-exam" "zenoh-transport"
+  "The xcheck judge requires the token frames the harness compares with the upstream crates"
+  "zenoh-peer-tokens-xcheck plans an upstream comparison of token frames, and the xcheck judge reads no line for it. This item adds the line. The judge scripts/check/check-zenoh-profile0.py requires a declarations line of 45 cases and no difference, and 27 token lines, one for each form the upstream 1.0.0 encoder writes at each of nine ids from one LEB128 byte to five. Each token line must equal the frame the host reference scripts/lib/zenoh_tokens_exam.py builds, and the reference was checked against the upstream crate: all 27 frames are equal. The count that two area requirements pin moves from 6036 to 6081, so this item supersedes them. zenoh_xcheck_check fails on main from this pull request until the harness in verification/zenoh-xcheck prints the new lines, which zenoh-peer-tokens-xcheck does.")
+  with {
+    intent = #planned;
+    depends = {
+      "01a24060-825e-73e9-86ce-c1853b920cf3";
+    };
+    owns = {
+      "scripts/check/check-zenoh-profile0.py";
+      "scripts/lib/zenoh_tokens_exam.py";
+    };
+    supersedes = {
+      "01a1b49c-aba0-7213-a89b-a8bbc2f6bffa";
+      "01a1b49c-aba0-7213-a89b-a8bcb9359c0e";
+    };
+    nonGoals = {
+      h.nonGoal "The harness in verification/zenoh-xcheck. zenoh-peer-tokens-xcheck owns it and adds the cases." h.agentDefault;
+      h.nonGoal "A decoder, an encoder or a session table for tokens." h.agentDefault;
+      h.nonGoal "A withdrawal that restates the key, written by our encoder. Our encoder writes none, so that form is compared only in the direction upstream writes it." h.agentDefault;
+    };
+    requirements = {
+      h.req "token-frames-judged"
+        "The judge requires one declarations line with 45 cases and no difference, and 27 token lines named for each of three forms (a declaration, a withdrawal with a null wire expression, and a withdrawal restating the key) at the ids 1, 127, 128, 16383, 16384, 2097151, 2097152, 268435455 and 268435456. Each line equals the frame the host reference builds, and the host reference equals the frames the upstream encoder wrote."
+        { "zenoh_xcheck_check"; };
+      h.req "judge-refuses-corruption-of-tokens"
+        "The judge refuses a harness that reports a declarations line with a difference or a short count, drops or duplicates that line, or drops, duplicates or corrupts a token frame, reports a frame at an id width the exam does not name, or drops the five-byte id frame."
+        { "zenoh_xcheck_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_xcheck_check" {
+        h.count "casesObserved" 6081;
+        h.atLeast "negativeControlsRefused" 26;
+      };
+    };
+    decisions = {
+      h.decided "supersede-the-pinned-count"
+        "The item supersedes the two area requirements that pin casesObserved of zenoh_xcheck_check to exactly 6036"
+        "V10 freezes area requirements, and a promise the harness must break is replaced through supersedes. The count is exact because fewer means skipped work and more means a comparison the exam does not name, so adding 45 token cases moves it"
+        h.agentDefault
+        { "token-frames-judged"; };
+      h.decided "red-until-the-harness"
+        "zenoh_xcheck_check is red on main between this pull request and the pull request that adds the token cases to the harness"
+        "the judge requires lines the harness does not print yet, the judge is a grader file that an implementation pull request may not change, and the harness is code a planning pull request may not change"
+        (h.fromHuman "Write it, accept the red window" "board answer on the xcheck exam planning pull request, 2026-12-07")
+        { "token-frames-judged"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_xcheck_check"
+        "The recipe fails on main from the merge of this pull request until the harness prints the declarations line and the 27 token lines. The recipe also needs the upstream crates from a registry, so it is not in CI, and nobody reruns it between those two pull requests."
+        (h.fromHuman "Write it, accept the red window" "board answer on the xcheck exam planning pull request, 2026-12-07");
+    };
+  };
+
+item
