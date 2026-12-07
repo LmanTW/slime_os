@@ -48,7 +48,7 @@ item :: s.Item = (h.task "01a25072-dc78-71db-95df-20fdbd932efe" "zenoh-router-li
       h.decided "the-role-is-a-method-of-the-link"
         "The link takes the role through `with_router_role`, as it takes the client role through `with_client_role`. The method calls the session's method and adds no state."
         "the session already refuses the role on a connector and after an INIT_SYN, and the link's refusal is the session's. A link with its own flag could disagree with its session"
-        (h.fromHuman "Plan it as a small item" "Board question, 2026-12-07, answering whether to plan a router-role link item, plan a booted router, or stop at the session")
+        h.agentDefault
         { "the-router-link-writes-the-captured-handshake"; "the-role-is-refused-on-a-connector"; };
       h.decided "the-item-is-a-host-exam-and-boots-nothing"
         "The exam runs the link on the host over a scripted byte stream. No component or composition runs the role."
