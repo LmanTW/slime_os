@@ -366,6 +366,33 @@ impl<
         self.queue(outcome.batch(&body))
     }
 
+    /// Queues the declaration of the liveliness token `id` under `key`.
+    pub fn declare_token(
+        &mut self,
+        handle: GraphHandle,
+        id: u32,
+        key: &str,
+    ) -> Result<(), GraphLinkError> {
+        self.check(handle)?;
+        if self.send_len != 0 {
+            return Err(GraphLinkError::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self.session.send_declare_token(id, key, &mut body)?;
+        self.queue(outcome.batch(&body))
+    }
+
+    /// Queues the withdrawal of the liveliness token `id`.
+    pub fn withdraw_token(&mut self, handle: GraphHandle, id: u32) -> Result<(), GraphLinkError> {
+        self.check(handle)?;
+        if self.send_len != 0 {
+            return Err(GraphLinkError::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self.session.send_undeclare_token(id, &mut body)?;
+        self.queue(outcome.batch(&body))
+    }
+
     /// Queues a Put on `key`, which the peer must have declared a subscriber for unless the link has the client role.
     /// `attachment` is from [`encode::attachment`]. Refused with [`GraphLinkError::SendBusy`], changing nothing, while a
     /// batch is waiting to be sent.
@@ -604,3 +631,7 @@ mod client_tests;
 #[cfg(test)]
 #[path = "zenoh_rmw_link/put_tests.rs"]
 mod put_tests;
+
+#[cfg(test)]
+#[path = "zenoh_rmw_link/token_tests.rs"]
+mod token_tests;
