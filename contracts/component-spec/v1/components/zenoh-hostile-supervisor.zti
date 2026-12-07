@@ -1,0 +1,50 @@
+{
+  formatVersion = 1;
+  name = "zenoh-hostile-supervisor";
+  componentType = "application";
+  version = "1.0.0";
+  owner = "root";
+  purpose = "Owns the hostile Zenoh composition: spawns the service, the peer and the holders, runs the hostile holder to its exit, then spawns the publisher.";
+  implementation = {
+    provider = "workspace";
+    binary = "zenoh-hostile-supervisor";
+    contentHash = "";
+  };
+  provides = [];
+  requires = [ "executable"; ];
+  interfaces = [];
+  dependencies = [ "zenoh-service"; "network-service"; ];
+  communication = { semantic = "none"; qos = []; };
+  configuration = [];
+  lifecycle = [ "Initialize"; "Start"; "Running"; "Error"; ];
+  runtime = {
+    executionEnvironment = "aarch64-sel4-qemu-virt";
+    resource = {
+      stackBytes = 16384;
+      spawnBudget = 6;
+      extraThreads = 0;
+      bufferBytePages = 0;
+      bufferCount = 0;
+      mappingCount = 0;
+      loanCount = 0;
+      privatePageQuota = 0;
+    };
+    devices = [];
+  };
+  health = "required";
+  lifetime = "bounded";
+  compatibility = {
+    platform = "aarch64-sel4-qemu-virt";
+    interface = "contracts/interface-schema/v1";
+    dependency = "exact";
+    resource = "atMost";
+    runtime = "exact";
+    qos = "none";
+  };
+  test = {
+    testCondition = "the zenoh_service_hostile_check gate boots the sel4-zenoh-service-hostile composition";
+    expectedResult = "the supervisor reads a clean exit from the hostile holder, spawns the publisher after it, and reads a clean exit from every other component";
+    passFailCriteria = "zenoh profile 0 service-hostile check";
+    requiredTestEnvironment = "zenoh_service_hostile_check";
+  };
+}

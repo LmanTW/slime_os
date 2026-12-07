@@ -733,7 +733,17 @@ opt-level = "s"
 codegen-units = 1
 debug = false
 
+[profile.release.package.slime-component-zenoh-hostile-supervisor]
+opt-level = "s"
+codegen-units = 1
+debug = false
+
 [profile.release.package.slime-component-zenoh-holder-fault]
+opt-level = "s"
+codegen-units = 1
+debug = false
+
+[profile.release.package.slime-component-zenoh-holder-hostile]
 opt-level = "s"
 codegen-units = 1
 debug = false

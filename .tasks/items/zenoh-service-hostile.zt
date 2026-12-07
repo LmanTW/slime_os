@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a240c9-b847-71b9-b379-b05e40e896fe" "zenoh-service-h
   "A booted composition shows the Zenoh service answering a holder that breaks the protocol"
   "The Zenoh service answers a control message of the wrong length with a denial. It completes a ring request that the queue refuses as malformed. It refuses a request from a holder that has detached. Host tests cover the server half. No boot has a holder that sends any of these, so the two branches of `holders.rs` that answer them have never run in a guest.")
   with {
+    intent = #active;
     owns = {
       "components/applications/zenoh-hostile-supervisor/**";
       "components/applications/zenoh-holder-hostile/**";
