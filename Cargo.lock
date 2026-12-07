@@ -1927,6 +1927,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "slime-component-zenoh-holder-hostile"
+version = "0.1.0"
+dependencies = [
+ "slime-build-support",
+ "slime-components",
+ "slime-proto",
+ "slime-rt",
+]
+
+[[package]]
 name = "slime-component-zenoh-holder-publisher"
 version = "0.1.0"
 dependencies = [
@@ -1943,6 +1953,14 @@ dependencies = [
  "slime-build-support",
  "slime-components",
  "slime-proto",
+ "slime-rt",
+]
+
+[[package]]
+name = "slime-component-zenoh-hostile-supervisor"
+version = "0.1.0"
+dependencies = [
+ "slime-build-support",
  "slime-rt",
 ]
 
