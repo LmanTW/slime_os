@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a240c5-94a7-7343-a87c-91e8706baf1e" "zenoh-parity-gr
   "A graph link with the client role declares and withdraws a liveliness token through a router"
   "A graph link with the client role opens a session with `rmw_zenohd` and subscribes. It writes no token, so `ros2` does not list its node. The plain link writes tokens through `send_declare_token` and `send_undeclare_token`, and the graph session and the graph link have neither. A probe against a live router showed that two wrappers are enough. A graph link with the client role declared a node token and a publisher token. `ros2` listed `/slime_node` and `/chatter` while the session was open. It listed no node after the close.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0/graph.rs";
       "components/lib/src/zenoh_rmw_link.rs";
