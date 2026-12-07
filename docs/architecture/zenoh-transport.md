@@ -429,6 +429,21 @@ attaches and writes through a null pointer. The supervisor reads the fault, and 
 four, the peer received each once, and `beta` was refused once. Every survivor exited with status 0. The supervisor's line came
 before the service's line in each boot, and the judge requires that order. `just zenoh_service_fault_check` judges it.
 
+The composition `sel4-zenoh-service-hostile` (generation 179) runs a holder that breaks the protocol. A component
+`zenoh-hostile-supervisor` owns the service, the peer, the network service and three holders: `alpha`, `beta` and `mallory`. It
+declares no supervision binding, because no holder dies. The supervisor spawns `mallory` before `alpha` and waits for its exit.
+`beta` has not settled while `mallory` runs, so the service still reads `mallory`'s endpoint. `mallory` attaches with one row and
+takes four steps. It sends 31 bytes on its control endpoint, and the service answers the status -1, a denial. It writes a ring
+slot with the magic 0 and the right epoch, and the service completes it with the status 4, malformed. It detaches and is
+answered 0, and the service prints the detach. It sends an attach, and the service answers -1, because the session has ended.
+The service prints no reclaim, and `mallory` exits with the status 0. `alpha` then attaches and publishes four samples. Each
+reaches 2 holders, as in the faulting composition, and `beta` is delivered all four. `just zenoh_service_hostile_check` judges
+it. In four boots on four heads of the branch the four statuses were the same.
+
+The last request is an attach, not a publish. The control endpoint answers a publish as unsupported in every state, so a publish
+would not show a settled holder. The ring slot was written by hand into the mapped ring, with the adapter kept alive and never
+used. The service did not mark its driver dead, and it answered the slot.
+
 The root and the service print what they release when `victim` is reclaimed. The root records the termination of the task
 with the cause `fault`. It prints `holder reclaimed task=<n> charges=2 actions=2` once and `quota released` once. The charge is the
 victim's own two mappings, of the loans the service lent it for its ring and its data page. The root charges a loan to its lender, so
@@ -459,8 +474,8 @@ the fault, and the service printed `holder reclaimed holder=victim cause=dead`. 
 the arm's failure markers did not change. The service learns of a death through its supervision handle and never reads the kind.
 That boot ran on a working tree with the change and was not committed, so no recipe grades it. The composition keeps its null write.
 
-What is not shown: a second boot, a boot with more than four holders, a malformed request from a holder component, or a stalled
-link under QEMU. No boot has a holder that faults during an exchange, because the supervisor spawns `alpha` after it has read the
+What is not shown: a second boot, a boot with more than four holders, or a stalled
+link under QEMU. A malformed request from a holder component is shown by one composition, `sel4-zenoh-service-hostile`, with four statuses. No boot has a holder that faults during an exchange, because the supervisor spawns `alpha` after it has read the
 fault. No graded boot has a fault of another kind than a null write, and no boot of any kind has an unknown syscall or a
 capability fault. The release of the memory behind a reclaimed holder's
 buffers is not graded. The stack depth on seL4 is measured in one run of each of three compositions, with
@@ -471,7 +486,8 @@ Known limits of the component:
 
 - It is built for at most four holders and six rows. It refuses a table above that, and it serves a table below it.
 - A settled holder gets no answer once every holder has settled, because the service returns when the roster is done.
-  No boot shows a settled holder sending. The judge shows only that the statements which cleared the endpoints are gone.
+  One boot shows a settled holder sending while another holder is still attached: `mallory` detaches, sends an attach, and is
+  refused. No boot shows a settled holder sending after the service has returned.
 - A configuration judged by `contracts/zenoh-link-limits/v1` cannot declare more than one local subscription. Version 3 of
   that contract adds `localSubscriptions` beside `maxRuns`. The component opens its link with `SERVICE`, a constant of
   `zenoh_link_limits_v3` that the contract's decoder accepts. The configuration declares 2 keys, 2 subscribers of the peer
