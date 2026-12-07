@@ -423,13 +423,9 @@
       bindings = [
         {
           grant = "probe-noport-rpc";
-          slot = 1;
-          slotReason = "componentAbi";
         };
         {
           grant = "probe-pl011-rpc";
-          slot = 0;
-          slotReason = "componentAbi";
         };
       ];
       dependencies = [
