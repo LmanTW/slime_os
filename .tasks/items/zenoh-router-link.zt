@@ -1,0 +1,81 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a25072-dc78-71db-95df-20fdbd932efe" "zenoh-router-link" "zenoh-transport"
+  "A Profile 0 listener link takes the router role and writes the handshake of `rmw_zenohd` through a byte stream"
+  "A Profile 0 session can take the router role. A session that holds the identity of a captured router writes that router's INIT_ACK and OPEN_ACK byte for byte. No link takes the role. A link wraps a session in a byte stream with a 2-byte length prefix on each batch. It reads any number of bytes at a time, and a pump settles its send slot. Whether the link writes the router's bytes behind that prefix is unobserved.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_link.rs";
+      "components/lib/src/zenoh_link/**";
+    };
+    nonGoals = {
+      h.nonGoal "A component, a composition, a system spec, a QEMU gate or a NIC. This item judges the link on the host over a scripted byte stream." h.agentDefault;
+      h.nonGoal "Forwarding, a second session on one link, and any change to what the router role does on the session. The session exam `zenoh-router-handshake` owns that." h.agentDefault;
+      h.nonGoal "A stock client. Two captures of one router version, `rmw_zenohd` 0.6.10-r1, are the only reference. Whether a stock client accepts this link is a later item that needs a registry." h.agentDefault;
+      h.nonGoal "The graph link, the service link and the QoS unit extension. Only the plain link takes the role here." h.agentDefault;
+      h.nonGoal "A router role on a connector link. The link refuses it, as the session does." h.agentDefault;
+      h.nonGoal "Any change to what a link with no router role, a client-role link or a connector link writes or accepts." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-router-link-writes-the-captured-handshake"
+        "A listener link with the router role holds the ZID, the cookie, the lease and the initial sequence number of a captured router. The link reads the INIT_SYN the capture's client wrote. It writes the INIT_ACK of that router behind a 2-byte length prefix, byte for byte. It then reads an OPEN_SYN that echoes its cookie. It writes the OPEN_ACK of that router behind a prefix, byte for byte. This holds for both captured runs."
+        { "zenoh_router_link_check"; };
+      h.req "the-stream-does-not-change-the-bytes"
+        "The link is fed three ways: each batch whole, each batch one byte at a time, and both batches in one write. After each feed it has written the same two framed batches, and it is open."
+        { "zenoh_router_link_check"; };
+      h.req "a-link-with-no-router-role-refuses-a-client"
+        "A listener link with no router role refuses the INIT_SYN of a client as `unsupported-whatami` and writes no byte."
+        { "zenoh_router_link_check"; };
+      h.req "the-role-is-refused-on-a-connector"
+        "The router role is refused as `invalid-config` on a connector link."
+        { "zenoh_router_link_check"; };
+      h.req "the-session-exam-still-holds"
+        "The session exam of `zenoh-router-handshake` passes beside this one, so the link is judged on a session that writes the router's bytes."
+        { "zenoh_router_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 65 inputs. 57 corrupt an honest transcript and 8 corrupt the captures it is built from."
+        { "zenoh_router_link_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_router_link_check" {
+        h.count "casesObserved" 20;
+        h.count "negativeControlsRefused" 65;
+      };
+      h.observed "zenoh_router_check";
+    };
+    decisions = {
+      h.decided "the-role-is-a-method-of-the-link"
+        "The link takes the role through `with_router_role`, as it takes the client role through `with_client_role`. The method calls the session's method and adds no state."
+        "the session already refuses the role on a connector and after an INIT_SYN, and the link's refusal is the session's. A link with its own flag could disagree with its session"
+        (h.fromHuman "Plan it as a small item" "Board question, 2026-12-07, answering whether to plan a router-role link item, plan a booted router, or stop at the session")
+        { "the-router-link-writes-the-captured-handshake"; "the-role-is-refused-on-a-connector"; };
+      h.decided "the-item-is-a-host-exam-and-boots-nothing"
+        "The exam runs the link on the host over a scripted byte stream. No component or composition runs the role."
+        "the human chose the small host item. The client-role link `zenoh-rmw-router-link` was judged the same way"
+        (h.fromHuman "Plan it as a small item" "Board question, 2026-12-07, answering whether to plan a router-role link item, plan a booted router, or stop at the session")
+        { "the-router-link-writes-the-captured-handshake"; };
+      h.decided "the-reference-is-the-captured-bytes"
+        "The judge compares the link's bytes with the bytes `rmw_zenohd` wrote, behind the length prefix. It reads the ZID, the cookie, the lease and the sequence number from those bytes and pins none."
+        "these differ between runs, so a judge that pinned them would fail on a new capture. The prefix is the one thing the link adds, and the judge builds it from the batch length"
+        h.agentDefault
+        { "the-router-link-writes-the-captured-handshake"; "the-stream-does-not-change-the-bytes"; };
+      h.decided "three-feeds-are-three-cases"
+        "The test feeds the link whole, one byte at a time and with both batches at once. The judge pins the same bytes for each."
+        "a link that read a length prefix of one byte at a time, or two batches from one read, could write other bytes. The client-role link exam feeds its stream the same three ways"
+        h.agentDefault
+        { "the-stream-does-not-change-the-bytes"; };
+      h.decided "the-session-exam-runs-first"
+        "The slice runs the session exam and judges its transcript before it runs the link test."
+        "a link with the role built on a session that no longer writes the router's bytes proves nothing. The client-role link slice does the same with the client exam"
+        h.agentDefault
+        { "the-session-exam-still-holds"; };
+      h.decided "no-implementation-pull-request-before-the-code"
+        "The planning pull request lands the exam and the item as `#planned`. The implementation pull request adds `with_router_role` to the link and the test, and sets `intent = #active`."
+        "the exam reads the lines of a Rust test that does not exist yet, so the recipe fails until the method lands"
+        h.agentDefault
+        { "the-router-link-writes-the-captured-handshake"; };
+    };
+  };
+
+item
