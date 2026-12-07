@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a24060-825e-73e9-86ce-c1853b920cf3" "zenoh-peer-toke
   "The upstream crates read the token declarations a Profile 0 session writes and take the ones it reads"
   "zenoh-peer-tokens decodes a peer's token declaration and withdrawal, and its exam pins two frames to bytes the eclipse-zenoh 1.0.0 encoder wrote. No exam compares a token frame with the upstream crates in both directions. The xcheck harness in verification/zenoh-xcheck sends no token, so zenoh_xcheck_check gives the same result with a decoder and without one. This item adds the comparison: token declarations and both withdrawal forms, across every LEB128 width of the id, read by the upstream codec and by ours. It is planned only. Before it can start, a planning pull request must add a declarations line to the judge in scripts/check/check-zenoh-profile0.py and the token encoders to scripts/lib/zenoh_wire.py, with predicates and negative controls. Both are grader files that an implementation pull request may not touch.")
   with {
-    intent = #planned;
+    intent = #active;
     depends = {
       "01a20e0a-ffa7-7721-a468-30b0e8c47190";
     };
