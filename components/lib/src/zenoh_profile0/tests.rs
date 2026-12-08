@@ -110,6 +110,7 @@ fn network_summary(message: &Network<'_>) -> String {
             mapping: m,
             key,
             timeout_ms,
+            ..
         } => format!(
             "REQUEST:id={id},mapping={},key={key:?},timeout={timeout_ms}",
             mapping(*m)

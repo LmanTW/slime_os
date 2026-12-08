@@ -70,6 +70,18 @@ const ID_REPLY: u8 = p::ID_REPLY as u8;
 const CONSOLIDATION_LATEST: u8 = p::CONSOLIDATION_LATEST as u8;
 const EXT_TIMEOUT: u8 = p::EXT_TIMEOUT as u8;
 const EXT_RESPONDER: u8 = p::EXT_RESPONDER as u8;
+/// The mandatory target extension of a ROS service request: id 4, a Z64 value, mandatory.
+const EXT_TARGET: u8 = 0x34;
+/// The target a ROS service request names: `AllComplete`, so a router forwards it only to a queryable declared complete.
+const TARGET_ALL_COMPLETE: u32 = 2;
+/// The consolidation a ROS service request carries: none.
+const CONSOLIDATION_NONE: u8 = 1;
+/// The two extensions a ROS service query carries, in this order: the request's body, which another extension follows, and
+/// its 33-byte attachment, which ends the chain. Each is a ZBuf.
+const EXT_QUERY_BODY: u8 = 0xC3;
+const EXT_QUERY_ATTACHMENT: u8 = 0x45;
+/// The largest request body the session keeps: the CDR of a service request.
+pub const MAX_CALL_BODY_BYTES: usize = 32;
 /// The "more extensions follow" bit of an extension header.
 const EXT_MORE: u8 = 0x80;
 /// A responder extension holds a zenoh id of 1 to 16 bytes, its length byte, and an entity id of up to 5.
@@ -329,12 +341,14 @@ pub enum Network<'a> {
     },
     /// The withdrawal of a liveliness token, which names it by id and restates no key.
     UndeclareToken { id: u32 },
-    /// One query for the latest value on one exact key. `timeout_ms` is 0 when the peer stated none.
+    /// One query for the latest value on one exact key. `timeout_ms` is 0 when the peer stated none. `call` is the
+    /// request of a ROS service call, which only a session with the client role reads.
     Request {
         id: u32,
         mapping: Mapping,
         key: QueryKey<'a>,
         timeout_ms: u32,
+        call: Option<ServiceCall<'a>>,
     },
     /// One reply to a request, a Put with no attachment, timestamp or encoding.
     Response {
@@ -364,6 +378,14 @@ pub enum InterestMode {
     Current,
     Future,
     CurrentFuture,
+}
+
+/// The request of a ROS service call: the CDR of the request, and the 33-byte attachment whose sequence number the
+/// reply repeats so the caller can match it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ServiceCall<'a> {
+    pub body: &'a [u8],
+    pub attachment: &'a [u8],
 }
 
 /// The key a query message names: in full, or the alias a peer declared for it.
@@ -495,6 +517,23 @@ impl<'a> Reader<'a> {
         let byte = *self.data.get(self.at).ok_or(Refusal::Truncated)?;
         self.at += 1;
         Ok(byte)
+    }
+
+    /// Whether the extensions of a REQUEST that follow carry the mandatory target of a ROS service call: the network
+    /// QoS, then an extension whose id is the target's. Nothing is consumed.
+    fn peek_service_target(&self) -> bool {
+        let Some(rest) = self.data.get(self.at..) else {
+            return false;
+        };
+        if rest
+            .first()
+            .is_none_or(|&first| first & !EXT_MORE != EXT_QOS_NETWORK || first & EXT_MORE == 0)
+        {
+            return false;
+        }
+        // The QoS value is one byte for every value the extension carries (at most five bits).
+        rest.get(2)
+            .is_some_and(|&next| next & !EXT_MORE == EXT_TARGET)
     }
 
     /// A canonical LEB128 unsigned integer of up to 64 bits, which a Put's timestamp carries.
@@ -1011,6 +1050,68 @@ fn request_extensions(reader: &mut Reader<'_>) -> Result<u32, Refusal> {
     reader.leb(p::LEB128_MAX_BITS)
 }
 
+/// The extensions of a REQUEST that asks for a ROS service: the network QoS value, a mandatory target of `AllComplete`, and
+/// the timeout, in that order. Returns the timeout. Any other extension, another target and a missing part are refused.
+fn service_request_extensions(reader: &mut Reader<'_>) -> Result<u32, Refusal> {
+    let mut header = reader.u8()?;
+    if header & !EXT_MORE != EXT_QOS_NETWORK {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    qos_value(reader)?;
+    if header & EXT_MORE == 0 {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    header = reader.u8()?;
+    if header & !EXT_MORE != EXT_TARGET {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    if reader.leb(p::LEB128_MAX_BITS)? != TARGET_ALL_COMPLETE || header & EXT_MORE == 0 {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    if reader.u8()? != EXT_TIMEOUT {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    reader.leb(p::LEB128_MAX_BITS)
+}
+
+/// The query of a ROS service request: consolidation `None`, the body extension and the 33-byte attachment, and nothing
+/// else. A body or an attachment that is not what a call carries is refused by name.
+fn service_query<'a>(reader: &mut Reader<'a>) -> Result<ServiceCall<'a>, Refusal> {
+    let body = reader.u8()?;
+    if body & ID_MASK != ID_QUERY || body & FLAG_BIT6 != 0 {
+        return Err(Refusal::UnsupportedMessage);
+    }
+    if body & FLAG_BIT5 == 0 || reader.u8()? != CONSOLIDATION_NONE {
+        return Err(Refusal::UnsupportedMessage);
+    }
+    if body & FLAG_Z == 0 {
+        return Err(Refusal::UnsupportedMessage);
+    }
+    if reader.u8()? != EXT_QUERY_BODY {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    let length = reader.leb(p::LEB128_MAX_BITS)? as usize;
+    if length > MAX_CALL_BODY_BYTES {
+        return Err(Refusal::OverBound);
+    }
+    let call_body = reader.take(length)?;
+    if reader.u8()? != EXT_QUERY_ATTACHMENT {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    let length = reader.leb(p::LEB128_MAX_BITS)? as usize;
+    if length > MAX_ATTACHMENT_BYTES {
+        return Err(Refusal::OverBound);
+    }
+    if length < MAX_ATTACHMENT_BYTES {
+        return Err(Refusal::MalformedMessage);
+    }
+    let attachment = reader.take(length)?;
+    Ok(ServiceCall {
+        body: call_body,
+        attachment,
+    })
+}
+
 /// A QoS value after its extension header: at most the five bits priority, congestion and express use.
 fn qos_value(reader: &mut Reader<'_>) -> Result<(), Refusal> {
     if reader.leb(p::LEB128_MAX_BITS)? > QOS_NETWORK_MAX {
@@ -1038,10 +1139,24 @@ fn request<'a>(
     reader: &mut Reader<'a>,
     header: u8,
     bounds: &Bounds,
+    client: bool,
 ) -> Result<Network<'a>, Refusal> {
     let id = reader.leb(p::LEB128_MAX_BITS)?;
     let mapping = Mapping::from_flag(header & FLAG_BIT6 != 0);
     let key = query_key(reader, header & FLAG_BIT5 != 0, bounds)?;
+    // A session with the client role reads a REQUEST that carries the mandatory target of a ROS service call as that
+    // call. Any other REQUEST, and every REQUEST a session with no client role reads, is read as it always was.
+    if client && header & FLAG_Z != 0 && reader.peek_service_target() {
+        let timeout_ms = service_request_extensions(reader)?;
+        let call = service_query(reader)?;
+        return Ok(Network::Request {
+            id,
+            mapping,
+            key,
+            timeout_ms,
+            call: Some(call),
+        });
+    }
     let timeout_ms = if header & FLAG_Z != 0 {
         request_extensions(reader)?
     } else {
@@ -1053,6 +1168,7 @@ fn request<'a>(
         mapping,
         key,
         timeout_ms,
+        call: None,
     })
 }
 
@@ -1315,7 +1431,7 @@ fn parse_message<'a>(
         ID_DECLARE => declare(reader, header, bounds),
         ID_PUSH => push(reader, header, bounds, client),
         ID_OAM => oam(reader, header),
-        ID_REQUEST => request(reader, header, bounds),
+        ID_REQUEST => request(reader, header, bounds, client),
         ID_RESPONSE => response(reader, header, bounds),
         ID_RESPONSE_FINAL => response_final(reader, header),
         _ => Err(Refusal::UnsupportedMessage),

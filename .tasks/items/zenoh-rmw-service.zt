@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a253f8-d765-70b1-a02a-0a066fe726e6" "zenoh-rmw-servi
   "A client-role Profile 0 session serves a ROS service call that a router forwards"
   "A ROS 2 service call over `rmw_zenoh_cpp` is a Zenoh query, and the plain Profile 0 session cannot serve one. A host probe with a stock `add_two_ints_client` and `rmw_zenohd` 0.6.10-r1 showed three things the session lacks. The caller sends a mandatory target of `AllComplete`, a query body extension and a 33-byte attachment, and the decoder refuses each of them. A router forwards that request only to a queryable declared with the info extension `21 01` and to a node that holds a service-server token, and `send_declare_queryable` writes no such extension. The server answers with a put that carries the caller's attachment, and `send_response` writes a put with none. Two probes through `rmw_zenohd` completed the call, and the caller printed `Result of add_two_ints: 5` in both. This item gives a session with the client role those three forms, and judges it against the router's own bytes. The decision record zenoh-ros-services.md chose the server direction first.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";
