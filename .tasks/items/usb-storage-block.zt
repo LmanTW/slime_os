@@ -1,0 +1,171 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a25570-bb61-7275-9b92-49ac17176b3f" "usb-storage-block" "planes-mechanism"
+  "The xHCI driver serves a USB stick as a read-only BlockDevice"
+  "The xHCI driver reads a bulk-only stick's identity, capacity and two blocks, and no other component receives a block from it. A component reads a block only from virtio-blk-driver, through contracts/block/v2. H3's storage path needs the stick behind the same contract.")
+  with {
+    supersedes = { "01a1f8f6-a380-7910-990d-f83a461fb33e/builder-writes-the-rule"; };
+    depends = {
+      "01a231fe-327f-7853-9e5a-a9f5f4acc501";
+      "01a1f8f6-a380-7910-990d-f83a461fb33e";
+    };
+    owns = {
+      "components/services/xhci-driver/**";
+      "Cargo.lock";
+      "contracts/component-spec/v1/components/xhci-driver.zti";
+      "contracts/system-spec/v1/systems/sel4-usb-storage.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-usb-storage.zti";
+      "contracts/system-image-closure/v3/closures/sel4-usb-storage.zti";
+      "contracts/composition-inventory/v1/inventory.zti";
+      "contracts/resource-reader/v1/README.md";
+      "contracts/exam-replay/v1/README.md";
+      "scripts/build/generation_resources.py";
+    };
+    nonGoals = {
+      h.nonGoal "WRITE, FLUSH and any operation other than GEOMETRY and READ. The ring's authority grants read alone, and the driver refuses the rest. contracts/block/v2 does not change." (h.fromHuman "唯讀 BlockDevice (Recommended)" "Claude Code session 916649b9-7d28-47c8-886d-57fc8df7b75c, 2026-12-08, choosing a read-only BlockDevice over also serving writes and flushes");
+      h.nonGoal "A change to data-volume-probe, to components/lib, or to the sel4-usb-xhci composition and its promises." h.agentDefault;
+      h.nonGoal "More than one ring, more than one client, more than one logical unit, and more than one outstanding request on the device." h.agentDefault;
+      h.nonGoal "Recovery from a stalled endpoint, a phase error, or a failed command status. The driver answers a failed read with a device error and stops serving." h.agentDefault;
+      h.nonGoal "Hubs, hotplug, disconnect, and a stick on x86 q35, riscv-virt or the Framework." h.agentDefault;
+      h.nonGoal "A partition table or a file system on the stick other than the data volume format the probe reads." h.agentDefault;
+      h.nonGoal "The update of docs/architecture/io-substrate.md, docs/architecture/runtime-authority.md, docs/syscall-abi.md and docs/reference/just-targets.md. The devloop judge gives docs/ the process class, so a documentation PR after the implementation carries them." h.agentDefault;
+      h.nonGoal "QEMU 11.0.1's capture keeps at most 256 bytes of a transfer's data. The exam compares the rest of each block with the disk through the probe's SHA-256 lines and the trace's disk reads." h.agentDefault;
+      h.nonGoal "An observation that the driver takes its ring's rights from the generation. Both boots share one manifest, so a driver that prints the authority line as a constant passes." (h.fromHuman "加 nonGoal (Recommended)" "Claude Code session 916649b9-7d28-47c8-886d-57fc8df7b75c, 2026-12-08, answering the review of PR 1420 that the clause from the generation has no independent record");
+      h.nonGoal "The number of reads. The probe and the driver choose it, so the exam pins the case count from below and the control count exactly." h.agentDefault;
+    };
+    invariants = {
+      h.invariant "usb-semantics-stay-in-userspace"
+        "The root parses no xHCI register, ring, context, USB descriptor, bulk-only wrapper, SCSI data or block request. Every such structure lives in the driver."
+        h.agentDefault;
+      h.invariant "rights-come-from-the-generation"
+        "The driver reads its ring's rights from the generation's block-authority table through the root. It refuses each request the table does not grant before the request reaches the device."
+        h.agentDefault;
+      h.invariant "driver-holds-only-its-own-bus-addresses"
+        "The driver writes into the controller only device addresses its own DMA mappings returned, its own pages and the client's mapped window."
+        h.agentDefault;
+    };
+    requirements = {
+      h.req "only-the-driver-holds-hardware"
+        "The derived sel4-usb-storage manifest runs init, xhci-driver and data-volume-probe. All four hardware grants and the one I/O budget belong to the driver. The budget declares function 00:03.0, 1b36:000d, one 16 KiB BAR and one interrupt."
+        { "usb_storage_block_check"; };
+      h.req "budget-holds-the-client-window"
+        "The driver's budget declares more than four DMA pages, at least two DMA mappings, at least one outstanding request and at least two buffer loans."
+        { "usb_storage_block_check"; };
+      h.req "probe-holds-one-read-ring"
+        "The manifest declares one endpoint, from the probe to the driver, and one ring authority row: ring 0 of the probe, with read rights alone."
+        { "usb_storage_block_check"; };
+      h.req "stick-is-found-and-sized"
+        "In each of two boots, the driver passes the descriptor stage and the five storage commands of usb-mass-storage-read: INQUIRY, TEST UNIT READY, REQUEST SENSE, TEST UNIT READY and READ CAPACITY(10). The capacity equals the boot's disk."
+        { "usb_storage_block_check"; };
+      h.req "announces-one-read-ring"
+        "Before it reports ready, the driver reports one ring with read rights from the generation. After READ CAPACITY(10), it reports ready with the disk's block count, the manifest's device and ring 0. It reports no block line."
+        { "usb_storage_block_check"; };
+      h.req "probe-reads-its-volume"
+        "In each boot, after the driver reports ready, data-volume-probe prints the five lines of an accepted volume for the boot's store. The SuperSpeed boot carries the exam's frame store; the high-speed boot carries components/lib/src/frame_store/fixture.bin."
+        { "usb_storage_block_check"; };
+      h.req "driver-refuses-the-write"
+        "The driver reports one refused write on ring 0 with read rights, after the probe's frame line and before the probe's refused write. Its served counts report one refused request, after the refusal and before the probe's completion."
+        { "usb_storage_block_check"; };
+      h.req "each-read-is-one-read10"
+        "QEMU's trace records each command after READ CAPACITY(10) with the next tag, direction in, a 10-byte command and one to eight whole blocks. Each completes with status 0 and holds one disk read. The disk is never written."
+        { "usb_storage_block_check"; };
+      h.req "capture-matches-the-disk"
+        "Each served command in the device's capture is READ(10) of LUN 0 with its own tag and length. Its data stage carries that length, and its kept bytes equal the disk. Its status wrapper carries its tag, residue 0 and status 0."
+        { "usb_storage_block_check"; };
+      h.req "three-records-agree"
+        "The trace's command lengths, the disk's reads and the driver's read and block counts equal the READ(10) wrappers in the capture, in number, block address and count."
+        { "usb_storage_block_check"; };
+      h.req "events-arrive-by-interrupt"
+        "While the controller runs, QEMU's GIC trace shows the function's INTA line raised, taken by the CPU, then lowered. The driver reports at least one interrupt."
+        { "usb_storage_block_check"; };
+      h.req "halts-and-is-reclaimed"
+        "QEMU's trace records one stop after the last command and no failed transfer. The driver reports the controller halted after its served counts, then its completion. The root's reclaim then names the driver's task. At exit the driver holds its BAR, its interrupt, more than its own four DMA pages and two to its budget's mappings. The reclaim reports no outstanding or settled request and leaves no charge, and no component faults."
+        { "usb_storage_block_check"; };
+      h.req "controls-are-refused"
+        "usb_storage_block_check refuses 347 inputs: 23 corrupted manifests and, in each of the two boots, 162 corrupted serial transcripts, traces, device captures and disk images. It judges at least 261 cases: 249 fixed and six per served read."
+        { "usb_storage_block_check"; };
+      h.req "mass-storage-exam-unchanged"
+        "usb_mass_storage_check passes with 248 cases and 302 refused controls on the sel4-usb-xhci composition."
+        { "usb_mass_storage_check"; };
+      h.req "keyboard-exam-unchanged"
+        "The keyboard, tablet and high-speed keyboard boots of the HID exam still pass with the changed driver."
+        { "usb_hid_keyboard_check"; };
+      h.req "builder-names-two-block-drivers"
+        "resource_reader_builder_check passes with 27 cases and 11 refused controls. For each manifest the builder returns the bytes that the judge writes from the schema and the rule. The rule names the reader of each of the seven tables: three instance names and the executables virtio-blk-driver and xhci-driver. The builder refuses a table above the row bound."
+        { "resource_reader_builder_check"; };
+      h.req "virtio-volume-unchanged"
+        "data_volume_check passes: virtio-blk-driver reads its ring authority under the changed rule and serves the same probe."
+        { "data_volume_check"; };
+    };
+    acceptance = {
+      h.observedWhere "usb_storage_block_check" {
+        h.atLeast "casesObserved" 261;
+        h.count "negativeControlsRefused" 347;
+      };
+      h.observedWhere "usb_mass_storage_check" {
+        h.count "casesObserved" 248;
+        h.count "negativeControlsRefused" 302;
+      };
+      h.observed "usb_hid_keyboard_check";
+      h.observedWhere "resource_reader_builder_check" {
+        h.count "readerTableCases" 27;
+        h.count "negativeControlsRefused" 11;
+      };
+      h.observed "data_volume_check";
+    };
+    decisions = {
+      h.decided "read-only-block-device"
+        "The driver serves GEOMETRY and READ on one ring. The ring's authority grants read alone, and the driver refuses WRITE and FLUSH."
+        "a read-only device proves the ring, the loans and the bulk-only path without a write path the stick's model and the exam would also have to judge"
+        (h.fromHuman "唯讀 BlockDevice (Recommended)" "Claude Code session 916649b9-7d28-47c8-886d-57fc8df7b75c, 2026-12-08, choosing a read-only BlockDevice over also serving writes and flushes")
+        { "announces-one-read-ring"; "driver-refuses-the-write"; "probe-holds-one-read-ring"; };
+      h.decided "reuse-data-volume-probe"
+        "The client is the unchanged data-volume-probe. It reads a hash-pinned data volume from the stick and tries one write."
+        "the probe already proves every byte it read through SHA-256 lines, so the exam needs no new client"
+        (h.fromHuman "沿用 data-volume-probe (Recommended)" "Claude Code session 916649b9-7d28-47c8-886d-57fc8df7b75c, 2026-12-08, choosing the unchanged data-volume-probe over a new block client")
+        { "probe-reads-its-volume"; "driver-refuses-the-write"; };
+      h.decided "new-composition"
+        "A new composition, sel4-usb-storage, runs the driver and the probe. sel4-usb-xhci and its promises stay unchanged."
+        "the descriptor, keyboard and mass storage exams keep their composition, so their counts do not move"
+        (h.fromHuman "新 composition (Recommended)" "Claude Code session 916649b9-7d28-47c8-886d-57fc8df7b75c, 2026-12-08, choosing a new composition over adding the probe to sel4-usb-xhci")
+        { "only-the-driver-holds-hardware"; "mass-storage-exam-unchanged"; "keyboard-exam-unchanged"; };
+      h.decided "extend-the-checker"
+        "scripts/check/check-usb-mass-storage.py gains a block arm behind --block, bound by the new target usb_storage_block_check. It saves and replays its inputs with --save and --replay."
+        "the block arm reuses the descriptor stage, the storage stage, the capture reader and the controller trace judge of the mass storage exam"
+        (h.fromHuman "擴充 check-usb-mass-storage.py (Recommended)" "Claude Code session 916649b9-7d28-47c8-886d-57fc8df7b75c, 2026-12-08, choosing a block arm in the existing checker over a new checker")
+        { "controls-are-refused"; "mass-storage-exam-unchanged"; };
+      h.decided "second-executable-name"
+        "The builder's reader rule for block-authority/v1 names two executables, virtio-blk-driver and xhci-driver. This supersedes builder-writes-the-rule of root-names-no-component."
+        "the root names no component, so the builder must name the second block driver, and a generation field for the reader would change the manifest contract"
+        (h.fromHuman "第二個 executable 名 (Recommended)" "Claude Code session 916649b9-7d28-47c8-886d-57fc8df7b75c, 2026-12-08, choosing a second executable name in the builder's rule over a declared reader in the manifest")
+        { "builder-names-two-block-drivers"; "announces-one-read-ring"; "virtio-volume-unchanged"; };
+      h.decided "storage-stage-before-serving"
+        "The driver runs the five storage commands, then serves. It sends no READ(10) of block 0 or of the last block before the first request."
+        "the capacity answers GEOMETRY, and every READ(10) after it belongs to one request, so the capture maps each wrapper to one served read"
+        h.agentDefault
+        { "stick-is-found-and-sized"; "each-read-is-one-read10"; };
+      h.decided "one-request-one-read10"
+        "The driver answers each READ request with one READ(10) into the client's window, one transfer at a time. A request reads at most eight blocks, the block/v2 bound."
+        "one wrapper per request lets the exam match the trace, the disk and the capture one to one"
+        h.agentDefault
+        { "each-read-is-one-read10"; "three-records-agree"; };
+      h.decided "two-volumes-two-speeds"
+        "The SuperSpeed boot carries the exam's frame store, and the high-speed boot the committed fixture. The two disks differ in block count."
+        "a driver that prints a constant capacity or count fails one boot, and the high-speed boot keeps the run short"
+        h.agentDefault
+        { "stick-is-found-and-sized"; "probe-reads-its-volume"; };
+      h.decided "replay-contract-lands-here"
+        "This planning PR lands contracts/exam-replay/v1/schema.zt and scripts/lib/exam_replay.py. The block arm writes and reads its bundle through them."
+        "the work-item-authoring skill makes the first QEMU exam after the blind-exam-review decision land the replay contract"
+        h.agentDefault
+        { "controls-are-refused"; };
+      h.decided "exam-outside-the-plane-inventory"
+        "The checker names the closure through BLOCK_CLOSURE, not a top-level CLOSURE constant."
+        "a CLOSURE constant joins the devloop closure digest, as the xHCI exams found"
+        h.agentDefault
+        { "controls-are-refused"; };
+    };
+  };
+
+item

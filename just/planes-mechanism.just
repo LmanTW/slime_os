@@ -19,6 +19,10 @@ usb_mass_storage_check: sel4_pin_check
     python3 scripts/check/check-usb-mass-storage.py
 
 [group('planes / mechanism')]
+usb_storage_block_check: sel4_pin_check
+    python3 scripts/check/check-usb-mass-storage.py --block
+
+[group('planes / mechanism')]
 io_interrupt_wait_check: sel4_pin_check
     python3 scripts/check/check-io-interrupt-wait.py
 
