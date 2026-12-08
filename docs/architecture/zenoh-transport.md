@@ -19,6 +19,7 @@ Owners:
   `components/lib/src/zenoh_rmw_link.rs`; their exam fixtures:
   `contracts/zenoh-rmw-session/v1/`, `contracts/zenoh-rmw-graph/v1/` and, for the samples,
   `contracts/zenoh-rmw-data/v1/`;
+- scouting datagrams: `components/lib/src/zenoh_scouting.rs` (see [Scouting](#scouting));
 - link configurations: `contracts/zenoh-link-limits/v1/` judges a named configuration, and
   `zenoh_profile0/limits.rs` states the same arithmetic in Rust; FRAGMENT:
   `zenoh_profile0/fragment.rs`; reassembly into storage the component lends:
@@ -547,9 +548,8 @@ node attempts requests it was not granted, checks that each reply is a denial
 The publisher attempts an undeclared host, a port the endpoint does not name, a
 listen, and a *scouting* request: a well-formed UDP connect to Zenoh's multicast
 scouting group, which no destination row names. The subscriber attempts a connect.
-Profile 0 has no scouting message, so the denial is the service refusing the
-request, not the codec; a refusal of a malformed request would prove nothing about
-authority.
+The Profile 0 session has no scouting message, and no node links the [scouting codec](#scouting). The denial is the
+service refusing the request, not a codec. A refusal of a malformed request would prove nothing about authority.
 Each console line is written in one `debug_write`, because the two nodes run
 concurrently and a line built from several writes can be interleaved.
 
@@ -999,6 +999,66 @@ Known limits:
 - The `CLOSE` of the plain link is pinned against `zenoh_wire.close` and one run of the link, not against a router capture.
 - `just zenoh_router_check` and `just zenoh_router_link_check` are in no aggregate.
 
+## Scouting
+
+`components/lib/src/zenoh_scouting.rs` reads and writes the two datagrams of Zenoh scouting. A SCOUT asks which nodes are on a
+group. A HELLO names a node: its role, its ZID and the locators it listens on. Both sit outside a session, so the module shares
+only the refusal classes of `contracts/zenoh-profile/v1` with the session. It opens no socket, joins no group, reads no clock
+and keeps no state. Nothing allocates, and a decoded message borrows from the datagram.
+
+No component links the codec. The network service still refuses UDP and the scouting group, and the demo nodes still report
+`denial class=scouting`. A locator in a HELLO is text that the sender chose. It grants no authority, and no node connects to it.
+
+The bounds hold before any byte is taken:
+
+| Bound | Value |
+| --- | --- |
+| Datagram | 512 bytes |
+| Locators in a HELLO | 4, each at most 64 bytes |
+| ZID | 1 to 16 bytes, not ending in a zero byte |
+| Version byte | 9 |
+
+A SCOUT carries `what`, a bitmap of the roles it asks for: 1 router, 2 peer and 4 client. A HELLO carries `whatami`, a number:
+0 router, 1 peer and 2 client. The value 3 is reserved and refused as `unsupported-whatami`. `answers(what, whatami)` is true
+only when the role's own bit is set. A SCOUT for nobody, with `what` 0, is decoded and no role answers it.
+
+The codec is stricter than the stock peer. A stock eclipse-zenoh 1.0.0 peer answered a SCOUT with each of these six faults. The
+codec refuses each, and the exam records the stock answer on the same line:
+
+| Fault | Refusal class |
+| --- | --- |
+| A trailing byte | `trailing-bytes` |
+| An extension | `unsupported-extension` |
+| A reserved header bit | `malformed-message` |
+| A version other than 9 | `unsupported-version` |
+| A ZID length with no ZID flag | `malformed-message` |
+| A ZID that ends in a zero byte | `malformed-message` |
+
+The stock peer stayed silent for a truncated SCOUT, an empty datagram, a ZID of zero and a short ZID. The codec refuses all
+four. It also refuses 13 hostile HELLOs. They hold a reserved role, a locator flag with no locators, a non-canonical locator
+count, an empty locator, a locator that is not UTF-8, five locators, a locator of 65 bytes and a datagram of 513 bytes. A
+locator count or length above 32 bits is refused as `over-bound`.
+
+`scripts/lib/zenoh_scouting_exam.py` judges the codec against `scripts/lib/zenoh_scouting_capture.py`. The capture holds what a
+stock eclipse-zenoh 1.0.0 peer put on 224.0.0.224 port 7446. The peer ran on `lo`, with multicast scouting on and gossip off.
+It holds 2 SCOUTs and 3 HELLOs, 19 datagrams sent to the peer and the 8 values of `what`. One SCOUT, `010903`, comes from a
+peer-mode run. The other, `010901`, comes from a client-mode run of the same wheel. Every HELLO and every answer comes from the
+peer-mode run. A reference codec in the
+exam writes each captured message byte for byte. The host test `zenoh_scouting::tests::the_scouting_exam` receives every
+datagram it judges in `ZENOH_SCOUTING_CAPTURES` and prints the bytes with each verdict. The exam judges 78 cases and 29
+refusals, and it refuses 276 corrupted records.
+
+Known limits:
+
+- Every byte comes from one wheel, `eclipse-zenoh` 1.0.0, on the loopback of one x86_64 Linux host. Only one SCOUT is from a
+  client-mode run. No router or client answered a SCOUT, and no peer sent a HELLO unprompted.
+- The captured SCOUTs carry no ZID. The forms that carry one are judged against the reference codec and the stock peer's answer.
+- For the locator count `220901aaffffffffff`, five continuation bytes and no last byte, the codec says `leb128-overflow` and the
+  reference says `truncated`. Both refuse it, and no exam row holds it.
+- The exam runs on the host. No socket, component, composition or QEMU boot carries scouting, and the codec answers no SCOUT.
+- Gossip is not decoded. No capture of it is in the repository.
+- `just zenoh_scouting_check` is in no aggregate.
+
 ## Queries
 
 A Profile 0 session carries one query. It takes a queryable declaration, a request, its responses and the final response
@@ -1126,7 +1186,7 @@ eclipse-zenoh 1.0.0 encoder wrote. No exam compares a token frame with the upstr
   is refused whole. `ZENOH_ROUTER_CHECK_ATTEMPTS=0` stopped the one peer from exchanging data in the probes, and a
   value of 1 did not.
 - No router, scouting, service or action interoperability, or transport security, and no Raspberry Pi 5
-  claim. The ROSIDL importer and RIHS01 generator are not here: the demo contract's checker derives
+  claim. The scouting codec is host-only: no node sends or answers a SCOUT. The ROSIDL importer and RIHS01 generator are not here: the demo contract's checker derives
   those values.
 
 ## Verification
@@ -1237,6 +1297,9 @@ eclipse-zenoh 1.0.0 encoder wrote. No exam compares a token frame with the upstr
   router runs, and a graph link with no role still writes none; explicit, not part of `all`;
 - `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 50 cases, 4
   refusals and 113 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
+- `just zenoh_scouting_check` — a codec for the SCOUT and HELLO datagrams of Zenoh scouting against the bytes a stock
+  eclipse-zenoh 1.0.0 peer wrote and answered: 78 cases, 29 refusals and 276 controls. No socket runs; explicit, not part
+  of `all`;
 - `just zenoh_rmw_booted_check` — the `sel4-zenoh-rmw` boot: 17 cases and 65 controls, and the arm under QEMU;
   explicit, not part of `all`;
 - `just rpi5_ros2_zenoh_check` — the QEMU exchange; explicit, not part of `all`;
