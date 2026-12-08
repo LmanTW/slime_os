@@ -1895,7 +1895,9 @@ dependencies = [
 name = "slime-component-xhci-driver"
 version = "0.1.0"
 dependencies = [
+ "boot-contracts",
  "slime-build-support",
+ "slime-proto",
  "slime-rt",
 ]
 

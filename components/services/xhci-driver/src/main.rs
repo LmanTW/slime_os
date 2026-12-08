@@ -44,6 +44,8 @@ use slime_rt::console_line::Line;
 use slime_rt::wait_set::Kind;
 use slime_rt::{WaitSet, exit, io_device_bind, io_irq_ack, io_mmio_map, io_queue_map, yield_now};
 
+mod block;
+
 slime_rt::entry!(main);
 
 const DEVICE_SLOT: u32 = 0;
@@ -143,12 +145,15 @@ const PORTSC_PRESERVE: u32 = (0xF << 5) | (1 << 9) | (0x3 << 14) | (0x7 << 25);
 const PORTSC_CHANGES: u32 = 0x7F << 17;
 
 const TRB_NORMAL_CYCLE: u32 = 1;
+const TRB_TOGGLE_CYCLE: u32 = 1 << 1;
+const TRB_CHAIN: u32 = 1 << 4;
 const TRB_IOC: u32 = 1 << 5;
 const TRB_IDT: u32 = 1 << 6;
 const TRB_NORMAL: u32 = 1;
 const TRB_SETUP: u32 = 2;
 const TRB_DATA: u32 = 3;
 const TRB_STATUS: u32 = 4;
+const TRB_LINK: u32 = 6;
 const TRB_ENABLE_SLOT: u32 = 9;
 const TRB_ADDRESS_DEVICE: u32 = 11;
 const TRB_CONFIGURE_ENDPOINT: u32 = 12;
@@ -222,6 +227,11 @@ fn main(_startup_arg: u32) {
         .unwrap_or_else(|_| fail(b"interrupt source"));
     io_irq_ack(INTERRUPT_SLOT, epoch, 0).unwrap_or_else(|_| fail(b"interrupt bind"));
 
+    // A generation that wires a block client to this driver binds the
+    // client's request notification. Without one, the driver reads its fixed
+    // commands and serves nothing.
+    let mut service = block::Service::bind(epoch, device.device);
+
     let mut xhci = Controller::new(dma.iova, epoch, set, source.badge);
     let (slots, ports) = xhci.reset_and_run();
     Line::<128>::new()
@@ -282,13 +292,17 @@ fn main(_startup_arg: u32) {
     if let Some(keyboard) = boot_keyboard(configuration) {
         read_key(&mut xhci, slot, port, speed, &keyboard);
     } else if let Some(storage) = mass_storage(configuration) {
-        read_storage(&mut xhci, slot, port, speed, &storage);
+        read_storage(&mut xhci, slot, port, speed, &storage, service.take());
     } else {
         Line::<96>::new()
             .bytes(b"[xhci-driver] no boot keyboard port=")
             .decimal(u64::from(port))
             .bytes(b"\n")
             .emit();
+    }
+
+    if service.is_some() {
+        fail(b"block client without a mass storage device");
     }
 
     let interrupts = xhci.halt();
@@ -548,9 +562,17 @@ fn mass_storage(configuration: &[u8]) -> Option<Storage> {
 }
 
 /// Configure both bulk endpoints and the configuration, then read the
-/// device's identity, its capacity, and its first and last blocks through
-/// SCSI commands carried by the bulk-only transport.
-fn read_storage(xhci: &mut Controller, slot: u8, port: u32, speed: u32, storage: &Storage) {
+/// device's identity and its capacity through SCSI commands carried by the
+/// bulk-only transport. With a block client, serve the client's ring until it
+/// stops; without one, read the first and last blocks.
+fn read_storage(
+    xhci: &mut Controller,
+    slot: u8,
+    port: u32,
+    speed: u32,
+    storage: &Storage,
+    service: Option<block::Service>,
+) {
     let setup = |endpoint: &BulkEndpoint, kind: u32, ring: usize| EndpointSetup {
         dci: endpoint.dci(),
         kind,
@@ -664,6 +686,11 @@ fn read_storage(xhci: &mut Controller, slot: u8, port: u32, speed: u32, storage:
         fail(b"unsupported block size");
     }
 
+    if let Some(service) = service {
+        block::serve(xhci, &mut bot, service, u64::from(last) + 1);
+        return;
+    }
+
     for lba in [0, last] {
         // READ(10) of one block.
         let [a, b, c, d] = lba.to_be_bytes();
@@ -703,7 +730,25 @@ struct Outcome {
 
 impl Bot<'_> {
     fn command(&mut self, xhci: &mut Controller, block: &[u8], length: usize) -> Outcome {
-        if block.len() > 16 || length > BLOCK_MAX {
+        if length > BLOCK_MAX {
+            fail(b"command too long");
+        }
+        let buffer = xhci.iova + BLOCK as u64;
+        self.command_into(xhci, block, length, buffer, true)
+    }
+
+    /// One command whose data stage of `length` bytes lands at device address
+    /// `buffer`. The driver clears `BLOCK` before its own reads; a client's
+    /// buffer is the client's to clear.
+    fn command_into(
+        &mut self,
+        xhci: &mut Controller,
+        block: &[u8],
+        length: usize,
+        buffer: u64,
+        own: bool,
+    ) -> Outcome {
+        if block.len() > 16 {
             fail(b"command too long");
         }
         self.tag += 1;
@@ -722,8 +767,10 @@ impl Bot<'_> {
 
         let mut carried = 0;
         if length != 0 {
-            dma_bytes()[BLOCK..BLOCK + length].fill(0);
-            carried = xhci.bulk(self.slot, input, BLOCK, length, true);
+            if own {
+                dma_bytes()[BLOCK..BLOCK + length].fill(0);
+            }
+            carried = xhci.bulk_at(self.slot, input, buffer, length, true);
         }
         dma_bytes()[CSW..CSW + CSW_BYTES].fill(0);
         if xhci.bulk(self.slot, input, CSW, CSW_BYTES, false) != CSW_BYTES {
@@ -786,21 +833,48 @@ impl Event {
     }
 }
 
-/// A producer ring of TRBs in the DMA pages. It never wraps: each ring holds
-/// more TRBs than the driver ever queues on it, so it needs no link TRB.
+/// A producer ring of TRBs in the DMA pages. When a transfer descriptor does
+/// not fit before the ring's end, a link TRB at the next free position returns
+/// the controller to the ring's start and toggles the producer cycle. Every
+/// queued transfer is waited for before the next is queued, so the controller
+/// has consumed each TRB the wrap reuses.
 struct Ring {
     offset: usize,
     next: usize,
+    cycle: u32,
 }
 
 impl Ring {
     const fn new(offset: usize) -> Self {
-        Self { offset, next: 0 }
+        Self {
+            offset,
+            next: 0,
+            cycle: TRB_NORMAL_CYCLE,
+        }
     }
 
-    /// Queue one TRB with the producer cycle bit set, and return its offset.
+    /// Wrap to the ring's start unless `count` TRBs and a link TRB still fit.
+    /// `push` never fills the last position, so the link TRB always has one.
+    fn reserve(&mut self, iova: u64, count: usize) {
+        if count + 1 > RING_TRBS {
+            fail(b"transfer longer than a ring");
+        }
+        if self.next + count < RING_TRBS {
+            return;
+        }
+        let at = self.offset + self.next * TRB_BYTES;
+        dma_write64(at, iova + self.offset as u64);
+        dma_write32(at + 8, 0);
+        fence(Ordering::Release);
+        dma_write32(at + 12, (TRB_LINK << 10) | TRB_TOGGLE_CYCLE | self.cycle);
+        self.next = 0;
+        self.cycle ^= TRB_NORMAL_CYCLE;
+    }
+
+    /// Queue one TRB with the producer cycle bit, and return its offset. The
+    /// last position of a ring is kept for a link TRB.
     fn push(&mut self, parameter: u64, status: u32, control: u32) -> usize {
-        if self.next == RING_TRBS {
+        if self.next + 1 >= RING_TRBS {
             fail(b"ring full");
         }
         let at = self.offset + self.next * TRB_BYTES;
@@ -809,7 +883,7 @@ impl Ring {
         dma_write32(at + 8, status);
         // The cycle bit hands the TRB to the controller, so it is written last.
         fence(Ordering::Release);
-        dma_write32(at + 12, control | TRB_NORMAL_CYCLE);
+        dma_write32(at + 12, control | self.cycle);
         at
     }
 }
@@ -1091,16 +1165,44 @@ impl Controller {
     /// `dci`, waited for. Returns the bytes it carried: fewer than `length`
     /// only when `short` allows a short packet.
     fn bulk(&mut self, slot: u8, dci: u32, at: usize, length: usize, short: bool) -> usize {
+        self.bulk_at(slot, dci, self.iova + at as u64, length, short)
+    }
+
+    /// One bulk transfer of `length` bytes at device address `buffer`, which
+    /// this driver's own DMA account mapped. A TRB's buffer must not cross a
+    /// 64 KiB boundary, so the transfer is one TRB per 64 KiB segment, chained,
+    /// with an interrupt on the last alone.
+    fn bulk_at(&mut self, slot: u8, dci: u32, buffer: u64, length: usize, short: bool) -> usize {
+        const SEGMENT: u64 = 0x1_0000;
+        let end = buffer + length as u64;
+        let count = if length == 0 {
+            1
+        } else {
+            ((end - 1) / SEGMENT - buffer / SEGMENT + 1) as usize
+        };
+        let iova = self.iova;
         let ring = if dci & 1 == 1 {
             &mut self.bulk_in
         } else {
             &mut self.bulk_out
         };
-        let trb = ring.push(
-            self.iova + at as u64,
-            length as u32,
-            (TRB_NORMAL << 10) | TRB_IOC,
-        );
+        ring.reserve(iova, count);
+        let mut start = buffer;
+        let mut trb = 0;
+        for index in 0..count {
+            let stop = if index + 1 == count {
+                end
+            } else {
+                (start / SEGMENT + 1) * SEGMENT
+            };
+            let flags = if index + 1 == count {
+                TRB_IOC
+            } else {
+                TRB_CHAIN
+            };
+            trb = ring.push(start, (stop - start) as u32, (TRB_NORMAL << 10) | flags);
+            start = stop;
+        }
         fence(Ordering::SeqCst);
         mmio_write(self.doorbells + 4 * usize::from(slot), dci);
         let address = self.iova + trb as u64;

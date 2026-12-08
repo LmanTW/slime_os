@@ -12,6 +12,8 @@ path = "src/main.rs"
 test = false
 
 [dependencies]
+boot-contracts = { path = "../../../boot-contracts" }
+slime-proto = { path = "../../proto" }
 slime-rt = { path = "../../runtime" }
 
 [build-dependencies]

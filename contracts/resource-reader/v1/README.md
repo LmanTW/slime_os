@@ -20,7 +20,7 @@ tables. A generation without the object has no reader of any of them.
 | 4 | `network-destination/v1` | the instance named `network-service` |
 | 5 | `network-interface/v1` | the instance named `network-service` |
 | 6 | `network-application/v4` | the instance named `network-service` |
-| 7 | `block-authority/v1` | every instance of the executable `virtio-blk-driver` |
+| 7 | `block-authority/v1` | every instance of the executable `virtio-blk-driver` or `xhci-driver` |
 
 The builder writes a row only for a table the generation carries and an
 instance the manifest declares. The builder emits the object only when it has at

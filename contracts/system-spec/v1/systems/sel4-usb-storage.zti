@@ -1,0 +1,295 @@
+{
+  formatVersion = 1;
+  name = "sel4-usb-storage";
+  generation = 180;
+  targetRequirement = "aarch64-sel4-qemu-virt";
+  bootAction = "data-volume";
+  bootstrapInstance = "init";
+  bootAttempts = 3;
+  components = [
+    "data-volume-probe";
+    "init";
+    "xhci-driver";
+  ];
+  placements = [
+    {
+      component = "init";
+      spawnBudget = 1;
+    };
+  ];
+  instances = [
+    {
+      name = "init";
+      executable = "init";
+    };
+    {
+      name = "data-volume-probe";
+      executable = "data-volume-probe";
+      autostart = false;
+      dependencies = [
+        "init";
+      ];
+      bufferBytePages = 10;
+      bufferCount = 2;
+      mappingCount = 2;
+      loanCount = 2;
+    };
+    {
+      name = "xhci-driver";
+      executable = "xhci-driver";
+      bufferBytePages = 0;
+      bufferCount = 0;
+      mappingCount = 2;
+      loanCount = 2;
+    };
+  ];
+  grants = [
+    {
+      name = "init-data-volume-probe";
+      capabilityKind = "executable";
+      source = "init";
+      target = "data-volume-probe";
+      rights = [
+        "exec";
+        "spawn";
+      ];
+      transferable = false;
+    };
+    {
+      name = "data-volume-init-buffer-factory";
+      capabilityKind = "sharedBufferFactory";
+      source = "init";
+      target = "init";
+      rights = [
+        "bufferCreate";
+      ];
+      transferable = false;
+    };
+    {
+      name = "data-volume-probe-buffer-factory";
+      capabilityKind = "sharedBufferFactory";
+      source = "init";
+      target = "data-volume-probe";
+      rights = [
+        "bufferCreate";
+      ];
+      transferable = true;
+    };
+    {
+      name = "data-volume-block-peer";
+      capabilityKind = "endpoint";
+      source = "data-volume-probe";
+      target = "xhci-driver";
+      rights = [
+        "send";
+        "recv";
+      ];
+      transferable = true;
+    };
+    {
+      name = "xhci-device";
+      capabilityKind = "device";
+      source = "xhci-driver";
+      target = "xhci-driver";
+      rights = [
+        "mapMmio";
+      ];
+      transferable = false;
+    };
+    {
+      name = "xhci-mmio";
+      capabilityKind = "mmioRegion";
+      source = "xhci-driver";
+      target = "xhci-driver";
+      rights = [
+        "mapMmio";
+      ];
+      transferable = false;
+    };
+    {
+      name = "xhci-interrupt";
+      capabilityKind = "interruptSource";
+      source = "xhci-driver";
+      target = "xhci-driver";
+      rights = [
+        "irqAck";
+      ];
+      transferable = false;
+    };
+    {
+      name = "xhci-dma";
+      capabilityKind = "dmaAccount";
+      source = "xhci-driver";
+      target = "xhci-driver";
+      rights = [
+        "dmaPin";
+        "dmaRelease";
+      ];
+      transferable = false;
+    };
+  ];
+  slotPins = [
+    {
+      holder = "xhci-driver";
+      grant = "xhci-device";
+      slot = 0;
+      reason = "componentAbi";
+    };
+    {
+      holder = "xhci-driver";
+      grant = "xhci-mmio";
+      slot = 1;
+      reason = "componentAbi";
+    };
+    {
+      holder = "xhci-driver";
+      grant = "xhci-interrupt";
+      slot = 2;
+      reason = "componentAbi";
+    };
+    {
+      holder = "xhci-driver";
+      grant = "xhci-dma";
+      slot = 3;
+      reason = "componentAbi";
+    };
+    {
+      holder = "xhci-driver";
+      grant = "data-volume-block-peer";
+      slot = 4;
+      reason = "componentAbi";
+    };
+  ];
+  extraBindings = [];
+  mintedBindings = [];
+  commandBindings = [];
+  defaultImageBytes = 65536;
+  imageSizes = [];
+  sharedBufferBudgetObject = true;
+  bootLayoutObject = true;
+  interfaceSchemas = [];
+  state = [];
+  notifications = [
+    {
+      name = "xhci-wake";
+      source = "init";
+      target = "xhci-driver";
+    };
+    {
+      name = "io-block-request-ready";
+      source = "data-volume-probe";
+      target = "xhci-driver";
+    };
+    {
+      name = "io-block-completion-ready";
+      source = "xhci-driver";
+      target = "data-volume-probe";
+    };
+    {
+      name = "io-block-state-changed";
+      source = "xhci-driver";
+      target = "data-volume-probe";
+    };
+  ];
+  notificationBindings = [
+    {
+      grant = "xhci-wake";
+      holder = "init";
+      role = "signal";
+      slot = 0;
+    };
+    {
+      grant = "xhci-wake";
+      holder = "xhci-driver";
+      role = "wait";
+      slot = 0;
+    };
+    {
+      grant = "io-block-request-ready";
+      holder = "data-volume-probe";
+      role = "signal";
+      slot = 0;
+    };
+    {
+      grant = "io-block-request-ready";
+      holder = "xhci-driver";
+      role = "wait";
+      slot = 1;
+    };
+    {
+      grant = "io-block-completion-ready";
+      holder = "xhci-driver";
+      role = "signal";
+      slot = 2;
+    };
+    {
+      grant = "io-block-completion-ready";
+      holder = "data-volume-probe";
+      role = "wait";
+      slot = 1;
+    };
+    {
+      grant = "io-block-state-changed";
+      holder = "xhci-driver";
+      role = "signal";
+      slot = 3;
+    };
+    {
+      grant = "io-block-state-changed";
+      holder = "data-volume-probe";
+      role = "wait";
+      slot = 2;
+    };
+  ];
+  bootProfiles = [];
+  clockAuthority = [];
+  clockAuthorityObject = false;
+  ioResourceBudget = [
+    {
+      bufferLoans = 4;
+      dmaMappings = 2;
+      dmaPages = 12;
+      holder = "xhci-driver";
+      irqSources = 1;
+      mmioBytes = 16384;
+      mmioMappings = 1;
+      outstandingRequests = 8;
+      pciFunction = {
+        bus = 0;
+        device = 3;
+        function = 0;
+        vendor = 6966;
+        deviceId = 13;
+      };
+    };
+  ];
+  ioResourceBudgetObject = true;
+  networkDestinations = [];
+  networkDestinationsObject = false;
+  blockRingAuthority = [
+    {
+      device = 0;
+      holder = "data-volume-probe";
+      rights = [
+        "blockRead";
+      ];
+      ring = 0;
+      sectorLimit = 264226;
+    };
+  ];
+  blockRingAuthorityObject = true;
+  waitSet = [
+    {
+      badgeBit = 5;
+      drainSlot = 2;
+      kind = "interrupt";
+      notification = "xhci-wake";
+      waiter = "xhci-driver";
+    };
+  ];
+  waitSetObject = true;
+  recording = [];
+  recordingObject = false;
+  deploymentConstraint = "Boots under aarch64-sel4-qemu-virt with qemu-xhci at PCI 00:03.0 and one read-only usb-storage stick holding a data volume on one root port, and is exercised by usb_storage_block_check.";
+  acceptanceCriteria = "the usb_storage_block_check gate observes the data-volume probe read a hash-pinned data volume through the xHCI driver's read-only block ring.";
+}

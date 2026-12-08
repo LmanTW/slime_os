@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a25570-bb61-7275-9b92-49ac17176b3f" "usb-storage-blo
   "The xHCI driver serves a USB stick as a read-only BlockDevice"
   "The xHCI driver reads a bulk-only stick's identity, capacity and two blocks, and no other component receives a block from it. A component reads a block only from virtio-blk-driver, through contracts/block/v2. H3's storage path needs the stick behind the same contract.")
   with {
+    intent = #active;
     supersedes = { "01a1f8f6-a380-7910-990d-f83a461fb33e/builder-writes-the-rule"; };
     depends = {
       "01a231fe-327f-7853-9e5a-a9f5f4acc501";

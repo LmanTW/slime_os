@@ -1305,10 +1305,10 @@ def build_entropy_authority(manifest: dict) -> bytes:
     return header + b"".join(entry for _, entry in entries)
 
 
-# The instance the three network tables are served to, and the executable whose instances the block ring authority
+# The instance the three network tables are served to, and the executables whose instances the block ring authority
 # table is served to. The builder states them in the resource-readers object; the root holds neither name.
 NETWORK_SERVICE_INSTANCE = "network-service"
-BLOCK_DRIVER_EXECUTABLE = "virtio-blk-driver"
+BLOCK_DRIVER_EXECUTABLES = ("virtio-blk-driver", "xhci-driver")
 RESOURCE_READERS_OBJECT = "resource-readers"
 # One row per generation table the root serves to a declared reader: the payload that carries the table, the
 # resource id that names it, and whether an instance reads it.
@@ -1319,7 +1319,7 @@ RESOURCE_READERS = (
     ("network-destinations", reader_contract.RESOURCE_READER_NETWORK_DESTINATIONS, lambda instance: instance["name"] == NETWORK_SERVICE_INSTANCE),
     ("network-interface", reader_contract.RESOURCE_READER_NETWORK_INTERFACES, lambda instance: instance["name"] == NETWORK_SERVICE_INSTANCE),
     ("network-application", reader_contract.RESOURCE_READER_NETWORK_APPLICATIONS, lambda instance: instance["name"] == NETWORK_SERVICE_INSTANCE),
-    ("block-ring-authority", reader_contract.RESOURCE_READER_BLOCK_RING_AUTHORITY, lambda instance: instance.get("executable") == BLOCK_DRIVER_EXECUTABLE),
+    ("block-ring-authority", reader_contract.RESOURCE_READER_BLOCK_RING_AUTHORITY, lambda instance: instance.get("executable") in BLOCK_DRIVER_EXECUTABLES),
 )
 
 

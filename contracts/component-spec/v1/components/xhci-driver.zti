@@ -4,10 +4,10 @@
   componentType = "service";
   version = "1.0.0";
   owner = "root";
-  purpose = "Userspace xHCI driver that reads a qemu-xhci device's descriptors, then one boot keyboard key or a bulk-only stick's capacity and two blocks, with DMA.";
+  purpose = "Userspace xHCI driver that reads a device's descriptors, then one boot key or a bulk-only stick, and may serve the stick as a read-only BlockDevice v2.";
   implementation = { provider = "workspace"; binary = "xhci-driver"; contentHash = ""; };
   provides = [ "device"; "dmaAccount"; "interruptSource"; "mmioRegion"; ];
-  requires = [ "device"; "dmaAccount"; "interruptSource"; "mmioRegion"; ];
+  requires = [ "device"; "dmaAccount"; "endpoint"; "interruptSource"; "mmioRegion"; ];
   interfaces = [];
   dependencies = [];
   communication = { semantic = "none"; qos = []; };
