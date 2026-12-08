@@ -1,0 +1,50 @@
+{
+  formatVersion = 1;
+  name = "zenoh-router-client";
+  componentType = "application";
+  version = "1.0.0";
+  owner = "root";
+  purpose = "Dials the router node, takes the client role on a Zenoh Profile 0 link, subscribes to one topic, receives four strings, and closes the session.";
+  implementation = {
+    provider = "workspace";
+    binary = "zenoh-router-client";
+    contentHash = "";
+  };
+  provides = [];
+  requires = [ "endpoint"; ];
+  interfaces = [];
+  dependencies = [ "network-service"; ];
+  communication = { semantic = "none"; qos = []; };
+  configuration = [];
+  lifecycle = [ "Initialize"; "Start"; "Running"; "Error"; ];
+  runtime = {
+    executionEnvironment = "aarch64-sel4-qemu-virt";
+    resource = {
+      stackBytes = 16384;
+      spawnBudget = 0;
+      extraThreads = 0;
+      bufferBytePages = 0;
+      bufferCount = 0;
+      mappingCount = 2;
+      loanCount = 2;
+      privatePageQuota = 0;
+    };
+    devices = [];
+  };
+  health = "required";
+  lifetime = "bounded";
+  compatibility = {
+    platform = "aarch64-sel4-qemu-virt";
+    interface = "contracts/interface-schema/v1";
+    dependency = "exact";
+    resource = "atMost";
+    runtime = "exact";
+    qos = "none";
+  };
+  test = {
+    testCondition = "the zenoh_router_boot_check gate boots the sel4-zenoh-router composition";
+    expectedResult = "the router and the client open one session, the router publishes four samples, and the client receives them and closes the session";
+    passFailCriteria = "zenoh profile 0 router-boot check";
+    requiredTestEnvironment = "zenoh_router_boot_check";
+  };
+}

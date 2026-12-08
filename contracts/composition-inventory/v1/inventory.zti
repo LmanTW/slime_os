@@ -658,6 +658,14 @@
     };
     {
       baseline = "";
+      composition = "sel4-zenoh-router";
+      deferralReason = "";
+      owningGate = "zenoh_router_boot_check";
+      state = "specNative";
+      systemSpec = "contracts/system-spec/v1/systems/sel4-zenoh-router.zti";
+    };
+    {
+      baseline = "";
       composition = "sel4-zenoh-service";
       deferralReason = "";
       owningGate = "zenoh_service_booted_check";
