@@ -134,6 +134,16 @@ zenoh_router_check:
 zenoh_router_link_check:
     python3 scripts/check/check-zenoh-profile0.py --slice router-link
 
+# Judges a pure codec for the SCOUT and HELLO datagrams of Zenoh scouting. A stock eclipse-zenoh 1.0.0 peer, in peer mode with multicast
+# scouting on and gossip off on loopback, wrote 2 SCOUTs and 3 HELLOs and answered or ignored 19 datagrams, which
+# scripts/lib/zenoh_scouting_capture.py holds. The Rust test is fed those bytes, 13 hostile HELLOs, 2 widest messages and 4 encoder inputs as rows. The codec must read and write those bytes, refuse what the stock peer was lax about,
+# and refuse the 13 HELLOs and the 4 encoder inputs by class. It opens no socket and joins no group. The Rust test prints one line for
+# each thing it did. The expectation is scripts/lib/zenoh_scouting_exam.py. Nothing here needs a registry or a ROS install. The
+# recipe is in no aggregate. It fails until the codec lands.
+[group('hardware')]
+zenoh_scouting_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice scouting
+
 # Judges a Profile 0 link with the client role that subscribes through a router. rmw_zenoh_cpp stamps every Put it publishes,
 # and the link takes that timestamp while the plain decoder still refuses it without the role. The Rust tests drive the link with two runs
 # of rmw_zenohd, captured by scripts/lib/zenoh_rmw_router_data.py, three ways: each batch whole, one byte at a time and all

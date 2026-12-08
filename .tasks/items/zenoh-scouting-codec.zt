@@ -1,0 +1,98 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a25434-6b73-771e-ad2f-574c163c6e6a" "zenoh-scouting-codec" "zenoh-transport"
+  "A pure codec reads and writes the SCOUT and HELLO datagrams of Zenoh scouting"
+  "Profile 0 has no scouting message. A Slime OS node cannot read a SCOUT, cannot say who it is in a HELLO, and cannot read the HELLO of another node. The roadmap and the docs refuse scouting by design, and no capture of it is on main. A stock eclipse-zenoh 1.0.0 peer in peer mode, with multicast scouting on and gossip off, wrote a SCOUT of 3 bytes and answered 8 of 11 SCOUTs sent to 224.0.0.224 port 7446 with a HELLO of 40 or 60 bytes. This item holds those bytes and judges a codec against them. The codec does no I/O: no socket, no group, no clock and no session.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_scouting.rs";
+      "components/lib/src/zenoh_scouting/**";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A UDP socket, a multicast group, a grant in the network service, a component, a composition, a system spec or a QEMU gate. Scouting stays refused at the network service. The existing `denial class=scouting` line of the demo nodes does not change." h.agentDefault;
+      h.nonGoal "Gossip. Gossip is a router or peer link-state exchange that no admitted message carries, and no capture of it is on main. It is a later item." h.agentDefault;
+      h.nonGoal "A node that answers a SCOUT, sends a HELLO without being asked, or connects to a locator a HELLO names. A HELLO names a locator and grants nothing." h.agentDefault;
+      h.nonGoal "A router or a client answering a SCOUT. The one capture is a peer, and the capture of a client-mode peer holds its SCOUT only." h.agentDefault;
+      h.nonGoal "Any change to a session, a link, the Profile 0 decoder or encoder, or `contracts/zenoh-profile/v1`. The codec reuses that contract's refusal classes and adds none." h.agentDefault;
+      h.nonGoal "A SCOUT or HELLO extension. The stock peer accepted a SCOUT with extensions, and the codec refuses it as unsupported-extension." h.agentDefault;
+      h.nonGoal "A version other than 9, a ZID that ends in a zero byte and a datagram over 512 bytes. The codec refuses each, although the stock peer answered the first two." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-codec-reads-and-writes-the-stock-bytes"
+        "The codec decodes the 2 SCOUTs and the 3 HELLOs the stock peer wrote. It reads each HELLO's ZID, role and locators in wire order. The bytes its encoder writes for the decoded values equal the stock bytes. The HELLOs carry one TCP locator, two TCP locators and one UDP with one TCP locator."
+        { "zenoh_scouting_check"; };
+      h.req "the-reference-reproduces-the-capture"
+        "A reference codec in `scripts/lib/zenoh_scouting_exam.py` is written from the upstream layouts and not from the Rust. It writes each captured SCOUT and HELLO byte for byte. A corrupted capture is refused by name."
+        { "zenoh_scouting_check"; };
+      h.req "the-codec-follows-the-stock-peer-on-each-input"
+        "The codec decodes or refuses each of 19 datagrams sent to the stock peer, and the transcript names what the stock peer did with it. A SCOUT for the peer's role is decoded and the peer answered it. A SCOUT for nobody is decoded, and the peer stayed silent. A truncated SCOUT, an empty datagram, a ZID of zero and a short ZID are refused, and the peer stayed silent. A HELLO is decoded, and the peer stayed silent."
+        { "zenoh_scouting_check"; };
+      h.req "the-codec-is-stricter-where-the-stock-peer-is-lax"
+        "The codec refuses a SCOUT with a trailing byte as trailing-bytes, with an extension as unsupported-extension, with a header bit 6 as malformed-message, with a version of 0 or 255 as unsupported-version and with a ZID that ends in a zero byte as malformed-message. The stock peer answered every one of them."
+        { "zenoh_scouting_check"; };
+      h.req "the-role-bits-are-judged"
+        "The 8 values of a SCOUT's `what` are decoded. A peer answers the values 2, 3, 6 and 7 and is silent for 0, 1, 4 and 5, which is what the stock peer did."
+        { "zenoh_scouting_check"; };
+      h.req "the-codec-refuses-a-hostile-hello"
+        "The Rust test is fed 13 HELLO datagrams as rows and prints the bytes it refused. The codec refuses them by class: a reserved role, a ZID that ends in a zero byte, a reserved flag bit, a trailing byte, an extension, a locator flag with no locators, a non-canonical locator count, an empty locator, a truncated locator, a locator that is not UTF-8, 5 locators, a locator of 65 bytes and a datagram of 513 bytes."
+        { "zenoh_scouting_check"; };
+      h.req "the-bounds-hold-in-both-directions"
+        "The codec admits at most 4 locators of 64 bytes, a ZID of 16 bytes and a datagram of 512 bytes. The Rust test is fed the widest SCOUT and HELLO as values, writes each, and reads it back. It is fed four more inputs, and the encoder refuses a ZID of 17 bytes, a ZID that ends in a zero byte, 5 locators and a locator of 65 bytes, each by class."
+        { "zenoh_scouting_check"; };
+      h.req "the-judge-refuses-corruption"
+        "The judge refuses a transcript that drops, duplicates, reorders or invents a line, reports a refusal with another class, or accepts a datagram the codec refuses. It refuses a corrupted capture. The count is exact."
+        { "zenoh_scouting_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_scouting_check" {
+        h.count "casesObserved" 107;
+        h.count "negativeControlsRefused" 276;
+      };
+    };
+    decisions = {
+      h.decided "the-first-slice-is-the-codec-and-runs-no-io"
+        "The first scouting slice is a pure codec judged on the host. It opens no socket, joins no group and adds no network-service grant."
+        "the human chose the host-only codec. The network service refuses UDP and multicast by design, and a grant changes a component that other planes use"
+        (h.fromHuman "Scouting codec, host only" "Board question, 2026-12-08, answering what the first scouting and gossip slice covers")
+        { "the-codec-reads-and-writes-the-stock-bytes"; };
+      h.decided "gossip-is-a-later-item"
+        "This item does not decode gossip. A router and a peer exchange it after the handshake, and the repository holds no capture of it."
+        "the human chose the scouting codec first. A gossip item needs a router that sends it, and the router link is still in review"
+        (h.fromHuman "Scouting codec, host only" "Board question, 2026-12-08, answering what the first scouting and gossip slice covers")
+        { "the-codec-reads-and-writes-the-stock-bytes"; };
+      h.decided "the-capture-is-multicast-on-loopback"
+        "The captures come from the pinned wheel in peer mode, with multicast scouting on the interface `lo` and gossip off. A plain UDP socket read each SCOUT and sent each probe. `scripts/lib/zenoh_scouting_capture.py` states the provenance."
+        "a stock peer only answers a SCOUT it hears on its group, and loopback carries it without a second host. The capture is one peer on one host"
+        h.agentDefault
+        { "the-codec-reads-and-writes-the-stock-bytes"; "the-codec-follows-the-stock-peer-on-each-input"; };
+      h.decided "the-codec-is-stricter-than-the-stock-peer"
+        "The codec refuses a SCOUT that the stock peer answered: a trailing byte, an extension, a reserved header bit, a version other than 9 and a ZID that ends in a zero byte. The transcript names what the stock peer did on the same line."
+        "Profile 0 already refuses each of these on the session, with the same classes. A datagram that no sender of ours writes is hostile input, and a node that answered it would be reached by any host on the group"
+        h.agentDefault
+        { "the-codec-is-stricter-where-the-stock-peer-is-lax"; };
+      h.decided "the-refusal-classes-are-the-profile-vocabulary"
+        "The codec reports a refusal as one of the classes of `contracts/zenoh-profile/v1`: empty-batch, truncated, trailing-bytes, unsupported-version, unsupported-whatami, unsupported-extension, unsupported-message, malformed-message, over-bound and leb128-noncanonical."
+        "the vocabulary is closed and a probe reports its wire name. A second vocabulary would let two refusals of one input differ. The wire records belong to eclipse-zenoh and need no schema here"
+        h.agentDefault
+        { "the-codec-refuses-a-hostile-hello"; };
+      h.decided "bounds-are-small-and-fixed"
+        "A datagram is at most 512 bytes, a HELLO names at most 4 locators of at most 64 bytes each, and a ZID is at most 16 bytes."
+        "a datagram is read before any other check, so its size is the bound that holds first. The stock HELLOs were 40 and 60 bytes, and 512 is the batch size Profile 0 already uses"
+        h.agentDefault
+        { "the-bounds-hold-in-both-directions"; };
+      h.decided "no-implementation-pull-request-before-the-code"
+        "The planning pull request lands the exam, the captures and the item as `#planned`. The implementation pull request adds `zenoh_scouting.rs`, registers it in `lib.rs` and sets `intent = #active`."
+        "the exam reads the lines of a Rust test that does not exist yet, so the recipe fails until the codec lands"
+        h.agentDefault
+        { "the-codec-reads-and-writes-the-stock-bytes"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_scouting_check"
+        "Every byte comes from one peer, eclipse-zenoh 1.0.0 in peer mode, on the loopback of one x86_64 Linux host. The stock peer's HELLO was read once for each locator set. A router and a client were not asked. A HELLO the peer sends on its own, a SCOUT that carries a ZID, and a SCOUT on a real network interface were not captured: the ZID forms are judged against the reference codec and the stock peer's silence or answer only."
+        h.agentDefault;
+    };
+  };
+
+item
