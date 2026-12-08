@@ -968,13 +968,36 @@ listener built with the ZID, cookie, lease and initial sequence number of a capt
 `INIT_ACK` and 6-byte `OPEN_ACK` byte for byte, in both runs. The exam judges 12 cases and 4 refusals, and it refuses 65
 corrupted records. A client-role connector opens a session with the listener.
 
+### The link with the router role
+
+A plain listener link takes the role with `LinkOf::with_router_role`. The call changes only the session of the link, with
+the same refusals as the session. The link adds no state. It writes the `INIT_ACK` and the `OPEN_ACK` of the session behind
+the 2-byte length prefix of the stream, so each batch is 2 bytes longer than the session's batch.
+
+`scripts/lib/zenoh_router_link_exam.py` judges the link against the same two captures. A link built from the ZID, cookie,
+lease and initial sequence number of a capture, and fed the `INIT_SYN` of the client, writes the router's `INIT_ACK` and
+`OPEN_ACK` byte for byte behind that prefix. The stream gives the link its bytes in three ways: whole batches, one byte at a
+time, and both batches in one write. The bytes written are the same in all three, and the session is `Open` after each. The
+`OPEN_ACK` follows the `OPEN_SYN` that the client writes after the `INIT_ACK`.
+
+A plain link with no router role refuses the `INIT_SYN` of a client as `unsupported-whatami`. It queues a `CLOSE` of reason 0
+when the session refuses, and it writes `02002300` on the next pump. The send slot is then empty. A link with a full send slot
+at the refusal writes no `CLOSE`, as the graph link section says, and no exam holds that case. A connector link refuses the
+role as `invalid-config`, as the session does.
+
+The exam judges 18 cases and 2 refusals, and it refuses 68 corrupted records.
+`scripts/lib/zenoh_router_link_exam.py` reads the lines that the host test `zenoh_link::router_role_tests` prints.
+
 Known limits:
 
 - The listener keeps one session. It forwards nothing and keeps no subscription table of other sessions.
 - The reference is two captures of one router version, `rmw_zenohd` 0.6.10-r1. No stock client has been run against the
-  listener.
-- The exam runs the session on the host. No link, component or QEMU boot carries the role.
-- `just zenoh_router_check` is in no aggregate.
+  listener or the link.
+- Both exams run on the host. The link exam feeds the link through a scripted byte stream. No component, composition or QEMU
+  boot carries the role.
+- The link test does not feed a length prefix split across two reads, or a batch longer than the receive buffer.
+- The `CLOSE` of the plain link is pinned against `zenoh_wire.close` and one run of the link, not against a router capture.
+- `just zenoh_router_check` and `just zenoh_router_link_check` are in no aggregate.
 
 ## Queries
 
