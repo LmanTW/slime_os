@@ -350,3 +350,10 @@ fn a_role_the_hello_cannot_name_answers_no_scout() {
     assert!(!answers(7, 3));
     assert!(!answers(7, 200));
 }
+
+#[test]
+fn a_locator_count_over_32_bits_is_over_the_bound() {
+    // A canonical 5-byte LEB128 of 2^35 - 1: no locator list is that long.
+    let datagram = unhex("220901aaffffffff7f");
+    assert_eq!(decode(&datagram), Err(Refusal::OverBound));
+}

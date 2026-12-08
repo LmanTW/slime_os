@@ -98,7 +98,8 @@ impl<'a> Reader<'a> {
         Ok(byte)
     }
 
-    /// A canonical LEB128 unsigned integer of up to 32 bits.
+    /// A canonical LEB128 unsigned integer. It is a count or a length, so a value that does not fit 32 bits is over the bound
+    /// of 4 locators or 64 bytes, and is refused as `over-bound`.
     fn leb(&mut self) -> Result<u32, Refusal> {
         let mut value: u64 = 0;
         for count in 0..5u32 {
@@ -109,7 +110,7 @@ impl<'a> Reader<'a> {
                 if count > 0 && low == 0 {
                     return Err(Refusal::Leb128Noncanonical);
                 }
-                return u32::try_from(value).map_err(|_| Refusal::Leb128Overflow);
+                return u32::try_from(value).map_err(|_| Refusal::OverBound);
             }
         }
         Err(Refusal::Leb128Overflow)
