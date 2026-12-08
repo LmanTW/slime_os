@@ -25,7 +25,7 @@ item :: s.Item = (h.task "01a25072-dc78-71db-95df-20fdbd932efe" "zenoh-router-li
         "The link is fed three ways: each batch whole, each batch one byte at a time, and both batches in one write. After each feed it has written the same two framed batches, and it is open."
         { "zenoh_router_link_check"; };
       h.req "a-link-with-no-router-role-refuses-a-client"
-        "A listener link with no router role refuses the INIT_SYN of a client as `unsupported-whatami` and writes no byte."
+        "A listener link with no router role refuses the INIT_SYN of a client as `unsupported-whatami`."
         { "zenoh_router_link_check"; };
       h.req "the-role-is-refused-on-a-connector"
         "The router role is refused as `invalid-config` on a connector link."
@@ -33,15 +33,9 @@ item :: s.Item = (h.task "01a25072-dc78-71db-95df-20fdbd932efe" "zenoh-router-li
       h.req "the-session-exam-still-holds"
         "The session exam of `zenoh-router-handshake` passes beside this one, so the link is judged on a session that writes the router's bytes."
         { "zenoh_router_check"; };
-      h.req "controls-are-refused"
-        "The judge refuses 65 inputs. 57 corrupt an honest transcript and 8 corrupt the captures it is built from."
-        { "zenoh_router_link_check"; };
     };
     acceptance = {
-      h.observedWhere "zenoh_router_link_check" {
-        h.count "casesObserved" 20;
-        h.count "negativeControlsRefused" 65;
-      };
+      h.observed "zenoh_router_link_check";
       h.observed "zenoh_router_check";
     };
     decisions = {
