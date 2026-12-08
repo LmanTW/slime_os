@@ -1,0 +1,48 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a255e8-d887-72fa-93ce-f6b2474dedab" "test-run-arm-pin" "contracts"
+  "The arm control of the test-run check pins the count of arms with no device at the number it holds after sel4-zenoh-router"
+  "The arm control of `check-system-test-run.py` pins ten network arms with a NIC and six with no device. `ARM_DEVICES` declares ten with no device on `main`, so the pin of six was stale before the router boot composition. The composition `sel4-zenoh-router` adds an eleventh. `system_test_run_inventory_check` refuses the pin, and so does `system_image_closure_gates_check`, which runs it.")
+  with {
+    supersedes = { "01a1ee31-983b-78a0-a2aa-0fe766c1ca2d/counts-match-the-declared-arms"; };
+    owns = {
+      "scripts/check/check-system-test-run.py";
+    };
+    nonGoals = {
+      h.nonGoal "A change to `generate-system-test-runs.py`, to a run record or to a closure. The generator and the records are right, and the pin is stale." h.agentDefault;
+      h.nonGoal "A count derived from `ARM_DEVICES`. The control pins both counts, so a new arm changes a reviewed number." h.agentDefault;
+      h.nonGoal "The count of arms with a NIC. It is ten and stays ten." h.agentDefault;
+      h.nonGoal "The other gates of `system_image_closure_gates_check`. This item observes the target that refused the pin and makes no claim about the gates after it." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-pin-matches-the-declared-arms"
+        "The arm control holds the network checker to ten arms with a NIC and eleven arms with no device. `ARM_DEVICES` of `scripts/generate/generate-system-test-runs.py` declares them so, with the arm `sel4-zenoh-router`. Any other count is refused. This replaces the pin of six arms with no device in `test-run-inventory-stale-controls`."
+        { "system_test_run_inventory_check"; };
+      h.req "the-inventory-check-passes"
+        "`system_test_run_inventory_check` passes: its inventory controls, its arm controls and its record check."
+        { "system_test_run_inventory_check"; };
+    };
+    acceptance = {
+      h.observed "system_test_run_inventory_check";
+    };
+    decisions = {
+      h.decided "the-pin-is-eleven"
+        "The pin of the arms with no device is 11. The message of the refusal names the same count."
+        "the router boot composition adds the eleventh arm, and `main` already held ten"
+        (h.fromHuman "New item raises the pin to 11" "Board question, 2026-12-08, answering how to fix the stale arm-count pin of the test-run check")
+        { "the-pin-matches-the-declared-arms"; };
+      h.decided "the-fix-lands-in-the-planning-pull-request"
+        "The planning pull request changes the pin. A later pull request changes only `intent` to `#active`."
+        "the one `owns` path is a grader file, so V3 refuses it in an implementation pull request"
+        h.agentDefault
+        { "the-pin-matches-the-declared-arms"; };
+      h.decided "the-item-merges-after-the-router-boot-composition"
+        "The item activates only after the implementation pull request of `zenoh-router-boot` merges."
+        "with the pin at 11 and the arm `sel4-zenoh-router` absent from the generator, the count is 10 and the check refuses it"
+        h.agentDefault
+        { "the-inventory-check-passes"; };
+    };
+  };
+
+item
