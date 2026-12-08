@@ -1,0 +1,50 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a254fe-862a-7242-8949-f22336982adf" "zenoh-router-boot-facts" "zenoh-transport"
+  "Repair two facts of the router boot exam so they match the plane checker as landed"
+  "The item `zenoh-router-boot` pins two facts, `arm-router-failure` and `arm-client-failure`. Each needs the literal text of a failure marker. The plane checker writes both markers as f-strings. Both facts match no line of the real file, so the recipe `zenoh_router_boot_check` fails on them after the composition lands. The facts pass their controls, because the control examples are literal text.")
+  with {
+    depends = { "01a25480-47cb-7492-b2af-8a0ed24afb32"; };
+    owns = {
+      "scripts/lib/zenoh_router_boot_exam.py";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the number of facts, the number of controls or the case count of `zenoh-router-boot`. The exam keeps 19 facts, 48 transcript controls, 67 controls and 20 cases." h.agentDefault;
+      h.nonGoal "A change to the plane checker, the transcript judge or the recipe. This item changes the text of two fact patterns and their two examples." h.agentDefault;
+      h.nonGoal "The other findings of the blind review. Each is a limit of the exam as merged, and the human decides whether a later item takes them." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-failure-facts-match-the-plane-file"
+        "The fact `arm-router-failure` matches the f-string line of `check-sel4-io-network-plane.py` that lists the failure marker of `zenoh-router-node`. The fact `arm-client-failure` matches the same line for `zenoh-router-client`. Each fact refuses a plane file without its line."
+        { "zenoh_router_boot_check"; };
+      h.req "the-counts-are-unchanged"
+        "The judge of `zenoh_router_boot_check` refuses 67 inputs: 19 remove one fact from a synthetic file set and 48 corrupt an honest transcript."
+        { "zenoh_router_boot_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_router_boot_check" {
+        h.count "casesObserved" 20;
+        h.count "negativeControlsRefused" 67;
+      };
+    };
+    decisions = {
+      h.decided "the-facts-read-the-f-string"
+        "Each fact pattern matches the f-string line of the plane file. Each example is the same line."
+        "the control examples were literal text, so the controls passed while the real file matched neither fact. A pattern that reads the real line fails when the line is absent"
+        (h.fromHuman "New item fixes both facts" "Board question, 2026-12-08, answering how to fix the two facts of the router boot exam that match no line of the plane file")
+        { "the-failure-facts-match-the-plane-file"; };
+      h.decided "the-pin-stays-with-the-first-item"
+        "The counts stay in `zenoh-router-boot`. This item restates them and changes none."
+        "the judge reads its pins from `zenoh-router-boot`, and no count moves"
+        h.agentDefault
+        { "the-counts-are-unchanged"; };
+      h.decided "the-other-findings-wait-for-the-human"
+        "The five non-blocking findings of the blind review are not fixed here."
+        "each is a limit of the exam as merged, and a fix to one changes a grader file by a decision that is the human's"
+        h.agentDefault
+        { "the-failure-facts-match-the-plane-file"; };
+    };
+  };
+
+item
