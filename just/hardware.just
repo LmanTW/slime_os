@@ -136,8 +136,8 @@ zenoh_router_link_check:
 
 # Judges a pure codec for the SCOUT and HELLO datagrams of Zenoh scouting. A stock eclipse-zenoh 1.0.0 peer, in peer mode with multicast
 # scouting on and gossip off on loopback, wrote 2 SCOUTs and 3 HELLOs and answered or ignored 19 datagrams, which
-# scripts/lib/zenoh_scouting_capture.py holds. The codec must read and write those bytes, refuse what the stock peer was lax about,
-# and refuse 13 hostile HELLOs and 4 encoder inputs by class. It opens no socket and joins no group. The Rust test prints one line for
+# scripts/lib/zenoh_scouting_capture.py holds. The Rust test is fed those bytes, 13 hostile HELLOs, 2 widest messages and 4 encoder inputs as rows. The codec must read and write those bytes, refuse what the stock peer was lax about,
+# and refuse the 13 HELLOs and the 4 encoder inputs by class. It opens no socket and joins no group. The Rust test prints one line for
 # each thing it did. The expectation is scripts/lib/zenoh_scouting_exam.py. Nothing here needs a registry or a ROS install. The
 # recipe is in no aggregate. It fails until the codec lands.
 [group('hardware')]

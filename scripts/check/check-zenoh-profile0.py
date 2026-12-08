@@ -157,7 +157,6 @@ import zenoh_rmw_data_exam
 import zenoh_rmw_client_exam
 import zenoh_router_exam
 import zenoh_router_link_exam
-import zenoh_scouting_capture
 import zenoh_scouting_exam
 import zenoh_rmw_client_put_exam
 import zenoh_rmw_token_exam
@@ -5452,7 +5451,7 @@ def exam_lines_scouting(output: str) -> list[str]:
 
 def run_scouting() -> list[str]:
     # The captures reach the Rust test only through this variable, one row to a line: the kind, then its fields.
-    environment = {**_os.environ, "ZENOH_SCOUTING_CAPTURES": zenoh_scouting_capture.rows()}
+    environment = {**_os.environ, "ZENOH_SCOUTING_CAPTURES": zenoh_scouting_exam.rows()}
     stdout, output = cargo_tests((SCOUTING_FILTER,), environment)
     passed = tests_passed(output)
     missing = [name for name in SCOUTING_TESTS if name not in passed]

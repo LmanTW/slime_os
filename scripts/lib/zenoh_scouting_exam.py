@@ -67,12 +67,18 @@ HELLO_REFUSALS = (
     ("hello-datagram-513-bytes", "020901aa" + "00" * 509, "over-bound"),
 )
 
-# Inputs our encoder refuses: (label, class).
+# Inputs our encoder refuses: (label, kind, role value, ZID, locators, class). The Rust test is fed each one as a row.
 ENCODE_REFUSALS = (
-    ("scout-zid-17-bytes", "over-bound"),
-    ("scout-zid-ends-in-zero", "malformed-message"),
-    ("hello-five-locators", "over-bound"),
-    ("hello-locator-65-bytes", "over-bound"),
+    ("scout-zid-17-bytes", "scout", 7, bytes(range(1, 18)), (), "over-bound"),
+    ("scout-zid-ends-in-zero", "scout", 7, bytes([1, 0]), (), "malformed-message"),
+    ("hello-five-locators", "hello", WHATAMI_PEER, b"\x01", ("a",) * 5, "over-bound"),
+    ("hello-locator-65-bytes", "hello", WHATAMI_PEER, b"\x01", ("a" * 65,), "over-bound"),
+)
+
+# The widest messages the bounds admit: (kind, role value, ZID, locators). The Rust test writes each and reads it back.
+WIDEST = (
+    ("scout", 7, bytes(range(1, 17)), ()),
+    ("hello", WHATAMI_ROUTER, bytes(range(1, 17)), tuple("l" * MAX_LOCATOR_BYTES for _ in range(MAX_LOCATORS))),
 )
 
 
@@ -87,6 +93,27 @@ def _need(condition: bool, message: str) -> None:
 
 def hexed(data: bytes) -> str:
     return data.hex() if data else "-"
+
+
+def _row_zid(zid: bytes) -> str:
+    return hexed(zid)
+
+
+def _row_locators(locators: tuple[str, ...]) -> str:
+    return ",".join(locators) or "-"
+
+
+def encode_rows() -> list[str]:
+    """The rows that feed the Rust test what the encoder must write and refuse."""
+    rows = [f"widest {kind} {value} {_row_zid(zid)} {_row_locators(locators)}" for kind, value, zid, locators in WIDEST]
+    rows += [f"encode {label} {kind} {value} {_row_zid(zid)} {_row_locators(locators)}" for label, kind, value, zid, locators, _cls in ENCODE_REFUSALS]
+    return rows
+
+
+def rows() -> str:
+    """Every row the Rust test reads from `ZENOH_SCOUTING_CAPTURES`: the stock captures, then the hostile HELLOs and the encoder cases."""
+    hostile = [f"hostile {label} {data}" for label, data, _cls in HELLO_REFUSALS]
+    return "\n".join([capture.rows(), *encode_rows(), *hostile])
 
 
 # ------------------------------------------------------------------------------------------- the reference codec
@@ -263,7 +290,7 @@ def _decoded_text(message: tuple) -> str:
 
 def good_lines() -> list[str]:
     check_captures()
-    lines = [f"scouting fed {row}" for row in capture.rows().splitlines()]
+    lines = [f"scouting fed {row}" for row in rows().splitlines()]
     for name, data, _what in capture.SCOUTS:
         lines.append(f"scouting scout {name} {data} {_decoded_text(decode(bytes.fromhex(data)))}")
         lines.append(f"scouting scout-encoded {name} {data}")
@@ -279,13 +306,13 @@ def good_lines() -> list[str]:
             lines.append(f"scouting input {name} {data} {_decoded_text(message)} stock={stock}")
     for what, stock in capture.MATCH_PEER:
         lines.append(f"scouting answers what={what} peer={'answers' if answers(what, WHATAMI_PEER) else 'silent'} stock={stock}")
-    zid = bytes(range(1, 17))
-    lines.append(f"scouting widest scout {encode_scout(7, zid).hex()}")
-    lines.append(f"scouting widest hello {encode_hello(WHATAMI_ROUTER, zid, tuple('l' * MAX_LOCATOR_BYTES for _ in range(MAX_LOCATORS))).hex()}")
-    for label, _data, cls in HELLO_REFUSALS:
-        lines.append(f"scouting refused hello {label} {cls}")
-    for label, cls in ENCODE_REFUSALS:
-        lines.append(f"scouting refused encode {label} {cls}")
+    for kind, value, zid, locators in WIDEST:
+        data = encode_scout(value, zid) if kind == "scout" else encode_hello(value, zid, locators)
+        lines.append(f"scouting widest {kind} {value} {_row_zid(zid)} {_row_locators(locators)} {data.hex()} {_decoded_text(decode(data))}")
+    for label, data, cls in HELLO_REFUSALS:
+        lines.append(f"scouting refused hello {label} {data} {cls}")
+    for label, kind, value, zid, locators, cls in ENCODE_REFUSALS:
+        lines.append(f"scouting refused encode {label} {kind} {value} {_row_zid(zid)} {_row_locators(locators)} {cls}")
     return lines
 
 
@@ -367,15 +394,9 @@ def codec_controls() -> int:
             refused += 1
             continue
         raise ScoutingExamError(f"control: the reference codec accepted {label}")
-    attempts = {
-        "scout-zid-17-bytes": lambda: encode_scout(7, bytes(range(1, 18))),
-        "scout-zid-ends-in-zero": lambda: encode_scout(7, bytes([1, 0])),
-        "hello-five-locators": lambda: encode_hello(WHATAMI_PEER, b"\x01", ("a",) * 5),
-        "hello-locator-65-bytes": lambda: encode_hello(WHATAMI_PEER, b"\x01", ("a" * 65,)),
-    }
-    for label, cls in ENCODE_REFUSALS:
+    for label, kind, value, zid, locators, cls in ENCODE_REFUSALS:
         try:
-            attempts[label]()
+            encode_scout(value, zid) if kind == "scout" else encode_hello(value, zid, locators)
         except Refused as refusal:
             _need(refusal.cls == cls, f"control: encoding {label} is refused as {refusal.cls}, the exam says {cls}")
             refused += 1
@@ -432,6 +453,11 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a HELLO refusal reported as another class", replaced(line_of("refused", "hello-trailing-byte"), "trailing-bytes", "malformed-message")),
         ("an encoder refusal reported as another class", replaced(line_of("refused", "scout-zid-17-bytes"), "over-bound", "truncated")),
         ("a capture the test was not given", replaced(where["fed"][0], capture.SCOUTS[0][1], capture.SCOUTS[1][1])),
+        ("a hostile HELLO refused on other bytes", replaced(line_of("refused", "hello-trailing-byte"), HELLO_REFUSALS[3][1], HELLO_REFUSALS[4][1])),
+        ("a hostile HELLO the test was not given", replaced(next(i for i in where["fed"] if " hostile hello-extension " in good[i]), HELLO_REFUSALS[4][1], HELLO_REFUSALS[3][1])),
+        ("an encoder case the test was not given", replaced(next(i for i in where["fed"] if " encode hello-five-locators " in good[i]), "a,a,a,a,a", "a,a,a,a")),
+        ("a widest HELLO written with three locators", replaced(where["widest"][1], "l" * MAX_LOCATOR_BYTES + ",", "")),
+        ("a widest SCOUT that was not read back", replaced(where["widest"][0], " zid=0102", " zid=0103")),
     ]
     return out
 
@@ -462,9 +488,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 88
+PINNED_CASES = 107
 PINNED_REFUSALS = 29
-PINNED_CONTROLS = 233
+PINNED_CONTROLS = 276
 
 
 def item_pins() -> tuple[int, int]:

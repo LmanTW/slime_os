@@ -27,7 +27,7 @@ item :: s.Item = (h.task "01a25434-6b73-771e-ad2f-574c163c6e6a" "zenoh-scouting-
         "A reference codec in `scripts/lib/zenoh_scouting_exam.py` is written from the upstream layouts and not from the Rust. It writes each captured SCOUT and HELLO byte for byte. A corrupted capture is refused by name."
         { "zenoh_scouting_check"; };
       h.req "the-codec-follows-the-stock-peer-on-each-input"
-        "The codec decodes or refuses each of 19 datagrams sent to the stock peer, and the transcript names what the stock peer did with it. A SCOUT for the peer's role is decoded and the peer answered it. A SCOUT for nobody, a truncated SCOUT, an empty datagram, a ZID of zero and a short ZID are refused, and the peer stayed silent. A HELLO is decoded, and the peer stayed silent."
+        "The codec decodes or refuses each of 19 datagrams sent to the stock peer, and the transcript names what the stock peer did with it. A SCOUT for the peer's role is decoded and the peer answered it. A SCOUT for nobody is decoded, and the peer stayed silent. A truncated SCOUT, an empty datagram, a ZID of zero and a short ZID are refused, and the peer stayed silent. A HELLO is decoded, and the peer stayed silent."
         { "zenoh_scouting_check"; };
       h.req "the-codec-is-stricter-where-the-stock-peer-is-lax"
         "The codec refuses a SCOUT with a trailing byte as trailing-bytes, with an extension as unsupported-extension, with a header bit 6 as malformed-message, with a version of 0 or 255 as unsupported-version and with a ZID that ends in a zero byte as malformed-message. The stock peer answered every one of them."
@@ -36,10 +36,10 @@ item :: s.Item = (h.task "01a25434-6b73-771e-ad2f-574c163c6e6a" "zenoh-scouting-
         "The 8 values of a SCOUT's `what` are decoded. A peer answers the values 2, 3, 6 and 7 and is silent for 0, 1, 4 and 5, which is what the stock peer did."
         { "zenoh_scouting_check"; };
       h.req "the-codec-refuses-a-hostile-hello"
-        "The codec refuses 13 HELLOs by class: a reserved role, a ZID that ends in a zero byte, a reserved flag bit, a trailing byte, an extension, a locator flag with no locators, a non-canonical locator count, an empty locator, a truncated locator, a locator that is not UTF-8, 5 locators, a locator of 65 bytes and a datagram of 513 bytes."
+        "The Rust test is fed 13 HELLO datagrams as rows and prints the bytes it refused. The codec refuses them by class: a reserved role, a ZID that ends in a zero byte, a reserved flag bit, a trailing byte, an extension, a locator flag with no locators, a non-canonical locator count, an empty locator, a truncated locator, a locator that is not UTF-8, 5 locators, a locator of 65 bytes and a datagram of 513 bytes."
         { "zenoh_scouting_check"; };
       h.req "the-bounds-hold-in-both-directions"
-        "The codec admits at most 4 locators of 64 bytes, a ZID of 16 bytes and a datagram of 512 bytes. The widest SCOUT and HELLO are written and read back. The encoder refuses a ZID of 17 bytes, a ZID that ends in a zero byte, 5 locators and a locator of 65 bytes, each by class."
+        "The codec admits at most 4 locators of 64 bytes, a ZID of 16 bytes and a datagram of 512 bytes. The Rust test is fed the widest SCOUT and HELLO as values, writes each, and reads it back. It is fed four more inputs, and the encoder refuses a ZID of 17 bytes, a ZID that ends in a zero byte, 5 locators and a locator of 65 bytes, each by class."
         { "zenoh_scouting_check"; };
       h.req "the-judge-refuses-corruption"
         "The judge refuses a transcript that drops, duplicates, reorders or invents a line, reports a refusal with another class, or accepts a datagram the codec refuses. It refuses a corrupted capture. The count is exact."
@@ -47,8 +47,8 @@ item :: s.Item = (h.task "01a25434-6b73-771e-ad2f-574c163c6e6a" "zenoh-scouting-
     };
     acceptance = {
       h.observedWhere "zenoh_scouting_check" {
-        h.count "casesObserved" 88;
-        h.count "negativeControlsRefused" 233;
+        h.count "casesObserved" 107;
+        h.count "negativeControlsRefused" 276;
       };
     };
     decisions = {
