@@ -417,6 +417,17 @@ zenoh_best_effort_check:
 zenoh_send_window_check:
     python3 scripts/check/check-zenoh-profile0.py --slice send-window
 
+# Judges a Zenoh Profile 0 session whose parameters admit wildcard subscriptions from the peer: `*` and
+# `**` chunks in a canonical expression, and nothing else. A Put goes to every key the expression
+# includes, decided by the host reference scripts/lib/zenoh_keyexpr.py, which a regular expression
+# cross-checks. A session built with the default parameters still refuses every wildcard, and the stock
+# corpus, the stock-peer exam, the links exam and the subscribers exam run beside it. The expectation is
+# scripts/lib/zenoh_wildcard_exam.py. Nothing here needs a registry. The recipe fails until the session
+# takes the parameter.
+[group('hardware')]
+zenoh_wildcard_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice wildcard
+
 # Judges what the Zenoh service may do for each holder. The decoder of
 # contracts/zenoh-service-grants/v1 takes the declarations it must take and refuses the ones it must
 # refuse. Each limit is held on both sides of its bound. Each check is removed in turn, and the

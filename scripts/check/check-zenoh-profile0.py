@@ -116,6 +116,13 @@ checks that the host reference reproduces each message byte for byte; and requir
 profile keeps refusing, by name and class. The stock corpus judge, the retained suites and the stock-peer exam
 run beside it, so taking queries cannot move a pinned refusal other than the two the item supersedes.
 
+`--slice wildcard` judges a session whose parameters admit wildcard subscriptions from the peer. The peer
+declares a canonical expression of exact chunks, `*` and `**`, and the session sends a Put to every key
+that expression includes. `scripts/lib/zenoh_keyexpr.py` decides which keys those are, twice over, and
+`scripts/lib/zenoh_wire.py` and `scripts/lib/zenoh_fragment.py` reproduce the frames and the fragments. The
+exam holds 30 Puts under 10 expressions, 29 refusals by name and class, and a session with the default
+parameters that still refuses every wildcard. The links, stock-peer and subscribers exams run beside it.
+
 `--slice composition` judges the derived `sel4-zenoh` composition against the
 demo contract's authority and refuses 15 mutations of an honest one. It is the
 static half of the QEMU arm; the boot is `check-sel4-io-network-plane.py --arm zenoh`.
@@ -213,6 +220,7 @@ import zenoh_subscribers_exam
 import zenoh_queries_exam
 import zenoh_tokens_exam
 import zenoh_undeclare_exam
+import zenoh_wildcard_exam
 import zenoh_wire
 import zutai_cli
 from harness import GENERATION_COMPOSITIONS, ROOT
@@ -4026,6 +4034,69 @@ def send_window_main(controls_only: bool) -> int:
     return 0
 
 
+WILDCARD_FILTER = "zenoh_wildcard::"
+# The exam's own Rust test, by name: a filter that matches nothing passes silently.
+WILDCARD_TESTS = ("zenoh_wildcard::the_wildcard_exam",)
+assert len(WILDCARD_TESTS) == 1
+
+
+def run_wildcard_once(rows: str) -> list[str]:
+    """One run of the exam's test on a file of rows the contract's decoder returned. The file is the test's only input."""
+    (ROOT / "build").mkdir(exist_ok=True)
+    scratch = _Path(tempfile.mkdtemp(prefix="zenoh-wildcard-", dir=ROOT / "build"))
+    try:
+        exam = scratch / "exam.txt"
+        exam.write_text(rows, encoding="utf-8")
+        stdout, output = cargo_tests((WILDCARD_FILTER,), {**_os.environ, "ZENOH_WILDCARD_EXAM": str(exam)})
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    passed = tests_passed(output)
+    missing = [name for name in WILDCARD_TESTS if name not in passed]
+    if missing:
+        fail(f"wildcard: the exam's tests did not run and pass ({len(missing)} of {len(WILDCARD_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines(stdout)
+
+
+def run_wildcard() -> tuple[list[str], list[str]]:
+    # The decoder and the session change, so the pinned corpus, the stock-peer exam, the links exam and the
+    # subscribers exam run and are judged here: opting in to wildcards may not move a pinned refusal.
+    # `run_subscribers` runs and judges the first two and returns the subscribers lines.
+    try:
+        zenoh_subscribers_exam.judge(run_subscribers())
+        honest, probe = zenoh_wildcard_exam.handoff_pair()
+    except (zenoh_subscribers_exam.SubscribersError, zenoh_wildcard_exam.WildcardError) as error:
+        fail(str(error))
+    # The test runs twice. The second file replaces one row of every group, so a test that prints fixed lines
+    # prints the first run's lines again and the judge refuses it.
+    return run_wildcard_once(honest), run_wildcard_once(probe)
+
+
+def wildcard_main(controls_only: bool) -> int:
+    neighbour_controls(subscribers=True)
+    if all(name in tests_passed("") for name in WILDCARD_TESTS):
+        fail("control: a run with the wildcard exam test missing was read as complete")
+    try:
+        refused_controls = zenoh_wildcard_exam.all_controls()
+        positive, refusals = zenoh_wildcard_exam.judge(zenoh_wildcard_exam.good_lines())
+    except (zenoh_wildcard_exam.WildcardError, zenoh_wildcard_exam.zenoh_keyexpr.KeyexprError) as error:
+        fail(str(error))
+    if positive + refusals != zenoh_wildcard_exam.PINNED_CASES:
+        fail(f"wildcard: an honest transcript is {positive + refusals} cases, the checker pins {zenoh_wildcard_exam.PINNED_CASES}")
+    if refused_controls != zenoh_wildcard_exam.PINNED_CONTROLS:
+        fail(f"wildcard: {refused_controls} controls, the checker pins {zenoh_wildcard_exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 wildcard judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = zenoh_wildcard_exam.judge_pair(*run_wildcard())
+    except zenoh_wildcard_exam.WildcardError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=wildcard cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 wildcard check: the session sent a Put to every key a peer's wildcard subscription includes and refused every other wildcard")
+    return 0
+
+
 def grants_main(controls_only: bool) -> int:
     try:
         refused_controls = zenoh_grants_exam.all_controls()
@@ -5494,7 +5565,7 @@ def scouting_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -5557,6 +5628,8 @@ def main() -> int:
         return tokens_main(arguments.controls_only)
     if arguments.slice == "subscribers":
         return subscribers_main(arguments.controls_only)
+    if arguments.slice == "wildcard":
+        return wildcard_main(arguments.controls_only)
     if arguments.slice == "liveliness":
         return liveliness_main(arguments.controls_only)
     if arguments.slice == "lanes":

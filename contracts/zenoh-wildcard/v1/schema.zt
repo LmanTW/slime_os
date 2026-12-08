@@ -1,0 +1,151 @@
+-- The inputs of the wildcard exam, handed from its checker to its Rust test.
+--
+-- `check-zenoh-profile0.py --slice wildcard` writes one record of this shape, decodes it with `decodeInputs`, and
+-- writes the decoded rows, one to a line, to the file `ZENOH_WILDCARD_EXAM` that the `zenoh_wildcard::` test reads. The test builds a
+-- session for each row and prints what the session did. The checker runs the test twice, the second time on a
+-- record in which every row names other expressions and keys, so a test that prints constants prints the first
+-- run's lines again and fails. Only the container is fixed here: an expression is Zenoh's, and what the session
+-- must do with it is decided by the checker's host reference, never by the record.
+
+Put :: type {
+  expression : Text;
+  key : Text;
+};
+
+Overlap :: type {
+  first : Text;
+  second : Text;
+  key : Text;
+};
+
+Refusal :: type {
+  name : Text;
+  arrives : Text;
+  expression : Text;
+};
+
+Default :: type {
+  name : Text;
+  expression : Text;
+};
+
+Scenario :: type {
+  name : Text;
+  expression : Text;
+  key : Text;
+};
+
+Fragment :: type {
+  expression : Text;
+  key : Text;
+  payloadBytes : Int;
+};
+
+Inputs :: type {
+  formatVersion : Int;
+  puts : List Put;
+  overlap : List Overlap;
+  ruled : List Refusal;
+  defaults : List Default;
+  scenarios : List Scenario;
+  fragment : List Fragment;
+};
+
+FromData @Put :: derive
+FromData @Overlap :: derive
+FromData @Refusal :: derive
+FromData @Default :: derive
+FromData @Scenario :: derive
+FromData @Fragment :: derive
+FromData @Inputs :: derive
+
+formatVersion :: Int = 1;
+putCount :: Int = 30;
+overlapCount :: Int = 1;
+ruledCount :: Int = 23;
+defaultCount :: Int = 3;
+scenarioCount :: Int = 2;
+fragmentCount :: Int = 1;
+maxTextBytes :: Int = 140;
+maxPayloadBytes :: Int = 1024;
+
+d ::= import stdlib.data;
+r ::= import stdlib.result;
+
+-- `decode` ignores a field it does not know, so the field set is closed here: every record, at the top
+-- level and in each row, may name only the fields below.
+topFields :: List Text = { "formatVersion"; "puts"; "overlap"; "ruled"; "defaults"; "scenarios"; "fragment"; };
+putFields :: List Text = { "expression"; "key"; };
+overlapFields :: List Text = { "first"; "second"; "key"; };
+ruledFields :: List Text = { "name"; "arrives"; "expression"; };
+defaultFields :: List Text = { "name"; "expression"; };
+scenarioFields :: List Text = { "name"; "expression"; "key"; };
+fragmentFields :: List Text = { "expression"; "key"; "payloadBytes"; };
+
+isAllowed :: Text -> List Text -> Bool
+  = wanted allowed => match allowed {
+    | {;} => false;
+    | {head; ...tail} => if head == wanted then true else isAllowed wanted tail;
+  };
+
+onlyThese :: List Text -> List d.DataField -> Bool
+  = allowed found => match found {
+    | {;} => true;
+    | {head; ...tail} => isAllowed head.name allowed && onlyThese allowed tail;
+  };
+
+recordIsClosed :: List Text -> Data -> Bool
+  = allowed data => match d.asRecord data {
+    | #ok { value = found; } => onlyThese allowed found;
+    | #err { error = _; } => true;
+  };
+
+everyRowClosed :: List Text -> List Data -> Bool
+  = allowed rows => match rows {
+    | {;} => true;
+    | {head; ...tail} => recordIsClosed allowed head && everyRowClosed allowed tail;
+  };
+
+rowsAreClosed :: Text -> List Text -> Data -> Bool
+  = group allowed data => match d.field group data {
+    | #ok { value = value; } => match d.asList value {
+      | #ok { value = rows; } => everyRowClosed allowed rows;
+      | #err { error = _; } => true;
+    };
+    | #err { error = _; } => true;
+  };
+
+closedInputs :: Data -> Bool
+  = data => recordIsClosed topFields data
+    && rowsAreClosed "puts" putFields data
+    && rowsAreClosed "overlap" overlapFields data
+    && rowsAreClosed "ruled" ruledFields data
+    && rowsAreClosed "defaults" defaultFields data
+    && rowsAreClosed "scenarios" scenarioFields data
+    && rowsAreClosed "fragment" fragmentFields data;
+
+extraField :: DecodeIssue
+  = { path = {;}; error = #custom { message = "a field the contract does not name"; }; };
+
+decodeInputs :: Data -> Validation DecodeIssue Inputs
+  = data => if closedInputs data then decode data else r.invalidOne extraField;
+
+{
+  Put =;
+  Overlap =;
+  Refusal =;
+  Default =;
+  Scenario =;
+  Fragment =;
+  Inputs =;
+  decodeInputs =;
+  formatVersion =;
+  putCount =;
+  overlapCount =;
+  ruledCount =;
+  defaultCount =;
+  scenarioCount =;
+  fragmentCount =;
+  maxTextBytes =;
+  maxPayloadBytes =;
+}
