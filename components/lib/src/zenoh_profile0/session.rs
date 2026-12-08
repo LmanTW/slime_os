@@ -302,7 +302,6 @@ pub enum Event<'a> {
         request: u32,
         timeout_ms: u32,
     },
-
     /// The peer answered this side's query with one payload.
     ReplyDelivered {
         request: u32,
@@ -2284,7 +2283,6 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.send_frame(out, |frame| frame.response(id, key, zid, payload))
     }
 
-    /// Writes a FRAME that ends the replies to the request the peer asked.
     /// Answers the ROS service request being served with one FRAME: a RESPONSE under `key` from the responder `zid`, whose
     /// put carries `payload` and an attachment, then the RESPONSE_FINAL. The attachment repeats the request's sequence
     /// number, which is how the caller matches the reply to its call, and carries the `timestamp` and the 16-byte `gid`
@@ -2323,6 +2321,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         Ok(outcome)
     }
 
+    /// Writes a FRAME that ends the replies to the request the peer asked.
     pub fn send_response_final<'a>(
         &mut self,
         out: &mut [u8],

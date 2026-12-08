@@ -7,7 +7,7 @@
 //! lines must be. Nothing is read from the lines' own text: every byte a line carries is a byte the session wrote or was
 //! fed.
 
-use crate::zenoh_profile0::session::{Config, Role, SessionError, State};
+use crate::zenoh_profile0::session::{Config, Event, Role, SessionError, State};
 use crate::zenoh_profile0::{MAX_BATCH_BYTES, decode_batch, decode_batch_client};
 use std::string::String;
 use std::vec::Vec;
@@ -26,6 +26,8 @@ const REPLY_TIMESTAMP: i64 = 1_000_000_000;
 const REPLY_GID: [u8; 16] = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
 const REPLY_PAYLOAD: [u8; 12] = [0, 1, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0];
 const KEY_BOUND: usize = 253;
+/// A batch a peer announces that holds the declaration of the service and not the answer to a call.
+const SMALL_PEER_BATCH: u16 = 180;
 
 fn line(text: &str) {
     std::println!("[zenoh-exam] service {text}");
@@ -131,6 +133,22 @@ fn feed(session: &mut Wide, batch: &[u8]) -> Result<Vec<u8>, SessionError> {
     Ok(out[..outcome.sent].to_vec())
 }
 
+/// Feeds a REQUEST and returns the request id and the timeout the session reported in its `QueryReceived` event.
+fn feed_request(session: &mut Wide, batch: &[u8]) -> Result<(u32, u32), SessionError> {
+    let mut out = [0u8; MAX_BATCH_BYTES];
+    let outcome = session.on_batch(batch, 1, &mut out)?;
+    let mut asked = outcome.events.iter().filter_map(|event| match *event {
+        Event::QueryReceived {
+            request,
+            timeout_ms,
+        } => Some((request, timeout_ms)),
+        _ => None,
+    });
+    let first = asked.next().expect("the REQUEST raises QueryReceived");
+    assert!(asked.next().is_none(), "one REQUEST raises one event");
+    Ok(first)
+}
+
 fn connect(session: &mut Wide) -> Vec<u8> {
     let mut out = [0u8; MAX_BATCH_BYTES];
     let outcome = session.connect(0, &mut out).expect("connect");
@@ -191,14 +209,15 @@ fn the_service_exam() {
             line(&std::format!("sent {} {name} {}", run.name, hex(bytes)));
         }
         // The session takes the request and reports it. Its sequence number follows the three declarations.
-        feed(&mut session, &run.request).expect("the session takes the REQUEST");
-        let id = session.peer_request().expect("a request is being served");
+        let (id, timeout_ms) =
+            feed_request(&mut session, &run.request).expect("the session takes the REQUEST");
+        assert_eq!(session.peer_request(), Some(id));
         let body = session.peer_call().expect("the call has a body").to_vec();
         let attachment = *session
             .peer_attachment()
             .expect("the call has an attachment");
         line(&std::format!(
-            "request {} id={id} timeout=600000 body={} attachment={}",
+            "request {} id={id} timeout={timeout_ms} body={} attachment={}",
             run.name,
             hex(&body),
             hex(&attachment)
@@ -282,11 +301,21 @@ fn the_service_exam() {
         class(&error)
     ));
 
-    // A peer whose batch holds less than the answer does: the answer is refused whole and the request stays.
+    // A peer that announces a batch smaller than the answer: the router's INIT_ACK with its batch size changed, and a
+    // buffer lent at full size, so only the peer's bound can refuse the answer. The batch holds the declaration of the
+    // service, which this session declares alone.
+    let mut small_ack = run.ack.clone();
+    let batch_at = 3 + usize::from(small_ack[2] >> 4) + 1 + 1;
+    small_ack[batch_at..batch_at + 2].copy_from_slice(&SMALL_PEER_BATCH.to_le_bytes());
     let mut small = client();
-    open(&mut small, run);
-    feed(&mut small, &run.request).expect("the session takes the REQUEST");
-    let mut tiny = [0u8; 40];
+    connect(&mut small);
+    feed(&mut small, &small_ack).expect("the INIT_ACK is taken");
+    feed(&mut small, &run.open_ack).expect("the OPEN_ACK is taken");
+    small
+        .send_declare_queryable(QUERYABLE, ALIAS, SERVICE_KEY, &mut out)
+        .expect("the declaration fits the peer's batch");
+    feed_request(&mut small, &run.request).expect("the session takes the REQUEST");
+    let before = small.next_tx_sn();
     let error = small
         .send_service_answer(
             SERVICE_KEY,
@@ -294,12 +323,17 @@ fn the_service_exam() {
             REPLY_TIMESTAMP,
             &REPLY_GID,
             &REPLY_PAYLOAD,
-            &mut tiny,
+            &mut out,
         )
-        .expect_err("the answer does not fit");
+        .expect_err("the answer does not fit the peer's batch");
     assert!(
         small.peer_request().is_some(),
         "a refused answer leaves the request"
+    );
+    assert_eq!(
+        small.next_tx_sn(),
+        before,
+        "a refused answer spends no sequence number"
     );
     line(&std::format!(
         "refused reply-beyond-the-peer-batch {} -",
