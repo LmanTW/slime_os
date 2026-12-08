@@ -1,0 +1,88 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a25480-47cb-7492-b2af-8a0ed24afb32" "zenoh-router-boot" "zenoh-transport"
+  "A seL4 composition boots a Profile 0 link with the router role and a link with the client role, and four samples cross their session"
+  "The router role is on the session and on the listener link. Both are judged on the host. A host test joined a router-role link and a client-role link through two in-memory pipes. The session opened, the client declared a subscription, the router published four samples and the client received them. No guest has run the role. A component that holds the router role over the network service's loopback backend has never been built.")
+  with {
+    owns = {
+      "components/applications/zenoh-router-node/**";
+      "components/applications/zenoh-router-client/**";
+      "contracts/component-spec/v1/components/zenoh-router-node.zti";
+      "contracts/component-spec/v1/components/zenoh-router-client.zti";
+      "contracts/system-spec/v1/systems/sel4-zenoh-router.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-zenoh-router.zti";
+      "contracts/composition-inventory/v1/inventory.zti";
+      "contracts/system-image-closure/v3/closures/sel4-zenoh-router.zti";
+      "contracts/system-test-run/v2/runs/sel4-zenoh-router.zti";
+      "scripts/generate/generate-system-test-runs.py";
+      "Cargo.toml";
+      "Cargo.lock";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the router role, the link or the session. This item runs them as they are on `main`." h.agentDefault;
+      h.nonGoal "A stock client, a registry or a wheel. The next item runs a stock eclipse-zenoh client against the router." h.agentDefault;
+      h.nonGoal "A NIC. Both components run over the loopback backend of the network service, so no packet leaves the guest." h.agentDefault;
+      h.nonGoal "A comparison of any byte with a capture of `rmw_zenohd`. The item `zenoh-router-link` judges the bytes on the host." h.agentDefault;
+      h.nonGoal "Forwarding, a second client and a liveliness token. The router holds one session." h.agentDefault;
+      h.nonGoal "A frozen boot layout for the composition. A later item may add a row to `check-sel4-boot-layout.py` with a recorded fixture." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-composition-exists"
+        "A system spec `sel4-zenoh-router` of generation 180 runs `init`, `network-service`, `zenoh-router-node` and `zenoh-router-client`. The router listens on 127.0.0.1:7447, and the client connects to it. The spec declares no network interface. The manifest derived from the spec, the closure source, the test-run record and an inventory row owned by `zenoh_router_boot_check` exist."
+        { "zenoh_router_boot_check"; };
+      h.req "each-component-takes-its-role"
+        "The source of `zenoh-router-node` calls `with_router_role`, and the source of `zenoh-router-client` calls `with_client_role`. Each component prints its role, `role router` or `role client`, before any other line."
+        { "zenoh_router_boot_check"; };
+      h.req "the-roles-open-one-session"
+        "Each component prints `session open` once. The router prints `peer subscribed` after it. The client prints `subscription declared` after its `session open`."
+        { "zenoh_router_boot_check"; };
+      h.req "four-samples-cross-the-session"
+        "The router prints `published sequence=` for 1 to 4 once each in order, each after `peer subscribed`. The client prints `received sequence=` for 1 to 4 once each in order, each after its `subscription declared`."
+        { "zenoh_router_boot_check"; };
+      h.req "the-client-closes-the-session"
+        "The client prints `session closing` only after its fourth reception. Each component ends with `session closed` and prints nothing after it. The router prints no `session closing`. Neither prints a `fail:` line."
+        { "zenoh_router_boot_check"; };
+      h.req "no-order-across-components"
+        "The judge accepts the honest transcript in four interleavings of the two components' lines. It orders each component's lines against its own only."
+        { "zenoh_router_boot_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 67 corrupted inputs before it boots. 19 remove one declaration from a synthetic file set. 48 corrupt an honest transcript."
+        { "zenoh_router_boot_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_router_boot_check" {
+        h.count "casesObserved" 20;
+        h.count "negativeControlsRefused" 67;
+      };
+    };
+    decisions = {
+      h.decided "boot-the-link-before-a-stock-client"
+        "The item boots the two roles against each other. A stock client is a later item."
+        "the human chose to bring the link up under QEMU before slice C"
+        (h.fromHuman "Bring the link up under QEMU first" "Board question, 2026-12-08, answering whether to start slice C, a stock client against the router")
+        { "the-composition-exists"; };
+      h.decided "the-client-closes"
+        "The client closes the session after its fourth reception. The router ends when it reads that CLOSE."
+        "a host probe of the two links showed the router ends with reason 0 on the client's CLOSE. Only the client knows when the exchange is done"
+        h.agentDefault
+        { "the-client-closes-the-session"; };
+      h.decided "the-boot-shows-the-roles-and-no-byte"
+        "The judge pins the lines of the components. It compares no byte with a capture."
+        "the host exam `zenoh_router_link_check` compares the handshake bytes. A guest transcript cannot hold more than what each component prints. The host exams judge that a client-role session opens only against a router. No line of this judge does"
+        h.agentDefault
+        { "the-roles-open-one-session"; };
+      h.decided "no-boot-layout-row"
+        "The composition gets no row in the plane table of `check-sel4-boot-layout.py`."
+        "that table is a grader that `sel4_large_image_check` runs, and a row with no closure makes the gate fail before the composition lands"
+        h.agentDefault
+        { "the-composition-exists"; };
+      h.decided "no-implementation-pull-request-before-the-code"
+        "The planning pull request lands the exam and the item as `#planned`. The implementation pull request adds the two components and the composition and sets `intent = #active`."
+        "the exam reads files that do not exist yet, so the recipe fails until the composition lands"
+        h.agentDefault
+        { "the-composition-exists"; };
+    };
+  };
+
+item
