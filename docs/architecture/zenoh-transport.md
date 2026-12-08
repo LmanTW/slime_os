@@ -60,6 +60,19 @@ full form still matches on id and key, and the bare form without the QoS extensi
 expressions, other resolutions, unknown extensions and messages. A second alias is
 refused as over-bound and an undeclared one as `invalid-keyexpr`.
 
+One wildcard form is taken when the session opts in: `Bounds.wildcards`, which is `false` in
+`Bounds::DEMO`, in `Params::from_limits` and in `Params::GRAPH`. With it set, a peer's
+`DeclareSubscriber`, and an `UndeclareSubscriber` that names its expression, may carry a canonical key
+expression of exact chunks, `*` and `**`. `*` is one chunk, `**` is any number of chunks, none included,
+and a chunk that starts with `@` is verbatim, so neither wildcard takes it. The session sends a Put to a
+key that a peer subscription includes (`zenoh_profile0/keyexpr.rs`), and refuses a Put to any other key as
+`undeclared-key`. Every other wildcard form a peer sends is still `wildcard-keyexpr`: `$*`, a `*` inside a
+chunk, a `**` followed by a wildcard chunk, a verbatim chunk beside a wildcard, a wildcard behind an alias,
+and a wildcard in the key of a peer's Put, whole or fragmented. This side writes no wildcard. The encoder
+refuses a wildcard in this side's own subscription and in its Put as `EncodeError::WildcardKey`.
+`SessionError::class` names that error `encode`, and the wildcard exam labels it `wildcard-key`. No component
+sets the option, and no composition boots it. Only `just zenoh_wildcard_check` runs it.
+
 A `PUSH` carries the network QoS extension between its key expression and its `Put`, as eclipse-zenoh
 1.0.0 writes it. The value is a priority of 0 to 7 in bits 0 to 2, Block congestion control in bit 3
 and express in bit 4. The decoder keeps it as `Qos` on `Network::PushPut` and `PushPutAlias`. A
@@ -164,8 +177,8 @@ payload of 512 KiB, so a 494,889-byte PointCloud2 frame crosses as 121 fragments
 
 `tools/foxglove-bridge/bridge.py` is the host side of that topic. It listens as a stock eclipse-zenoh
 peer on `127.0.0.1`, forwards each sample on a frame store's data key unchanged to one channel of a
-foxglove-sdk server (`foxglove.sdk.v1`). It subscribes that key in full: the guest's Profile 0 session
-refuses a wildcard key declaration. A sample's log time
+foxglove-sdk server (`foxglove.sdk.v1`). It subscribes that key in full: no guest sets `Bounds.wildcards`, so
+its Profile 0 session still refuses a wildcard key declaration. A sample's log time
 is its rmw_zenoh attachment timestamp. Both dependencies are hash-pinned wheels it reinstalls on every
 start; it refuses a host with no pin, a pin pip refuses, and an invalid store before it listens.
 
@@ -232,7 +245,8 @@ A graph session takes these. The plain session takes a narrower form of the firs
 
 - **Declarations.** It takes a subscriber, a queryable and a token, and the withdrawal of each. A subscriber or a
   queryable names its key in full or through an alias, and a token names its key in full. A wildcard key is refused as
-  `wildcard-keyexpr`, where a graph session takes one for a subscriber or a queryable. See Queries and Peer tokens.
+  `wildcard-keyexpr`, where a graph session takes one for a subscriber or a queryable. A plain session takes a peer's
+  `*` and `**` subscription only with `Bounds.wildcards`, as the first section says. See Queries and Peer tokens.
 - **Refused.** The INIT extensions, a `Put` with a timestamp, and an `INTEREST`. A client-role session takes the
   timestamp and the `INTEREST`.
 
