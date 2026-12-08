@@ -55,6 +55,9 @@ INITIAL_SN = data.SERVER_INITIAL_SN
 DECLARED = ("declare-service", "declare-node-token", "declare-server-token")
 ANSWER_SN = INITIAL_SN + len(DECLARED)
 
+# (label, class). The first six are refused by the decoder: the exam builds the batch each is fed (`refused_batches`) and
+# the Rust test prints its bytes, so the judge compares the input and not only the label. The last three are refused by a
+# call and have no batch.
 REFUSALS = (
     ("default-session-refuses-the-service-request", "unsupported-extension"),
     ("client-session-refuses-another-target", "unsupported-extension"),
@@ -66,6 +69,13 @@ REFUSALS = (
     ("reply-with-no-request", "unexpected-message"),
     ("reply-beyond-the-peer-batch", "encode"),
 )
+WIRE_REFUSALS = len(REFUSALS) - 3
+
+# The derived row: the first capture's request with another request id and another sequence number, so a reply that
+# repeats a constant is refused. It is built here, not captured, and the transcript names it so.
+DERIVED_NAME = "service-3-derived"
+DERIVED_ID = 7
+DERIVED_SEQUENCE = 41
 
 
 class ServiceExamError(Exception):
@@ -156,6 +166,59 @@ def check_runs() -> None:
         arguments = parsed["body"][5:]
         _need(int.from_bytes(arguments[:8], "little", signed=True) == data.FIRST_ARGUMENT and int.from_bytes(arguments[8:16], "little", signed=True) == data.SECOND_ARGUMENT, f"{name}: the body does not hold a = 2 and b = 3")
     _need(data.RUNS[0][2] != data.RUNS[1][2], "the two runs carry the same cookie")
+    derived = parse_request(bytes.fromhex(derived_run()[4]))
+    captured = [parse_request(bytes.fromhex(run[4])) for run in data.RUNS]
+    sequence = int.from_bytes(derived["attachment"][:8], "little", signed=True)
+    _need(derived["id"] == DERIVED_ID and derived["id"] not in {c["id"] for c in captured}, "the derived request id is a captured one")
+    _need(sequence == DERIVED_SEQUENCE and sequence not in {int.from_bytes(c["attachment"][:8], "little", signed=True) for c in captured}, "the derived sequence number is a captured one")
+
+
+def build_request(sn: int, request_id: int, alias: int, target: int | None, body: bytes, attachment: bytes, consolidation: int = CONSOLIDATION_NONE, query_extensions: bool = True) -> bytes:
+    """A REQUEST FRAME in the form the router forwarded. `target` of None drops the target extension, so the request reaches
+    the query body, and `query_extensions` False drops the body and the attachment."""
+    out = bytes([zenoh_wire.ID_FRAME | zenoh_wire.FLAG_R]) + zenoh_wire.leb128(sn)
+    out += bytes([ID_REQUEST | zenoh_wire.FLAG_Z]) + zenoh_wire.leb128(request_id) + zenoh_wire.leb128(alias)
+    out += bytes([EXT_QOS | 0x80, QOS_QUERY])
+    if target is not None:
+        out += bytes([0xB4]) + zenoh_wire.leb128(target)
+    out += bytes([0x26]) + zenoh_wire.leb128(TIMEOUT_MS)
+    out += bytes([0x03 | 0x20 | (0x80 if query_extensions else 0), consolidation])
+    if query_extensions:
+        out += bytes([0xC3]) + zenoh_wire.prefixed(body) + bytes([0x45]) + zenoh_wire.prefixed(attachment)
+    return out
+
+
+def derived_run() -> tuple[str, str, str, str, str]:
+    """The first capture with its request rewritten under another id and another attachment sequence number."""
+    name, syn, ack, open_ack, forwarded = data.RUNS[0]
+    first = parse_request(bytes.fromhex(forwarded))
+    attachment = DERIVED_SEQUENCE.to_bytes(8, "little", signed=True) + first["attachment"][8:]
+    request = build_request(first["sn"], DERIVED_ID, first["alias"], first["target"], first["body"], attachment)
+    return (DERIVED_NAME, syn, ack, open_ack, request.hex())
+
+
+def all_runs() -> tuple[tuple[str, str, str, str, str], ...]:
+    return (*data.RUNS, derived_run())
+
+
+def refused_batches() -> tuple[tuple[str, str, bytes], ...]:
+    """(label, class, batch) for the six refusals the decoder makes. Each batch keeps every part the check it names needs
+    and breaks only that part, so no other check can refuse it first."""
+    first = parse_request(bytes.fromhex(data.RUNS[0][4]))
+    args = (first["sn"], first["id"], first["alias"])
+    body, attachment = first["body"], first["attachment"]
+    answer = answer_frame(first)
+    return (
+        ("default-session-refuses-the-service-request", "unsupported-extension", bytes.fromhex(data.RUNS[0][4])),
+        ("client-session-refuses-another-target", "unsupported-extension", build_request(*args, 1, body, attachment)),
+        # No target extension, so the decoder reaches the query body, whose extension flag is the check under judgment.
+        ("default-session-refuses-a-query-extension", "unsupported-extension", build_request(*args, None, body, attachment)),
+        # No target and no query extensions, so only the consolidation is refused.
+        ("default-session-refuses-consolidation-none", "unsupported-message", build_request(*args, None, b"", b"", query_extensions=False)),
+        # A RESPONSE whose put is `0x81`, fed to a session that asked nothing, so only the decoder can refuse it.
+        ("default-session-refuses-a-put-with-an-attachment", "unsupported-message", answer),
+        ("client-session-refuses-a-short-attachment", "malformed-message", build_request(*args, TARGET_ALL_COMPLETE, body, attachment[:-1])),
+    )
 
 
 # ---------------------------------------------------------------------------------------- the bytes it writes
@@ -216,7 +279,7 @@ def answer_frame(request: dict) -> bytes:
 def good_lines() -> list[str]:
     check_runs()
     lines: list[str] = []
-    for name, _syn, ack, open_ack, forwarded in data.RUNS:
+    for name, _syn, ack, open_ack, forwarded in all_runs():
         lines.append(f"{KIND} fed {name} {ack} {open_ack} {forwarded}")
         for step in STEPS:
             lines.append(f"{KIND} sent {name} {step} {hexed(written(step, ack))}")
@@ -224,8 +287,9 @@ def good_lines() -> list[str]:
         lines.append(f"{KIND} request {name} id={request['id']} timeout={request['timeout']} body={request['body'].hex()} attachment={request['attachment'].hex()}")
         lines.append(f"{KIND} answer {name} {hexed(answer_frame(request))}")
         lines.append(f"{KIND} ok {name}")
+    batches = {label: batch for label, _cls, batch in refused_batches()}
     for refused, cls in REFUSALS:
-        lines.append(f"{KIND} refused {refused} {cls}")
+        lines.append(f"{KIND} refused {refused} {cls} {hexed(batches.get(refused, b''))}")
     return lines
 
 
@@ -335,6 +399,17 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     out.append(("an answer on another request id", [good[i].replace("fb01", "fb02", 1) if i == kinds["answer"][0] else good[i] for i in range(len(good))]))
     out.append(("a reply that repeats another sequence number", [good[i].replace("0100000000000000" + "00ca9a3b", "0200000000000000" + "00ca9a3b", 1) if i == kinds["answer"][0] else good[i] for i in range(len(good))]))
     out.append(("an answer with no RESPONSE_FINAL", [good[i][: -len("9a01210d")] if i == kinds["answer"][0] else good[i] for i in range(len(good))]))
+    derived_answer = next(i for i in kinds["answer"] if good[i].split(" ")[2] == DERIVED_NAME)
+    captured_answer = good[kinds["answer"][0]].split(" ")[3]
+    out.append(("the derived request answered with the first capture's reply", [good[i].replace(good[i].split(" ")[3], captured_answer, 1) if i == derived_answer else good[i] for i in range(len(good))]))
+    out.append(("the derived request answered under the first capture's request id", [good[i].replace(f"fb{DERIVED_ID:02x}", "fb01", 1) if i == derived_answer else good[i] for i in range(len(good))]))
+    for index in kinds["refused"][:WIRE_REFUSALS]:
+        fields = good[index].split(" ")
+        out.append((f"the {fields[2]} refusal with no input bytes", [*good[:index], " ".join([*fields[:3], "-"]), *good[index + 1 :]]))
+    query_extension = next(i for i in kinds["refused"] if " default-session-refuses-a-query-extension " in good[i])
+    captured_request = data.RUNS[0][4]
+    out.append(("the query-extension refusal fed the captured request, which the target refuses first", [good[i].rsplit(" ", 1)[0] + " " + captured_request if i == query_extension else good[i] for i in range(len(good))]))
+    out.append(("the query-extension refusal with its bytes dropped", [good[i].rsplit(" ", 1)[0] + " -" if i == query_extension else good[i] for i in range(len(good))]))
     out.append(("the REQUEST's attachment reported as the body", [good[i].replace("attachment=", "attachmentx=", 1) if i == kinds["request"][0] else good[i] for i in range(len(good))]))
     return out
 
@@ -362,9 +437,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 27
+PINNED_CASES = 36
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 75
+PINNED_CONTROLS = 97
 
 
 def item_pins() -> tuple[int, int]:

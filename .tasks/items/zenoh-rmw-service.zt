@@ -29,22 +29,22 @@ item :: s.Item = (h.task "01a253f8-d765-70b1-a02a-0a066fe726e6" "zenoh-rmw-servi
         "A client-role session takes the REQUEST each captured run forwarded, whose target is `AllComplete`, whose timeout is 600000 ms and whose query holds consolidation `None`, a 21-byte body extension and a 33-byte attachment, and reports its id, timeout, body and attachment."
         { "zenoh_rmw_service_check"; };
       h.req "service-answers-with-the-attachment"
-        "The session answers that request with one FRAME at its next sequence number: a RESPONSE whose put carries an attachment that repeats the request's sequence number, then a RESPONSE_FINAL. The attachment is the caller's key for the reply."
+        "The session answers each request with one FRAME at its next sequence number: a RESPONSE whose put carries an attachment that repeats the request's sequence number, then a RESPONSE_FINAL, under the request's own id. Both captured requests are id 1 with sequence number 1, so the exam adds a third row, `service-3-derived`, built from the first capture under id 7 and sequence number 41. That row is derived and not captured, and the transcript names it so. It is what tells a reply that copies the request from one that writes a constant."
         { "zenoh_rmw_service_check"; };
       h.req "service-refuses-what-must-stay-refused"
-        "A session with no client role refuses the service REQUEST, the query extension, consolidation `None` and a put with an attachment, as the decoder does today. A client-role session refuses another target and a short attachment. A reply with no client role, with no request, or beyond the peer's batch is refused by name."
+        "A session with no client role refuses the service REQUEST, the query extension, consolidation `None` and a put with an attachment, as the decoder does today. A client-role session refuses another target and a short attachment. A reply with no client role, with no request, or beyond the peer's batch is refused by name. The six refusals the decoder makes are fed the bytes the exam builds, and the Rust test prints those bytes, so the judge compares the input and not only the label. Each batch breaks only the check it names: the query-extension batch has no target, so the decoder reaches the query body. The two client-role refusals, another target and a short attachment, cannot be reached before this item lands, because the decoder refuses the target for every session today. The first is `unsupported-extension` for the wrong reason, and the second is `unsupported-extension` where the exam expects `malformed-message`. The implementation makes both reachable."
         { "zenoh_rmw_service_check"; };
       h.req "defaults-unchanged"
         "A session and a link built as before decode and encode exactly as before. The queries exam, the stock-peer exam, the client role, the token declaration and the graph client are reproduced unchanged."
         { "zenoh_queries_check"; "zenoh_session_check"; "zenoh_stock_check"; "zenoh_rmw_client_check"; "zenoh_rmw_token_check"; "zenoh_rmw_graph_client_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 75 corrupted records before it judges the real run: 65 mutated transcripts and 10 corrupted captures."
+        "The judge refuses 97 corrupted records before it judges the real run: 87 mutated transcripts and 10 corrupted captures."
         { "zenoh_rmw_service_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_service_check" {
-        h.count "casesObserved" 27;
-        h.count "negativeControlsRefused" 75;
+        h.count "casesObserved" 36;
+        h.count "negativeControlsRefused" 97;
       };
       h.observed "zenoh_queries_check";
       h.observed "zenoh_session_check";

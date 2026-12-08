@@ -164,7 +164,6 @@ import zenoh_rmw_parity_live_exam
 import zenoh_rmw_router
 import zenoh_rmw_router_data
 import zenoh_rmw_router_link_exam
-import zenoh_rmw_service_data
 import zenoh_rmw_service_exam
 import zenoh_rmw_graph_client_exam
 import zenoh_rmw_graph_put_exam
@@ -2646,8 +2645,10 @@ def exam_lines_service(output: str) -> list[str]:
 def run_rmw_service() -> list[str]:
     # The captures reach the Rust test only through this variable, one run to a line: name, INIT_SYN, INIT_ACK, OPEN_ACK and
     # the REQUEST FRAME the router forwarded.
-    rows = "\n".join(" ".join(run) for run in zenoh_rmw_service_data.RUNS)
-    stdout, output = cargo_tests((RMW_SERVICE_FILTER,), {**_os.environ, "ZENOH_RMW_SERVICE_RUNS": rows})
+    # The two captured runs and the derived one, then the batches the six decoder refusals are fed, one to a line: label, class, hex.
+    rows = "\n".join(" ".join(run) for run in zenoh_rmw_service_exam.all_runs())
+    refused = "\n".join(f"{label} {cls} {batch.hex()}" for label, cls, batch in zenoh_rmw_service_exam.refused_batches())
+    stdout, output = cargo_tests((RMW_SERVICE_FILTER,), {**_os.environ, "ZENOH_RMW_SERVICE_RUNS": rows, "ZENOH_RMW_SERVICE_REFUSED": refused})
     passed = tests_passed(output)
     missing = [name for name in RMW_SERVICE_TESTS if name not in passed]
     if missing:
