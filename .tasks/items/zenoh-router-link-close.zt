@@ -1,0 +1,60 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a253e6-b7ae-7219-93de-fac5a419cf15" "zenoh-router-link-close" "zenoh-transport"
+  "A plain listener link writes one CLOSE after it refuses the INIT_SYN of a client"
+  "The item `zenoh-router-link` said a plain listener link refuses the INIT_SYN of a client and writes no byte. That is false. The link queues a CLOSE when the session refuses, and writes it on the next pump. A pump after the refusal wrote `02002300`. The judge pinned `wrote=0` because the test read the stream before the flush.")
+  with {
+    depends = { "01a25072-dc78-71db-95df-20fdbd932efe"; };
+    owns = {
+      "components/lib/src/zenoh_link/router_role_tests.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A change to what a link writes after a session refusal. The link closes after every session refusal, and other exams pin that CLOSE." h.agentDefault;
+      h.nonGoal "The router role, the length prefix and the three feeds. The item `zenoh-router-link` owns them." h.agentDefault;
+      h.nonGoal "Other refusals. These are the INIT_SYN of a router, a refusal after a handshake began, and a link with a full send slot." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-plain-link-writes-one-close-after-it-refuses-a-client"
+        "A listener link with no router role reads the INIT_SYN of a client and refuses it as `unsupported-whatami`. The link is then pumped once more. It has written one CLOSE, `02002300`, and its send slot is empty. The bytes are a 2-byte length prefix, the CLOSE header with the session flag, and the reason 0."
+        { "zenoh_router_link_check"; };
+      h.req "controls-are-refused"
+        "The judge of `zenoh_router_link_check` refuses 68 inputs. 60 corrupt an honest transcript and 8 corrupt the captures it is built from."
+        { "zenoh_router_link_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_router_link_check" {
+        h.count "casesObserved" 20;
+        h.count "negativeControlsRefused" 68;
+      };
+    };
+    decisions = {
+      h.decided "the-close-is-written-bytes"
+        "The judge counts the CLOSE as bytes the link wrote. The refusal line of the transcript ends in `wrote=02002300 queue=0`. The field `queue` is 1 when a batch waits in the send slot and 0 when the slot is empty."
+        "the repository's other link exams already pin a framed CLOSE as written bytes. A judge that read the stream before the flush would pin a state the link leaves one pump later"
+        (h.fromHuman "Pin the CLOSE as written bytes" "Board question, 2026-12-07, answering how to fix the refused-client claim in the router-link exam")
+        { "a-plain-link-writes-one-close-after-it-refuses-a-client"; };
+      h.decided "a-new-item-carries-the-pin"
+        "This item carries the control count and the case count of `zenoh_router_link_check`. The old item keeps its other requirements and pins no count."
+        "the grader set of every slice follows the imports of `check-zenoh-profile0.py`. A terminal item promises `zenoh_router_check`, so the judge of the link grades a promise and changes only from a new item"
+        (h.fromHuman "New item that pins the CLOSE" "Board question, 2026-12-08, answering which route fixes the router-link exam")
+        { "controls-are-refused"; };
+      h.decided "the-judge-reads-its-pins-from-this-item"
+        "`zenoh_router_link_exam.item_pins` reads this item. The judge reads the old item no more."
+        "the old item pinned 65 controls and the judge now pins 68, so a judge that read the old item would refuse itself"
+        h.agentDefault
+        { "controls-are-refused"; };
+      h.decided "the-test-is-read-after-a-second-pump"
+        "The test pumps the link once more after the refusal, and reads the stream and the send slot then."
+        "the CLOSE is queued at the refusal and flushed on the next pump. One pump leaves it in the send slot and the stream empty"
+        h.agentDefault
+        { "a-plain-link-writes-one-close-after-it-refuses-a-client"; };
+      h.decided "an-implementation-pull-request-sets-intent-active"
+        "The planning pull request lands the exam change and the item as `#planned`. The implementation pull request changes the test and sets `intent = #active`."
+        "the exam reads a line that the current test prints another way, so the recipe fails until the test changes"
+        h.agentDefault
+        { "a-plain-link-writes-one-close-after-it-refuses-a-client"; };
+    };
+  };
+
+item

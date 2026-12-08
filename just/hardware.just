@@ -127,7 +127,7 @@ zenoh_router_check:
 # Judges a Profile 0 listener link with the router role. The link wraps the session of `zenoh_router_check` in a byte stream with
 # a 2-byte length prefix. A link that holds the ZID, the cookie, the lease and the initial sequence number of a captured router
 # must write the INIT_ACK and the OPEN_ACK of that router byte for byte behind that prefix. It is fed through a scripted stream
-# whole, one byte at a time, and with both batches at once. A link with no router role refuses a client and writes nothing. The Rust
+# whole, one byte at a time, and with both batches at once. A link with no router role refuses a client and then writes one CLOSE. The Rust
 # test prints one line for each thing it did. The expectation is scripts/lib/zenoh_router_link_exam.py. Nothing here needs a
 # registry or a ROS install. The recipe is in no aggregate. It fails until the router role lands on the link.
 [group('hardware')]
