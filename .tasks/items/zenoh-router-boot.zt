@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a25480-47cb-7492-b2af-8a0ed24afb32" "zenoh-router-bo
   "A seL4 composition boots a Profile 0 link with the router role and a link with the client role, and four samples cross their session"
   "The router role is on the session and on the listener link. Both are judged on the host. A host test joined a router-role link and a client-role link through two in-memory pipes. The session opened, the client declared a subscription, the router published four samples and the client received them. No guest has run the role. A component that holds the router role over the network service's loopback backend has never been built.")
   with {
+    intent = #active;
     owns = {
       "components/applications/zenoh-router-node/**";
       "components/applications/zenoh-router-client/**";
