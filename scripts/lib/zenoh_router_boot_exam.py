@@ -68,8 +68,10 @@ FACTS: tuple[facts.Fact, ...] = (
     ("arm-choice", PLANE, r'"zenoh-router-boot"', 'choices=("zenoh-rmw", "zenoh-router-boot")'),
     ("arm-function", PLANE, r"^def run_zenoh_router_boot_arm\(", "def run_zenoh_router_boot_arm(transcript_path: Path | None) -> None:"),
     ("arm-chains", PLANE, r"^ZENOH_ROUTER_BOOT_CHAINS\b", "ZENOH_ROUTER_BOOT_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = ("),
-    ("arm-router-failure", PLANE, rf"\[{ROUTER}\\\] fail: ", f'    r"\\[{ROUTER}\\] fail: ",'),
-    ("arm-client-failure", PLANE, rf"\[{CLIENT}\\\] fail: ", f'    r"\\[{CLIENT}\\] fail: ",'),
+    ("arm-router-failure", PLANE, r'^\s*rf"\\\[\{zenoh_router_boot_exam\.ROUTER\}\\\] fail: ",$',
+     '    rf"\\[{zenoh_router_boot_exam.ROUTER}\\] fail: ",'),
+    ("arm-client-failure", PLANE, r'^\s*rf"\\\[\{zenoh_router_boot_exam\.CLIENT\}\\\] fail: ",$',
+     '    rf"\\[{zenoh_router_boot_exam.CLIENT}\\] fail: ",'),
     ("recipe", "just/hardware.just", r"^zenoh_router_boot_check:$", "zenoh_router_boot_check:"),
 )
 
