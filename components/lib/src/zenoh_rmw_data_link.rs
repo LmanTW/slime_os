@@ -530,6 +530,7 @@ fn peer_subscribed(payload_bound: usize) -> Rig<Wide> {
             batch: 400,
             key: KEY_BYTES,
             payload: 512,
+            wildcards: false,
         },
     )
     .expect("a frame");

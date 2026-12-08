@@ -109,6 +109,7 @@ impl Params {
                 batch: body,
                 key: limits.key_bytes,
                 payload: usize::try_from(limits.payload_bytes).unwrap_or(usize::MAX),
+                wildcards: false,
             },
             announced: u16::try_from(limits.batch_bytes).unwrap_or(u16::MAX),
             fragments: limits.mode == Mode::Heap,
@@ -2447,16 +2448,19 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         payload_len: usize,
         whole: bool,
     ) -> Result<(), SessionError> {
-        if !(self.client && whole)
-            && self
-                .subs
-                .find_by(|id, held| id & LOCAL == 0 && held == key.as_bytes())
-                .is_none()
-        {
+        if !(self.peer_subscribed(key) || self.client && whole) {
             return Err(SessionError::UndeclaredKey);
         }
         encode::validate_put(key, attachment, payload_len, &self.params.bounds)?;
         Ok(())
+    }
+
+    /// Whether a subscription the peer declared includes `key`: the same key, or an expression with `*` or `**`
+    /// chunks that names it. A session that does not take wildcards holds none, so this is key equality.
+    fn peer_subscribed(&self, key: &str) -> bool {
+        self.subs
+            .find_by(|id, held| id & LOCAL == 0 && super::keyexpr::includes(held, key.as_bytes()))
+            .is_some()
     }
 
     /// Whether a Put of `payload_len` bytes under `key` travels in one FRAME at the next sequence number.

@@ -1313,6 +1313,7 @@ fn widest_sizes(batch: usize, key: &str) -> (usize, usize) {
         batch: batch - 2,
         key: key.len(),
         payload: 0,
+        wildcards: false,
     };
     let mut out = std::vec![0u8; batch];
     let mut declare = FrameEncoder::with_bounds(&mut out, 0xFFFF_FFFF, bounds).expect("frame");
@@ -1700,6 +1701,7 @@ impl<
             batch: peer - 2,
             key: PEER_KEY.len(),
             payload: 0,
+            wildcards: false,
         };
         self.push(&subscriber_frame(bounds, PEER_SN, 1, PEER_KEY));
         self.pump(1);

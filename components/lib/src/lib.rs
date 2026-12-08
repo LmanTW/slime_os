@@ -88,3 +88,5 @@ mod zenoh_subscribers;
 mod zenoh_tokens;
 #[cfg(test)]
 mod zenoh_undeclare;
+#[cfg(test)]
+mod zenoh_wildcard;

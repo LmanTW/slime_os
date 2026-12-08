@@ -30,6 +30,7 @@ mod router_role_tests;
 pub mod encode;
 pub mod fragment;
 pub mod graph;
+pub mod keyexpr;
 pub mod lane;
 pub mod lane_limits;
 pub mod limits;
@@ -134,6 +135,9 @@ pub struct Bounds {
     pub key: usize,
     /// The largest payload of one Put.
     pub payload: usize,
+    /// Whether a peer's subscription may name a set of keys with `*` and `**` chunks. Every other
+    /// wildcard form, and every wildcard outside a subscription, is refused whatever this says.
+    pub wildcards: bool,
 }
 
 impl Bounds {
@@ -142,6 +146,7 @@ impl Bounds {
         batch: MAX_BATCH_BYTES,
         key: MAX_KEY_BYTES,
         payload: MAX_PAYLOAD_BYTES,
+        wildcards: false,
     };
 }
 
@@ -797,6 +802,40 @@ fn key_expression(bytes: &[u8]) -> Result<&str, Refusal> {
     Ok(key)
 }
 
+/// The key expression of a peer's subscription. Without `wildcards` it is a key. With it, a chunk may also be
+/// `*` or `**`, and nothing else with a `*` or a `$` is taken: not a wildcard inside a chunk, not `**`
+/// followed by another wildcard chunk, not a verbatim `@` chunk beside a wildcard.
+fn subscriber_expression(bytes: &[u8], wildcards: bool) -> Result<&str, Refusal> {
+    if !wildcards {
+        return key_expression(bytes);
+    }
+    let expression = core::str::from_utf8(bytes).map_err(|_| Refusal::InvalidKeyexpr)?;
+    if expression.bytes().any(|byte| byte == b'$') {
+        return Err(Refusal::WildcardKeyexpr);
+    }
+    if expression.bytes().any(|byte| byte == b'*') {
+        let mut previous = "";
+        for chunk in expression.split('/') {
+            let wild = chunk == "*" || chunk == "**";
+            if (chunk.contains('*') && !wild)
+                || (previous == "**" && wild)
+                || chunk.starts_with('@')
+            {
+                return Err(Refusal::WildcardKeyexpr);
+            }
+            previous = chunk;
+        }
+    }
+    if expression.bytes().any(|byte| byte == b'?' || byte == b'#')
+        || expression.starts_with('/')
+        || expression.ends_with('/')
+        || expression.contains("//")
+    {
+        return Err(Refusal::InvalidKeyexpr);
+    }
+    Ok(expression)
+}
+
 /// What a wire expression names: a key in full, or the alias a stock peer declared for it.
 enum KeyRef<'a> {
     Full(&'a str),
@@ -811,6 +850,16 @@ fn key_reference<'a>(
     reader: &mut Reader<'a>,
     named: bool,
     bounds: &Bounds,
+) -> Result<KeyRef<'a>, Refusal> {
+    key_reference_with(reader, named, bounds, false)
+}
+
+/// [`key_reference`], taking `*` and `**` chunks when `wildcards` is set. Only a subscription's expression asks.
+fn key_reference_with<'a>(
+    reader: &mut Reader<'a>,
+    named: bool,
+    bounds: &Bounds,
+    wildcards: bool,
 ) -> Result<KeyRef<'a>, Refusal> {
     let scope = reader.leb(p::LEB128_SHORT_BITS)?;
     if !named {
@@ -827,7 +876,7 @@ fn key_reference<'a>(
     if length == 0 {
         return Err(Refusal::InvalidKeyexpr);
     }
-    let key = key_expression(reader.take(length)?)?;
+    let key = subscriber_expression(reader.take(length)?, wildcards)?;
     if scope != 0 {
         return Err(Refusal::InvalidKeyexpr);
     }
@@ -883,7 +932,7 @@ fn declare<'a>(
             }
             let id = reader.leb(p::LEB128_MAX_BITS)?;
             let mapping = Mapping::from_flag(sub & FLAG_BIT6 != 0);
-            match key_reference(reader, sub & FLAG_BIT5 != 0, bounds)? {
+            match key_reference_with(reader, sub & FLAG_BIT5 != 0, bounds, bounds.wildcards)? {
                 KeyRef::Full(key) => Ok(Network::DeclareSubscriber { id, mapping, key }),
                 KeyRef::Alias(alias) => Ok(Network::DeclareSubscriberAlias { id, mapping, alias }),
             }
@@ -924,7 +973,7 @@ fn declare<'a>(
                 return Err(Refusal::InvalidKeyexpr);
             }
             let rest = inner.left();
-            let key = key_expression(inner.take(rest)?)?;
+            let key = subscriber_expression(inner.take(rest)?, bounds.wildcards)?;
             Ok(Network::UndeclareSubscriber {
                 id,
                 mapping: Mapping::from_flag(flags & WIRE_EXPR_FLAG_SENDER != 0),

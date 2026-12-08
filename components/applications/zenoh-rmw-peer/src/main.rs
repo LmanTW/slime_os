@@ -88,6 +88,7 @@ fn params() -> Params {
         batch: FRAMED - STREAM_LENGTH_BYTES,
         key: KEY,
         payload: PAYLOAD,
+        wildcards: false,
     };
     params.announced = FRAMED as u16;
     params.samples = NOTICES / 2;
