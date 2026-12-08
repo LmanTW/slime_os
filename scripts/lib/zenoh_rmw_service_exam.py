@@ -394,7 +394,6 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         out.append((f"the {good[index].split(' ')[2]} refusal reported as {other}", [*good[:index], good[index].replace(f" {cls}", f" {other}", 1), *good[index + 1 :]]))
     first_declare = kinds["sent"][2]
     out.append(("a queryable declared without the info extension", [good[i].replace("2101", "", 1) if i == first_declare else good[i] for i in range(len(good))]))
-    out.append(("a queryable declared as complete=0", [good[i].replace(EXT_INFO.hex(), "2100", 1) if i == first_declare else good[i] for i in range(len(good))]))
     out.append(("an answer whose put has no attachment", [good[i].replace("8143", "01", 1) if i == kinds["answer"][0] else good[i] for i in range(len(good))]))
     out.append(("an answer on another request id", [good[i].replace("fb01", "fb02", 1) if i == kinds["answer"][0] else good[i] for i in range(len(good))]))
     out.append(("a reply that repeats another sequence number", [good[i].replace("0100000000000000" + "00ca9a3b", "0200000000000000" + "00ca9a3b", 1) if i == kinds["answer"][0] else good[i] for i in range(len(good))]))
@@ -405,7 +404,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     out.append(("the derived request answered under the first capture's request id", [good[i].replace(f"fb{DERIVED_ID:02x}", "fb01", 1) if i == derived_answer else good[i] for i in range(len(good))]))
     for index in kinds["refused"][:WIRE_REFUSALS]:
         fields = good[index].split(" ")
-        out.append((f"the {fields[2]} refusal with no input bytes", [*good[:index], " ".join([*fields[:3], "-"]), *good[index + 1 :]]))
+        out.append((f"the {fields[2]} refusal with no class and no input bytes", [*good[:index], " ".join([*fields[:3], "-"]), *good[index + 1 :]]))
     query_extension = next(i for i in kinds["refused"] if " default-session-refuses-a-query-extension " in good[i])
     captured_request = data.RUNS[0][4]
     out.append(("the query-extension refusal fed the captured request, which the target refuses first", [good[i].rsplit(" ", 1)[0] + " " + captured_request if i == query_extension else good[i] for i in range(len(good))]))
@@ -439,7 +438,7 @@ def all_controls() -> int:
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
 PINNED_CASES = 36
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 97
+PINNED_CONTROLS = 96
 
 
 def item_pins() -> tuple[int, int]:

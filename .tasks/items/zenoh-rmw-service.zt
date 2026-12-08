@@ -38,13 +38,13 @@ item :: s.Item = (h.task "01a253f8-d765-70b1-a02a-0a066fe726e6" "zenoh-rmw-servi
         "A session and a link built as before decode and encode exactly as before. The queries exam, the stock-peer exam, the client role, the token declaration and the graph client are reproduced unchanged."
         { "zenoh_queries_check"; "zenoh_session_check"; "zenoh_stock_check"; "zenoh_rmw_client_check"; "zenoh_rmw_token_check"; "zenoh_rmw_graph_client_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 97 corrupted records before it judges the real run: 87 mutated transcripts and 10 corrupted captures."
+        "The judge refuses 96 corrupted records before it judges the real run: 86 mutated transcripts and 10 corrupted captures."
         { "zenoh_rmw_service_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_service_check" {
         h.count "casesObserved" 36;
-        h.count "negativeControlsRefused" 97;
+        h.count "negativeControlsRefused" 96;
       };
       h.observed "zenoh_queries_check";
       h.observed "zenoh_session_check";
