@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a25072-dc78-71db-95df-20fdbd932efe" "zenoh-router-li
   "A Profile 0 listener link takes the router role and writes the handshake of `rmw_zenohd` through a byte stream"
   "A Profile 0 session can take the router role. A session that holds the identity of a captured router writes that router's INIT_ACK and OPEN_ACK byte for byte. No link takes the role. A link wraps a session in a byte stream with a 2-byte length prefix on each batch. It reads any number of bytes at a time, and a pump settles its send slot. Whether the link writes the router's bytes behind that prefix is unobserved.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_link.rs";
       "components/lib/src/zenoh_link/**";

@@ -30,6 +30,10 @@ mod tests;
 mod router_tests;
 
 #[cfg(test)]
+#[path = "zenoh_link/router_role_tests.rs"]
+mod router_role_tests;
+
+#[cfg(test)]
 #[path = "zenoh_link/put_tests.rs"]
 mod put_tests;
 
@@ -304,6 +308,13 @@ impl<
     /// handshake, are `InvalidConfig`.
     pub fn with_client_role(mut self) -> Result<Self, SessionError> {
         self.session = self.session.with_client_role()?;
+        Ok(self)
+    }
+
+    /// The same link with the router role on its session: its INIT_ACK carries `whatami` 0, and it takes the INIT_SYN of a
+    /// peer and of a client. A connector, and a link that has read an INIT_SYN, are `InvalidConfig`.
+    pub fn with_router_role(mut self) -> Result<Self, SessionError> {
+        self.session = self.session.with_router_role()?;
         Ok(self)
     }
 
