@@ -105,6 +105,10 @@ model of the holder roster writes every line of eight scripted scenarios, with e
 service reclaims a holder whose task the root reports dead, expires a holder that has not detached when the wait ends,
 refuses a reclaimed holder every later request, and serves the other holder throughout. Eighteen wrong services are each
 refused. The server half's exam runs beside it.
+`--slice scouting` judges a pure codec for the SCOUT and HELLO datagrams of Zenoh scouting. The exam holds what a stock
+eclipse-zenoh 1.0.0 peer wrote and answered on 224.0.0.224 port 7446, requires the codec to read and write those bytes, and
+requires the refusals the item names by class. The codec opens no socket and joins no group.
+
 `--slice queries` judges a session that carries queries. Profile 0 refused a queryable declaration, a request
 and a response as unsupported-message. The exam replays the eight batches a stock eclipse-zenoh 1.0.0 queryable
 peer sent while it answered one query, and the six a stock peer sent while it asked one, into sessions of ours;
@@ -153,6 +157,8 @@ import zenoh_rmw_data_exam
 import zenoh_rmw_client_exam
 import zenoh_router_exam
 import zenoh_router_link_exam
+import zenoh_scouting_capture
+import zenoh_scouting_exam
 import zenoh_rmw_client_put_exam
 import zenoh_rmw_token_exam
 import zenoh_rmw_entity_exam
@@ -5432,9 +5438,64 @@ def lost_holder_main(controls_only: bool) -> int:
     return 0
 
 
+SCOUTING_FILTER = "zenoh_scouting::tests::"
+# The exam's own Rust test, by name: a filter that matches nothing passes silently.
+SCOUTING_TESTS = tuple(f"zenoh_scouting::tests::{name}" for name in (
+    "the_scouting_exam",
+))
+
+
+def exam_lines_scouting(output: str) -> list[str]:
+    """The `[zenoh-exam] scouting ...` lines of a run, with the marker removed."""
+    return [line for line in exam_lines(output) if line.startswith("scouting ")]
+
+
+def run_scouting() -> list[str]:
+    # The captures reach the Rust test only through this variable, one row to a line: the kind, then its fields.
+    environment = {**_os.environ, "ZENOH_SCOUTING_CAPTURES": zenoh_scouting_capture.rows()}
+    stdout, output = cargo_tests((SCOUTING_FILTER,), environment)
+    passed = tests_passed(output)
+    missing = [name for name in SCOUTING_TESTS if name not in passed]
+    if missing:
+        fail(f"scouting: the exam's tests did not run and pass ({len(missing)} of {len(SCOUTING_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines_scouting(stdout)
+
+
+def scouting_main(controls_only: bool) -> int:
+    sample = "\n".join(f"test {name} ... ok" for name in SCOUTING_TESTS[1:])
+    if all(name in tests_passed(sample) for name in SCOUTING_TESTS):
+        fail("control: a run with a scouting exam test missing was read as complete")
+    exam = zenoh_scouting_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        positive, refusals = exam.judge(exam.good_lines())
+    except exam.ScoutingExamError as error:
+        fail(str(error))
+    if positive + refusals != exam.PINNED_CASES:
+        fail(f"scouting: an honest transcript is {positive + refusals} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"scouting: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"scouting: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"scouting: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 scouting judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = exam.judge(run_scouting())
+    except exam.ScoutingExamError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=scouting cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 scouting check: the codec read and wrote the SCOUT and HELLO bytes of a stock eclipse-zenoh peer, and refused what the item names")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -5545,6 +5606,8 @@ def main() -> int:
         return router_main(arguments.controls_only)
     if arguments.slice == "router-link":
         return router_link_main(arguments.controls_only)
+    if arguments.slice == "scouting":
+        return scouting_main(arguments.controls_only)
     if arguments.slice == "stack-boot":
         return stack_boot_main(arguments.controls_only)
     if arguments.slice == "stack-compositions":
