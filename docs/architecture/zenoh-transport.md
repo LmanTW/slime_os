@@ -1040,16 +1040,18 @@ count, an empty locator, a locator that is not UTF-8, five locators, a locator o
 locator count or length above 32 bits is refused as `over-bound`.
 
 `scripts/lib/zenoh_scouting_exam.py` judges the codec against `scripts/lib/zenoh_scouting_capture.py`. The capture holds what a
-stock eclipse-zenoh 1.0.0 peer put on 224.0.0.224 port 7446. The peer ran in peer mode on `lo`, with multicast scouting on and
-gossip off. It holds 2 SCOUTs and 3 HELLOs, 19 datagrams sent to the peer and the 8 values of `what`. A reference codec in the
+stock eclipse-zenoh 1.0.0 peer put on 224.0.0.224 port 7446. The peer ran on `lo`, with multicast scouting on and gossip off.
+It holds 2 SCOUTs and 3 HELLOs, 19 datagrams sent to the peer and the 8 values of `what`. One SCOUT, `010903`, comes from a
+peer-mode run. The other, `010901`, comes from a client-mode run of the same wheel. Every HELLO and every answer comes from the
+peer-mode run. A reference codec in the
 exam writes each captured message byte for byte. The host test `zenoh_scouting::tests::the_scouting_exam` receives every
 datagram it judges in `ZENOH_SCOUTING_CAPTURES` and prints the bytes with each verdict. The exam judges 78 cases and 29
 refusals, and it refuses 276 corrupted records.
 
 Known limits:
 
-- Every byte comes from one peer, `eclipse-zenoh` 1.0.0 in peer mode, on the loopback of one x86_64 Linux host. No router or
-  client answered a SCOUT, and no peer sent a HELLO unprompted.
+- Every byte comes from one wheel, `eclipse-zenoh` 1.0.0, on the loopback of one x86_64 Linux host. Only one SCOUT is from a
+  client-mode run. No router or client answered a SCOUT, and no peer sent a HELLO unprompted.
 - The captured SCOUTs carry no ZID. The forms that carry one are judged against the reference codec and the stock peer's answer.
 - For the locator count `220901aaffffffffff`, five continuation bytes and no last byte, the codec says `leb128-overflow` and the
   reference says `truncated`. Both refuse it, and no exam row holds it.
