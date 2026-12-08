@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a253e6-b7ae-7219-93de-fac5a419cf15" "zenoh-router-li
   "A plain listener link writes one CLOSE after it refuses the INIT_SYN of a client"
   "The item `zenoh-router-link` said a plain listener link refuses the INIT_SYN of a client and writes no byte. That is false. The link queues a CLOSE when the session refuses, and writes it on the next pump. A pump after the refusal wrote `02002300`. The judge pinned `wrote=0` because the test read the stream before the flush.")
   with {
+    intent = #active;
     depends = { "01a25072-dc78-71db-95df-20fdbd932efe"; };
     owns = {
       "components/lib/src/zenoh_link/router_role_tests.rs";
