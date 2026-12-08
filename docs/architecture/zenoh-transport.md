@@ -1014,10 +1014,58 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
 - **Our query.** `send_request` asks for the latest value on a key or an alias. One request is outstanding each way, and a
   second is refused as `request-limit`. The session reports `ReplyDelivered` for each response and `QueryFinished` for the final
   response. A response or final response nobody asked for is refused.
-- **Stays refused.** A wildcard key, query parameters, a target, a budget, a consolidation other than latest, an
-  error reply, a Delete reply and a fragmented reply. No exam judges a request or response on a best-effort lane of
+- **Stays refused.** For every session with no client role: a wildcard key, query parameters, a target, a budget, a consolidation other than latest, an
+  error reply, a Delete reply and a fragmented reply. A session with the client role reads one request that carries a
+  target, a ROS service call, as the next section says. No exam judges a request or response on a best-effort lane of
   a session with negotiated lanes. That session applies such a frame as it applies a reliable one.
-- **No service.** The plain link ignores query events, and the Zenoh service answers no query.
+- **No service.** The plain link ignores query events, and the Zenoh service answers no query. A session with the client
+  role serves a ROS service call, which carries a target and a consolidation of none (see A ROS service call).
+
+### A ROS service call
+
+A ROS 2 service call over `rmw_zenoh_cpp` is a Zenoh query, and a session with the client role can serve one. A session
+with no client role refuses every form below as it always did, so the stock refusals above hold for it.
+
+| Message | What a client-role session reads or writes |
+| --- | --- |
+| The queryable | `send_declare_queryable` writes the info extension `21 01` after the queryable. A router forwards a request that names every complete queryable only to a queryable that carries it. A session with no client role writes the declaration it wrote before. |
+| The request | A `REQUEST` whose extensions are the network QoS, a mandatory target of `AllComplete`, then the timeout, followed by consolidation `None`, a body extension and a 33-byte attachment. The session reports `QueryReceived` with the timeout. |
+| The answer | `send_service_answer` writes one `FRAME` at the next sequence number: a `RESPONSE` whose put is `0x81` and carries an attachment, then a `RESPONSE_FINAL`, both under the request's own id. |
+
+The attachment of the answer repeats the sequence number of the request's attachment, which is how the caller matches the
+reply to its call. The caller passes the timestamp and the 16-byte GID of the reply and the CDR of the payload, and the
+session parses no message. `peer_call()` returns the request's body and `peer_attachment()` its 33 bytes, while the request
+is being served. The answer finishes the request.
+
+A call is read only when the extension after the network QoS is the target. Any other `REQUEST` is read as it was.
+
+- **Refused by name.** A target other than `AllComplete` is `unsupported-extension`. A query without consolidation `None`, or
+  with no body extension, is `unsupported-message`. An attachment shorter than 33 bytes is `malformed-message`, and a
+  longer one `over-bound`. A body over `MAX_CALL_BODY_BYTES`, 32 bytes, is `over-bound`.
+- **The answer.** A session with no client role gets `invalid-config`. With no request being served it gets
+  `unexpected-message`. An answer that does not fit the peer's batch is `encode`, and it leaves the request and spends no
+  sequence number.
+- **One at a time.** The session serves one request, as the queries above do. A second is `request-limit`.
+- **No event of its own.** A call raises the `QueryReceived` event a stock query raises, so the exams that match `Event`
+  are unchanged. The owner reads the body and the attachment from the session.
+
+`just zenoh_rmw_service_check` judges this. `scripts/lib/zenoh_rmw_service_data.py` holds two runs of `rmw_zenohd` 0.6.10-r1
+with a stock `add_two_ints_client` that called a service a host script declared. The caller printed `Result of
+add_two_ints: 5` in both runs. The router's `INIT_ACK`, `OPEN_ACK` and forwarded `REQUEST` are the captured bytes. The two
+requests are both id 1 with sequence number 1, so the exam adds a third, derived from the first under id 7 and sequence
+number 41, to tell a reply that copies the request from one that writes a constant. The exam judges 27 cases and 9
+refusals, and it refuses 96 corrupted records. The six refusals the decoder makes are fed bytes the exam builds, and the
+test prints them.
+
+What the capture does not show:
+
+- The server in both runs is a host script on `zenoh_wire`, not a ROS node, so no capture shows a ROS server's own
+  declaration or reply.
+- A router forwarded the request only to a queryable declared with `21 01`, and only while the node held a service-server
+  token. Without either, the caller printed `service not available`. The exam pins `21 01` and does not explain its value.
+  The first byte of the 21-byte body is carried and not explained.
+- No link carries a call. `zenoh_link.rs` ignores the query events. A Slime component that calls a ROS service is a later
+  item.
 
 ## Peer tokens
 
