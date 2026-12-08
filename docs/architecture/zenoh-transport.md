@@ -995,7 +995,7 @@ Known limits:
   listener or the link.
 - Both exams run on the host. The link exam feeds the link through a scripted byte stream. No component, composition or QEMU
   boot carries the role.
-- The link test does not feed a length prefix split across two reads, or a batch longer than the receive buffer.
+- The link test does not feed a batch longer than the receive buffer.
 - The `CLOSE` of the plain link is pinned against `zenoh_wire.close` and one run of the link, not against a router capture.
 - `just zenoh_router_check` and `just zenoh_router_link_check` are in no aggregate.
 
