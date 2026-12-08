@@ -27,9 +27,10 @@ use super::limits::{Limits, Mode};
 use super::reassembly::{Progress, Run};
 use super::tables::{IdSet, InsertError, Keys, SlotTable};
 use super::{
-    Bounds, Frame, InterestMode, MAX_BATCH_BYTES, MAX_COOKIE_BYTES, MAX_KEY_BYTES, Mapping,
-    Message, Network, Qos, QueryKey, Refusal, STREAM_LENGTH_BYTES, decode_batch_admitting,
-    decode_batch_client, decode_batch_qos, decode_batch_with, frame_of,
+    Bounds, Frame, InterestMode, MAX_ATTACHMENT_BYTES, MAX_BATCH_BYTES, MAX_CALL_BODY_BYTES,
+    MAX_COOKIE_BYTES, MAX_KEY_BYTES, Mapping, Message, Network, Qos, QueryKey, Refusal,
+    STREAM_LENGTH_BYTES, decode_batch_admitting, decode_batch_client, decode_batch_qos,
+    decode_batch_with, frame_of,
 };
 use slime_proto::zenoh_profile as p;
 
@@ -477,6 +478,10 @@ enum Change {
 struct Queries {
     peer_queryable: Option<u32>,
     peer_request: Option<u32>,
+    /// The attachment of the ROS service request in `peer_request`, which its reply repeats. `None` for a stock request.
+    peer_attachment: Option<[u8; MAX_ATTACHMENT_BYTES]>,
+    /// The CDR body of that request, and its length.
+    peer_call: Option<([u8; MAX_CALL_BODY_BYTES], usize)>,
     own_request: Option<u32>,
     /// The queryable this side declared, and the alias of its key. A received frame never changes them.
     own_queryable: Option<u32>,
@@ -1738,6 +1743,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     mapping,
                     key,
                     timeout_ms,
+                    call,
                 } => {
                     room(used)?;
                     if self.queries.own_queryable.is_none() {
@@ -1752,6 +1758,17 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     }
                     note(journal, used, Change::Queries(self.queries));
                     self.queries.peer_request = Some(id);
+                    self.queries.peer_attachment = call.and_then(|call| {
+                        <[u8; MAX_ATTACHMENT_BYTES]>::try_from(call.attachment).ok()
+                    });
+                    self.queries.peer_call = call.map(|call| {
+                        let mut kept = [0u8; MAX_CALL_BODY_BYTES];
+                        let body = call.body.get(..MAX_CALL_BODY_BYTES).unwrap_or(call.body);
+                        if let Some(slot) = kept.get_mut(..body.len()) {
+                            slot.copy_from_slice(body);
+                        }
+                        (kept, body.len())
+                    });
                     events.push(Event::QueryReceived {
                         request: id,
                         timeout_ms,
@@ -2161,9 +2178,14 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
             .aliases
             .insert(LOCAL | u64::from(alias), key.as_bytes())
             .map_err(|error| table_error(error, SessionError::Decode(Refusal::OverBound)))?;
+        let complete = self.client;
         let sent = self.send_frame(out, |frame| {
             frame.declare_keyexpr(alias, key)?;
-            frame.declare_queryable_alias(id, alias)
+            if complete {
+                frame.declare_queryable_alias_complete(id, alias)
+            } else {
+                frame.declare_queryable_alias(id, alias)
+            }
         });
         match sent {
             Ok(outcome) => {
@@ -2205,6 +2227,18 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
     /// The request the peer asked that this side has not yet finished.
     pub const fn peer_request(&self) -> Option<u32> {
         self.queries.peer_request
+    }
+
+    /// The CDR body of the ROS service request being served, or `None` while the request is a stock query or there is
+    /// none. Only a session with the client role reads a service request.
+    pub fn peer_call(&self) -> Option<&[u8]> {
+        let (body, length) = self.queries.peer_call.as_ref()?;
+        body.get(..*length)
+    }
+
+    /// The 33-byte attachment of that request, which its reply repeats.
+    pub const fn peer_attachment(&self) -> Option<&[u8; MAX_ATTACHMENT_BYTES]> {
+        self.queries.peer_attachment.as_ref()
     }
 
     /// The request this side asked that the peer has not yet finished.
@@ -2249,6 +2283,44 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.send_frame(out, |frame| frame.response(id, key, zid, payload))
     }
 
+    /// Answers the ROS service request being served with one FRAME: a RESPONSE under `key` from the responder `zid`, whose
+    /// put carries `payload` and an attachment, then the RESPONSE_FINAL. The attachment repeats the request's sequence
+    /// number, which is how the caller matches the reply to its call, and carries the `timestamp` and the 16-byte `gid`
+    /// the caller names. Only a session with the client role serves a call. The request is finished by the answer.
+    pub fn send_service_answer<'a>(
+        &mut self,
+        key: &str,
+        zid: &[u8],
+        timestamp: i64,
+        gid: &[u8],
+        payload: &[u8],
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        if !self.client {
+            return Err(SessionError::InvalidConfig);
+        }
+        let id = self
+            .queries
+            .peer_request
+            .ok_or(SessionError::UnexpectedMessage)?;
+        let held = self
+            .queries
+            .peer_attachment
+            .ok_or(SessionError::UnexpectedMessage)?;
+        let word = held
+            .first_chunk::<8>()
+            .ok_or(SessionError::UnexpectedMessage)?;
+        let attachment = encode::attachment(i64::from_le_bytes(*word), timestamp, gid)?;
+        let outcome = self.send_frame(out, |frame| {
+            frame.response_with_attachment(id, key, zid, &attachment, payload)?;
+            frame.response_final(id)
+        })?;
+        self.queries.peer_request = None;
+        self.queries.peer_attachment = None;
+        self.queries.peer_call = None;
+        Ok(outcome)
+    }
+
     /// Writes a FRAME that ends the replies to the request the peer asked.
     pub fn send_response_final<'a>(
         &mut self,
@@ -2260,6 +2332,8 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
             .ok_or(SessionError::UnexpectedMessage)?;
         let outcome = self.send_frame(out, |frame| frame.response_final(id))?;
         self.queries.peer_request = None;
+        self.queries.peer_attachment = None;
+        self.queries.peer_call = None;
         Ok(outcome)
     }
 

@@ -465,6 +465,8 @@ const QOS_DECLARE: u8 = 8;
 const QOS_QUERY: u8 = 0x0D;
 /// The entity id a responder extension names after the zenoh id.
 const RESPONDER_ENTITY: u8 = 2;
+/// The info extension of a queryable declared complete: id 1, a Z64 value of 1.
+const QUERYABLE_COMPLETE: [u8; 2] = [0x21, 0x01];
 /// The `DeclareKeyExpr` sub-message id.
 const ID_D_KEYEXPR: u8 = 0;
 
@@ -507,6 +509,19 @@ fn declare_queryable_alias(
     declare_with_qos(writer, ID_D_QUERYABLE | FLAG_BIT6)?;
     writer.leb(id)?;
     writer.leb(alias)
+}
+
+/// A queryable under the alias `alias`, declared complete: the same declaration and the info extension `21 01` after it.
+/// A router forwards a request whose target is `AllComplete` only to a queryable declared this way.
+fn declare_queryable_alias_complete(
+    writer: &mut Writer<'_>,
+    id: u32,
+    alias: u32,
+) -> Result<(), EncodeError> {
+    declare_with_qos(writer, ID_D_QUERYABLE | FLAG_BIT6 | FLAG_Z)?;
+    writer.leb(id)?;
+    writer.leb(alias)?;
+    writer.put(&QUERYABLE_COMPLETE)
 }
 
 /// The withdrawal of a queryable: its id and the null wire expression upstream writes.
@@ -581,6 +596,44 @@ fn response(
     writer.byte(RESPONDER_ENTITY)?;
     writer.byte(ID_REPLY)?;
     writer.byte(ID_PUT)?;
+    writer.prefixed(payload)
+}
+
+/// A RESPONSE to a ROS service request: the reply of `response`, whose put carries the 33-byte `attachment` as its
+/// extension. The attachment repeats the request's sequence number, which is how the caller matches the reply.
+fn response_with_attachment(
+    writer: &mut Writer<'_>,
+    id: u32,
+    key: &str,
+    zid: &[u8],
+    attachment: &[u8],
+    payload: &[u8],
+    bounds: Bounds,
+) -> Result<(), EncodeError> {
+    let key = check_key(key, bounds.key)?;
+    let zid_code = check_zid(zid)?;
+    if payload.len() > bounds.payload {
+        return Err(EncodeError::PayloadTooLong);
+    }
+    if attachment.len() != MAX_ATTACHMENT_BYTES {
+        return Err(EncodeError::AttachmentLength);
+    }
+    writer.byte(ID_RESPONSE | FLAG_BIT5 | FLAG_BIT6 | FLAG_Z)?;
+    writer.leb(id)?;
+    writer.leb(GLOBAL_SCOPE)?;
+    writer.prefixed(key)?;
+    writer.byte(EXT_QOS_NETWORK | 0x80)?;
+    writer.byte(QOS_QUERY)?;
+    writer.byte(EXT_RESPONDER)?;
+    let length = u32::try_from(zid.len() + 2).map_err(|_| EncodeError::ZidLength)?;
+    writer.leb(length)?;
+    writer.byte(zid_code << 4)?;
+    writer.put(zid)?;
+    writer.byte(RESPONDER_ENTITY)?;
+    writer.byte(ID_REPLY)?;
+    writer.byte(ID_PUT | FLAG_Z)?;
+    writer.byte(EXT_ATTACHMENT)?;
+    writer.prefixed(attachment)?;
     writer.prefixed(payload)
 }
 
@@ -804,6 +857,31 @@ impl<'a> FrameEncoder<'a> {
     ) -> Result<(), EncodeError> {
         let bounds = self.bounds;
         self.message(|writer| response(writer, id, key, zid, payload, bounds))
+    }
+
+    /// A queryable under the alias `alias` this side declared, declared complete.
+    pub fn declare_queryable_alias_complete(
+        &mut self,
+        id: u32,
+        alias: u32,
+    ) -> Result<(), EncodeError> {
+        self.message(|writer| declare_queryable_alias_complete(writer, id, alias))
+    }
+
+    /// A RESPONSE to the request `id` of a ROS service call: one reply carrying `payload` under `key` from the responder
+    /// `zid`, whose put carries the 33-byte `attachment` the request carried.
+    pub fn response_with_attachment(
+        &mut self,
+        id: u32,
+        key: &str,
+        zid: &[u8],
+        attachment: &[u8],
+        payload: &[u8],
+    ) -> Result<(), EncodeError> {
+        let bounds = self.bounds;
+        self.message(|writer| {
+            response_with_attachment(writer, id, key, zid, attachment, payload, bounds)
+        })
     }
 
     /// The end of the replies to the request `id`.
