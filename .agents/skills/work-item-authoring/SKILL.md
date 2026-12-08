@@ -1,6 +1,6 @@
 ---
 name: work-item-authoring
-description: Pre-flight procedure for writing a task/v2 work item and its planning PR — bind every requirement clause to a judge line, prove each acceptance fails today and can pass, make each negative control reach the assertion it names, derive `owns` by probe, supersede the promises the change makes false, keep restated counts equal to the grader, and state the path to `#active`. Use before opening or revising a planning PR, when writing or editing `.tasks/items/*.zt`, when adding an exam for a new item, or when planning a repair item for a landed exam. For the audit of an implementation PR against a landed item, use `spec-review`.
+description: Pre-flight procedure for writing a task/v2 work item and its planning PR — bind every requirement clause to a judge line, prove each acceptance fails today and can pass, make each negative control reach the assertion it names, derive `owns` by probe, supersede the promises the change makes false, keep restated counts equal to the grader, state the path to `#active`, and have a blind reviewer replay the exam before it freezes. Use before opening or revising a planning PR, when writing or editing `.tasks/items/*.zt`, when adding an exam for a new item, or when planning a repair item for a landed exam. For the audit of an implementation PR against a landed item, use `spec-review`.
 ---
 
 # Work-item authoring
@@ -28,7 +28,8 @@ Other texts own the neighboring rules. This skill does not restate them.
 4. Derive `owns` from the draft.
 5. Find the promises and the neighbor targets the change touches.
 6. State the path to `#active`.
-7. Run the pre-flight, then open the PR.
+7. Run the blind review, and answer each finding.
+8. Run the pre-flight, then open the PR.
 
 ## 1. Draft before the exam freezes
 
@@ -43,6 +44,8 @@ Other texts own the neighboring rules. This skill does not restate them.
 - Confirm that no two scenarios of the exam contradict each other, and that
   each pinned refusal is reachable.
 - State in the PR body what the draft did not run.
+- Write a new QEMU checker to the replay contract in section 12. Save the
+  draft's run with `--save`. The blind review in section 11 replays it.
 
 ## 2. Every clause has a judge line
 
@@ -204,6 +207,83 @@ negative control, by
   `knownLimits` records an accepted R4 ratchet regression only, and adding
   one needs a V4 approval (V8).
 
+## 11. Blind review
+
+The author writes the draft, the exam, and the controls. A blind reviewer is
+the first reader of the exam who never saw the draft. It works before the exam
+freezes, so a gap it finds costs one push, not a new item. The
+[decision](../../../docs/decisions/blind-exam-review.md) gives the reasons.
+
+- Run the review after the draft passes the exam and before the planning PR
+  opens.
+- Start a new session in its own worktree at the head of the planning branch.
+  That head holds the item and the exam, and no draft.
+- Copy the saved replay bundle into that worktree under
+  `build/replay/<target>/`.
+- Give the session the brief below and nothing else. Give it no transcript,
+  summary, PR body, clause table, or draft, and no path into the author's
+  worktree.
+- The reviewer changes no tracked file. It returns findings in the form that
+  [`pr-review`](../pr-review/SKILL.md) defines.
+- Answer each finding before the PR opens. The checker gains the line, the
+  statement loses the clause, or a `nonGoals` entry names the clause.
+- If a later push adds or changes an assertion or a requirement, review that
+  assertion or requirement again.
+- Add a "Blind review" section to the PR body. It names the head the reviewer
+  read, each finding, and each answer.
+- Keep the reviewer's runs out of the verification table. A review is not
+  evidence.
+
+The brief:
+
+```text
+Review the exam of work item <slug> before its planning PR opens.
+Read .tasks/items/<slug>.zt, specs/<area>.zt, and these exam files: <recipe file>, <checker>, <scripts/lib modules the checker adds>.
+The replay bundle is build/replay/<target>/.
+Read no transcript, summary or PR body, and no path outside this worktree.
+Do not call a session-transcript tool. Do not look up a session id that the item's provenance names.
+Run `git submodule update --init deps/zutai` once. Run each command under `nix develop -c`.
+Change no tracked file. Put each knockout copy beside the checker in scripts/check/, untracked, because the checker finds ROOT and scripts/lib from its own path. Delete the copies after step 3.
+1. For each requirement, list each clause. Name the checker line that fails when the clause is false.
+2. Run `python3 <checker> --replay build/replay/<target>`. Report the counts it prints.
+3. Disable each assertion in turn in a knockout copy, then replay. Name the controls that are no longer refused.
+4. Name each output that the requirements accept and the checker refuses.
+Return one finding per gap: requirement, clause, file:line, and the input that shows the gap.
+```
+
+A host-only checker boots nothing. For one, the reviewer runs the checker
+directly in steps 2 and 3. A QEMU checker written before section 12 has no
+bundle. For one, the reviewer does steps 1 and 4 only, and the PR body says
+so.
+
+## 12. Replay contract for a new QEMU exam
+
+A checker that boots QEMU and lands after the
+[decision](../../../docs/decisions/blind-exam-review.md) follows this
+contract. A frozen exam keeps its form.
+
+- Split the checker into three parts. The boot part runs QEMU and returns
+  the records. The assertion part reads only the records and the inputs
+  saved with them. The control part mutates the records and calls the
+  assertion part.
+- `--save <dir>` runs the live exam and writes each input the assertion
+  part reads, with an index.
+- `--replay <dir>` builds nothing and boots nothing. It verifies each file
+  against the SHA-256 in the index, then runs the assertion and control
+  parts. It prints the same counts as a live run.
+- A replay writes no observation. Only a live run under `just` writes
+  `build/observations/`. A recipe never passes `--replay`.
+- Save every input the assertion part reads: serial transcripts, traces,
+  captures, disk images, and host-derived inputs such as a device tree dump
+  or a derived manifest.
+- The index is a Zutai contract, `contracts/exam-replay/v1`. The first item
+  whose exam boots QEMU lands its `schema.zt` and
+  `scripts/lib/exam_replay.py` in its planning PR.
+- `exam_replay.py` reads the index through `zutai_cli`, as
+  `scripts/lib/zenoh_capture.py` reads a receipt. It needs no generated
+  binding. A planning PR may add a schema but not a binding, by
+  [decision](../../../docs/decisions/planning-pr-schema-contracts.md).
+
 ## Pre-flight
 
 Run these on the head of the planning PR. Report in the PR body only what was
@@ -221,6 +301,8 @@ run and observed.
 7. Every restated count equals the grader's count.
 8. The PR body holds the clause table, the limits, each decision with its
    provenance, and each planned follow-up PR.
+9. The blind review read this head, or reviewed again each assertion and
+   requirement that a later push changed. The PR body answers each finding.
 
 ## What is not a defect
 

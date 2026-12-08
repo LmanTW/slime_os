@@ -70,6 +70,8 @@ judges on every boundary it claims:
   `docs/decisions/negative-controls-for-product-judges.md`. How an author
   proves that each control reaches the assertion it names is in
   [`work-item-authoring`](../work-item-authoring/SKILL.md), section 4.
+  A new checker that boots QEMU also supports `--save` and `--replay`, by
+  the contract in section 12 of that skill.
 - A gate that runs a subset of an exam (a `--slice`, an `--arm`) still runs
   the pinned corpus judge and the controls that protect what the subset
   relies on; an implementation must not be able to alter a pinned refusal

@@ -47,6 +47,10 @@ readable and link to the decision that replaced them.
 - [Negative controls for product judges](negative-controls-for-product-judges.md)
   — accepted; a negative control is required for every assertion about Slime OS
   itself, and not for assertions about verification or process tooling.
+- [A blind reviewer replays each new exam](blind-exam-review.md) — accepted,
+  replay not yet implemented;
+  a new local session that never saw the draft reviews the exam before its
+  planning PR opens, and replays the draft's run that a new QEMU checker saves.
 - [Planning PRs may fix the Zutai schema a grader binds to](planning-pr-schema-contracts.md)
   — proposed; a new `contracts/<name>/v<N>/schema.zt` is an interface a
   planning pull request may land with its exam, while generators, bindings,
