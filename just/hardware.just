@@ -878,6 +878,18 @@ duo_serial_monitor serial timeout="120":
 duo_gate_control_check:
     python3 scripts/check/check-duo-gate-control.py
 
+# Judges the composition that runs a Profile 0 listener link with the router role and a connector link with the client role, and
+# boots it. The router listens on 127.0.0.1:7447 over the loopback backend of the network service and the client dials it. The
+# judge requires the system spec, the manifest derived from it, the composition inventory row, the test-run record, the two
+# components' role calls and the arm of the network plane checker, and then runs that arm under QEMU. The arm requires each
+# component to open the session, the client to declare a subscription, the router to publish the sequence numbers 1 to 4, the
+# client to receive them and close the session. No byte is compared with a capture, because zenoh_router_link_check does that
+# on the host. The expectation is scripts/lib/zenoh_router_boot_exam.py and the marker chains in
+# scripts/check/check-sel4-io-network-plane.py. The recipe is in no aggregate. It fails until the composition lands.
+[group('hardware')]
+zenoh_router_boot_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice router-boot
+
 # Judges the composition that runs the rmw_zenoh node and its native peer, and boots it. The judge requires the system
 # spec, the manifest derived from it, the composition inventory row, the test-run record and the arm of the network plane
 # checker, and then runs that arm under QEMU. The arm requires each component to publish and receive the sequence numbers
