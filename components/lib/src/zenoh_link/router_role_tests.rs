@@ -276,7 +276,7 @@ fn handshake_with_the_captured_router(runs: &[Run]) {
     }
 }
 
-/// A link with no router role refuses the INIT_SYN of a client, and writes nothing after it.
+/// A link with no router role refuses the INIT_SYN of a client, and then writes one CLOSE.
 fn a_plain_link_refuses_a_client(runs: &[Run]) {
     let (name, syn, ack, open_ack) = &runs[0];
     let (zid, cookie) = router_identity(ack);
@@ -292,11 +292,20 @@ fn a_plain_link_refuses_a_client(runs: &[Run]) {
         Error::Session(error) => error.class(),
         other => panic!("{name}: refused as {other:?}"),
     };
+    // The session refusal ends the link. The link queues a CLOSE and writes it on the next pump.
+    assert!(rig.link.send_pending(), "{name}: the CLOSE is not queued");
+    let handle = rig.link.handle();
+    let _ = rig.link.pump(handle, 0);
+    let wrote = rig.taken();
     assert!(
-        rig.taken().is_empty(),
-        "{name}: a plain link wrote after it refused"
+        !rig.link.send_pending(),
+        "{name}: the CLOSE is still queued"
     );
-    line(&std::format!("refused plain-link client {class} wrote=0"));
+    line(&std::format!(
+        "refused plain-link client {class} wrote={} queue={}",
+        hex(&wrote),
+        u8::from(rig.link.send_pending())
+    ));
 }
 
 /// The router role is refused on a connector link.
