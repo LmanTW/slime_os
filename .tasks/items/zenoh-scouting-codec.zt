@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a25434-6b73-771e-ad2f-574c163c6e6a" "zenoh-scouting-
   "A pure codec reads and writes the SCOUT and HELLO datagrams of Zenoh scouting"
   "Profile 0 has no scouting message. A Slime OS node cannot read a SCOUT, cannot say who it is in a HELLO, and cannot read the HELLO of another node. The roadmap and the docs refuse scouting by design, and no capture of it is on main. A stock eclipse-zenoh 1.0.0 peer in peer mode, with multicast scouting on and gossip off, wrote a SCOUT of 3 bytes and answered 8 of 11 SCOUTs sent to 224.0.0.224 port 7446 with a HELLO of 40 or 60 bytes. This item holds those bytes and judges a codec against them. The codec does no I/O: no socket, no group, no clock and no session.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_scouting.rs";
       "components/lib/src/zenoh_scouting/**";
