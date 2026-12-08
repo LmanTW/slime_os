@@ -67,6 +67,7 @@ pub mod zenoh_rmw_graph;
 pub mod zenoh_rmw_link;
 #[cfg(test)]
 mod zenoh_rmw_service;
+pub mod zenoh_scouting;
 #[cfg(test)]
 mod zenoh_send_window;
 pub mod zenoh_serial;
