@@ -1040,7 +1040,8 @@ is being served. The answer finishes the request.
 A call is read only when the extension after the network QoS is the target. Any other `REQUEST` is read as it was.
 
 - **Refused by name.** A target other than `AllComplete` is `unsupported-extension`. A query without consolidation `None`, or
-  with no body extension, is `unsupported-message`. An attachment shorter than 33 bytes is `malformed-message`, and a
+  with no extension at all, is `unsupported-message`. A query whose extensions are not the body and then the attachment
+  is `unsupported-extension`. An attachment shorter than 33 bytes is `malformed-message`, and a
   longer one `over-bound`. A body over `MAX_CALL_BODY_BYTES`, 32 bytes, is `over-bound`.
 - **The answer.** A session with no client role gets `invalid-config`. With no request being served it gets
   `unexpected-message`. An answer that does not fit the peer's batch is `encode`, and it leaves the request and spends no
