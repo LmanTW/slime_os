@@ -1,0 +1,88 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a253f8-d765-70b1-a02a-0a066fe726e6" "zenoh-rmw-service" "zenoh-transport"
+  "A client-role Profile 0 session serves a ROS service call that a router forwards"
+  "A ROS 2 service call over `rmw_zenoh_cpp` is a Zenoh query, and the plain Profile 0 session cannot serve one. A host probe with a stock `add_two_ints_client` and `rmw_zenohd` 0.6.10-r1 showed three things the session lacks. The caller sends a mandatory target of `AllComplete`, a query body extension and a 33-byte attachment, and the decoder refuses each of them. A router forwards that request only to a queryable declared with the info extension `21 01` and to a node that holds a service-server token, and `send_declare_queryable` writes no such extension. The server answers with a put that carries the caller's attachment, and `send_response` writes a put with none. Two probes through `rmw_zenohd` completed the call, and the caller printed `Result of add_two_ints: 5` in both. This item gives a session with the client role those three forms, and judges it against the router's own bytes. The decision record zenoh-ros-services.md chose the server direction first.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_profile0/**";
+      "components/lib/src/zenoh_rmw_service*";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "The client direction: a Slime component that calls a ROS service. It writes a REQUEST and reads a RESPONSE, and it needs the service-client token and a way to number its calls. A later item carries it." h.agentDefault;
+      h.nonGoal "The graph session and the graph link. They read no query message, and a second query path would repeat the first." h.agentDefault;
+      h.nonGoal "A session with no client role. It refuses every form this item admits, as it does today, and the queries exam keeps its 15 refusals." h.agentDefault;
+      h.nonGoal "The meaning of the first byte of the query body, the type hash, and the CDR of a request or a reply. The session carries bytes and parses no message, and the test passes the reply's CDR in." h.agentDefault;
+      h.nonGoal "A component, a composition, a system spec or a QEMU gate that serves a service, and a live ROS run. This item judges the session on the host over the captured bytes." h.agentDefault;
+      h.nonGoal "More than one request in flight, a request that times out, an error reply and a cancelled call. The session holds one request at a time, as the queries item does." h.agentDefault;
+      h.nonGoal "A field on `Params` or on `Config`." h.agentDefault;
+    };
+    requirements = {
+      h.req "service-declares-the-queryable-complete"
+        "A client-role session that declares its queryable writes the info extension `21 01` after the queryable and its sender mapping. A session with no client role writes the declaration it writes today."
+        { "zenoh_rmw_service_check"; };
+      h.req "service-takes-the-request"
+        "A client-role session takes the REQUEST each captured run forwarded, whose target is `AllComplete`, whose timeout is 600000 ms and whose query holds consolidation `None`, a 21-byte body extension and a 33-byte attachment, and reports its id, timeout, body and attachment."
+        { "zenoh_rmw_service_check"; };
+      h.req "service-answers-with-the-attachment"
+        "The session answers that request with one FRAME at its next sequence number: a RESPONSE whose put carries an attachment that repeats the request's sequence number, then a RESPONSE_FINAL. The attachment is the caller's key for the reply."
+        { "zenoh_rmw_service_check"; };
+      h.req "service-refuses-what-must-stay-refused"
+        "A session with no client role refuses the service REQUEST, the query extension, consolidation `None` and a put with an attachment, as the decoder does today. A client-role session refuses another target and a short attachment. A reply with no client role, with no request, or beyond the peer's batch is refused by name."
+        { "zenoh_rmw_service_check"; };
+      h.req "defaults-unchanged"
+        "A session and a link built as before decode and encode exactly as before. The queries exam, the stock-peer exam, the client role, the token declaration and the graph client are reproduced unchanged."
+        { "zenoh_queries_check"; "zenoh_session_check"; "zenoh_stock_check"; "zenoh_rmw_client_check"; "zenoh_rmw_token_check"; "zenoh_rmw_graph_client_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 75 corrupted records before it judges the real run: 65 mutated transcripts and 10 corrupted captures."
+        { "zenoh_rmw_service_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_service_check" {
+        h.count "casesObserved" 27;
+        h.count "negativeControlsRefused" 75;
+      };
+      h.observed "zenoh_queries_check";
+      h.observed "zenoh_session_check";
+      h.observed "zenoh_stock_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_token_check";
+      h.observed "zenoh_rmw_graph_client_check";
+    };
+    decisions = {
+      h.decided "behind-the-client-role"
+        "The forms are admitted only by a session with the client role, through the flag the decoder already carries for the client."
+        "the queries exam pins the stock refusals and zenoh-queryables binds them, so admitting these forms for every session would retire requirements that item holds"
+        h.agentDefault
+        { "service-refuses-what-must-stay-refused"; };
+      h.decided "the-three-refusals-get-cases"
+        "This item's exam judges the query extension, consolidation `None` and the put with an attachment as refusals of a session with no client role."
+        "the queries exam pins only the target, and the decision record promised that the first services item adds a case for each of the others before it relies on that"
+        h.agentDefault
+        { "service-refuses-what-must-stay-refused"; };
+      h.decided "the-info-extension-is-observed-not-explained"
+        "The session writes `21 01` after the queryable and the exam pins it, without a claim about what the value means."
+        "the capture shows the router forwarding with it and not without it, and shows nothing about the value"
+        h.agentDefault
+        { "service-declares-the-queryable-complete"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the capture, the host exam and this item land in a planning pull request, and the implementation pull request changes only the paths in owns"
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "service-takes-the-request"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_rmw_service_check"
+        "The server in both captured runs is a host script on `zenoh_wire`, not a ROS node, so no capture shows a ROS server's own declaration or reply. The caller is the stock `add_two_ints_client` and the router is `rmw_zenohd` 0.6.10-r1, on one host. The first byte of the 21-byte body is carried and not explained."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_service_check"
+        "The exam judges the session. It runs no link, and no live ROS run is checked in."
+        h.agentDefault;
+    };
+  };
+
+item

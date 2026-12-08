@@ -153,6 +153,17 @@ zenoh_rmw_router_link_check:
 zenoh_rmw_graph_client_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-graph-client
 
+# Judges a Profile 0 session with the client role that serves a ROS service. A ROS service call is a Zenoh query: the caller
+# sends a REQUEST with a mandatory target, a timeout, a query body and a 33-byte attachment, and the server answers with a
+# RESPONSE whose put carries that attachment. The Rust test drives the session with two runs of rmw_zenohd that
+# scripts/lib/zenoh_rmw_service_data.py captures while a stock add_two_ints_client called a service a host script declared.
+# The session declares the queryable with the info extension a router needs, takes the REQUEST and answers it. A session with
+# no client role still refuses the request. The expectation is scripts/lib/zenoh_rmw_service_exam.py. Nothing here needs a
+# registry or a ROS install. The recipe fails until the session serves the call.
+[group('hardware')]
+zenoh_rmw_service_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-service
+
 # Judges the Put path of a Profile 0 link with the client role. A router declares no subscription to a client, and a link
 # with no role refuses a Put on a key its peer did not declare. A link with the role writes a Put on a valid key with no
 # such declaration. The Rust tests drive the link through the handshakes of two runs of rmw_zenohd, captured by
