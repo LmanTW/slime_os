@@ -30,7 +30,7 @@ item :: s.Item = (h.task "01a253e6-b7ae-7219-93de-fac5a419cf15" "zenoh-router-li
     };
     decisions = {
       h.decided "the-close-is-written-bytes"
-        "The judge counts the CLOSE as bytes the link wrote. The refusal line of the transcript ends in `wrote=02002300`."
+        "The judge counts the CLOSE as bytes the link wrote. The refusal line of the transcript ends in `wrote=02002300 queue=0`. The field `queue` is 1 when a batch waits in the send slot and 0 when the slot is empty."
         "the repository's other link exams already pin a framed CLOSE as written bytes. A judge that read the stream before the flush would pin a state the link leaves one pump later"
         (h.fromHuman "Pin the CLOSE as written bytes" "Board question, 2026-12-07, answering how to fix the refused-client claim in the router-link exam")
         { "a-plain-link-writes-one-close-after-it-refuses-a-client"; };

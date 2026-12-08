@@ -18,7 +18,7 @@ holds four kinds of line.
   at a time, and both batches at once. Each written batch equals the router's batch behind its 2-byte length prefix, byte for
   byte. The link is open after each feed.
 * the refusal of a link with no router role. It refuses the INIT_SYN of a client as `unsupported-whatami`. It then writes one CLOSE.
-  The link queues the CLOSE when the session refuses, and writes it on the next pump. The judge reads the bytes after that pump;
+  The link queues the CLOSE when the session refuses, and writes it on the next pump. The judge reads the bytes and the send slot after that pump;
 * the refusal of the role on a connector link as `invalid-config`.
 
 The router wrote the INIT_ACK and the OPEN_ACK. The OPEN_SYN is what this side wrote, so it is not a fixture of the router. The
@@ -98,7 +98,7 @@ def good_lines() -> list[str]:
             else:
                 lines.append(f"linkrouter wrote {name} {mode} {hexed(framed(bytes.fromhex(open_ack)))}")
             lines.append(f"linkrouter opened {name} {mode} state=open")
-    lines.append(f"linkrouter refused plain-link {PLAIN_REFUSAL[0]} {PLAIN_REFUSAL[1]} wrote={hexed(framed(CLOSE_AFTER_REFUSAL))}")
+    lines.append(f"linkrouter refused plain-link {PLAIN_REFUSAL[0]} {PLAIN_REFUSAL[1]} wrote={hexed(framed(CLOSE_AFTER_REFUSAL))} queue=0")
     lines.append(f"linkrouter refused role {ROLE_REFUSAL[0]} {ROLE_REFUSAL[1]}")
     return lines
 
@@ -185,7 +185,8 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a bytewise link left in another state", replaced(kinds["opened"][1], "state=open", "state=await-open-ack")),
         ("a plain link refused for another class", replaced(kinds["refused"][0], "unsupported-whatami", "invalid-config")),
         ("a connector refused for another class", replaced(kinds["refused"][1], "invalid-config", "unsupported-whatami")),
-        ("a plain link that wrote no CLOSE", replaced(kinds["refused"][0], "wrote=" + hexed(framed(CLOSE_AFTER_REFUSAL)), "wrote=-")),
+        ("a plain link that left a batch in its send slot", replaced(kinds["refused"][0], "queue=0", "queue=1")),
+        ("a plain link that wrote no CLOSE", replaced(kinds["refused"][0], "wrote=" + hexed(framed(CLOSE_AFTER_REFUSAL)) + " queue=0", "wrote=- queue=0")),
         ("a plain link that wrote its CLOSE without the length prefix", replaced(kinds["refused"][0], hexed(framed(CLOSE_AFTER_REFUSAL)), hexed(CLOSE_AFTER_REFUSAL))),
         ("a plain link that wrote a CLOSE without the session flag", replaced(kinds["refused"][0], hexed(framed(CLOSE_AFTER_REFUSAL)), hexed(framed(zenoh_wire.close(0, False))))),
         ("a capture the test was not given", replaced(kinds["fed"][0], router.RUNS[0][2], router.RUNS[1][2])),
@@ -194,8 +195,12 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     ]
     for index, line in enumerate(good):
         out.append((f"line {index} missing ({line[:44]})", [*good[:index], *good[index + 1 :]]))
+    # The last field of the plain-link refusal line is the send slot, and a named control moves it.
+    named = {kinds["refused"][0]}
     for kind in ("fed", "wrote", "refused"):
         for index in kinds[kind]:
+            if index in named:
+                continue
             fields = good[index].split(" ")
             last = fields[-1]
             changed = last[:-1] + ("0" if last[-1] != "0" else "1")
