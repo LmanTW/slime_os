@@ -35,7 +35,7 @@ item :: s.Item = (h.task "01a25480-47cb-7492-b2af-8a0ed24afb32" "zenoh-router-bo
         "The source of `zenoh-router-node` calls `with_router_role`, and the source of `zenoh-router-client` calls `with_client_role`. Each component prints its role, `role router` or `role client`, before any other line."
         { "zenoh_router_boot_check"; };
       h.req "the-roles-open-one-session"
-        "Each component prints `session open` once. The router prints `peer subscribed` after it. The client prints `subscription declared` after its `session open`. A client-role session opens only when the other side answers as a router."
+        "Each component prints `session open` once. The router prints `peer subscribed` after it. The client prints `subscription declared` after its `session open`."
         { "zenoh_router_boot_check"; };
       h.req "four-samples-cross-the-session"
         "The router prints `published sequence=` for 1 to 4 once each in order, each after `peer subscribed`. The client prints `received sequence=` for 1 to 4 once each in order, each after its `subscription declared`."
@@ -69,7 +69,7 @@ item :: s.Item = (h.task "01a25480-47cb-7492-b2af-8a0ed24afb32" "zenoh-router-bo
         { "the-client-closes-the-session"; };
       h.decided "the-boot-shows-the-roles-and-no-byte"
         "The judge pins the lines of the components. It compares no byte with a capture."
-        "the host exam `zenoh_router_link_check` compares the handshake bytes. A guest transcript cannot hold more than what each component prints"
+        "the host exam `zenoh_router_link_check` compares the handshake bytes. A guest transcript cannot hold more than what each component prints. The host exams judge that a client-role session opens only against a router. No line of this judge does"
         h.agentDefault
         { "the-roles-open-one-session"; };
       h.decided "no-boot-layout-row"

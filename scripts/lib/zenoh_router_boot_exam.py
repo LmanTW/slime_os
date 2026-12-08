@@ -5,7 +5,7 @@ plain listener link with the router role. The client holds a plain connector lin
 one line for each thing it did. This module judges those lines and nothing else.
 
 Each component prints its role before any other line. The roles are `router` and `client`. Each component reports its session
-open. A client-role session opens only when the other side answered as a router.
+open.
 
 The client declares its subscription after its session is open. The router reports the declaration it received, and it
 publishes only after that report. The router publishes the sequence numbers 1 to 4 once each, in order. The client is
@@ -35,7 +35,8 @@ from harness import ROOT
 ROUTER = "zenoh-router-node"
 CLIENT = "zenoh-router-client"
 COMPONENTS = (ROUTER, CLIENT)
-SYSTEM = "sel4-zenoh-router"
+CLOSURE = "sel4-zenoh-router"
+SYSTEM = CLOSURE
 GENERATION = 180
 SAMPLES = 4
 
