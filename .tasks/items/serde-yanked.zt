@@ -5,7 +5,7 @@ item :: s.Item = (h.bug "01a267e9-a6ba-70d8-a7cd-aa85ccf22ed7" "serde-yanked" "q
   "Cargo.lock resolves serde 1.0.229, which is yanked, so cargo-deny refuses the graph"
   "The serde maintainers yanked serde, serde_core and serde_derive 1.0.229. The root Cargo.lock resolves all three at 1.0.229 through sel4-config-types, a build dependency from deps/rust-sel4. cargo-deny reports each yanked crate as an advisory error. Since 2026-12-09 the CI job cargo-deny and machete fails on every pull request, including #1422, #1428 and #1429. serde 1.0.230 is published and is not yanked.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "Cargo.lock";
     };
