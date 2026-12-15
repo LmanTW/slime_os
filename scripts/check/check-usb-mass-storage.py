@@ -25,6 +25,10 @@ Every assertion has negative controls: corrupted manifests and, per boot,
 corrupted transcripts, traces and captures. A control the judge accepts fails
 the check.
 
+`--block` and `--block-fault` judge the `sel4-usb-storage` composition, in
+which the driver serves the stick to `data-volume-probe` as a read-only block
+ring. Their sections below state what each boot proves.
+
 The checker names the closure through `MASS_STORAGE_CLOSURE`, not a top-level
 `CLOSURE` constant: a `CLOSURE` constant joins the devloop closure digest,
 which resolves the closure on every bound target.
@@ -1673,6 +1677,313 @@ def block_boot_controls(arm: Arm, boot: Boot, host: PcieHost, budget: BlockBudge
     return run_controls(mutations)
 
 
+# --------------------------------------------------------------------------- the fault arm
+#
+# `--block-fault` boots the `sel4-usb-storage` image once, at high speed, with the committed frame-store
+# fixture on the stick. QEMU's `blkdebug` driver fails every read of block FAULT_SECTOR with EIO, and the
+# drive reports the error to the guest. scsi-disk then completes the READ(10) that covers the block with
+# CHECK CONDITION, and usb-storage ends its data stage and answers with a failed status wrapper. The judge
+# reads the serial transcript, QEMU's trace and the disk: the driver serves reads, the read of the failing
+# block is the last command the device receives, the controller stops once after that command's status
+# wrapper, and the root ends the graph on the driver's exit status 1.
+
+FAULT_TARGET = "usb_storage_fault_check"
+# The block whose reads fail. The probe reads blocks 0, 1 and the last block before it reads from block 2.
+FAULT_SECTOR = 2
+FAULT_TRACE_EVENTS: tuple[str, ...] = (*BLOCK_TRACE_EVENTS, "usb_msd_send_status")
+DRIVER_FAIL = re.compile(rf"^\[{DRIVER}\] fail: (?P<reason>.+)$", re.M)
+COMPONENT_EXIT = re.compile(r"^SLIME_GRAPH component exit task=(?P<task>\d+) status=(?P<status>-?\d+)$", re.M)
+FAULT_END = re.compile(rf"^SLIME_ROOT FATAL SLIME_GRAPH FAIL required instance {DRIVER} exit status=1$", re.M)
+# The fault boot ends on the root's fatal line. These markers refuse it anywhere; before that line, the
+# root's own failure markers refuse it too.
+FAULT_FAILURES: tuple[str, ...] = (r"SLIME_GRAPH component fault", r"Caught cap fault", r"Caught vm fault", r"panicked at ", r"SLIME_IO FAIL")
+FAULT_TERMINAL = re.compile(r"^SLIME_ROOT FATAL|" + HEALTHY.pattern + "|" + "|".join(FAULT_FAILURES[1:]), re.M)
+ROOT_FAILURE = re.compile(r"SLIME_ROOT FATAL|SLIME_GRAPH FAIL")
+MSD_STATUS = re.compile(r"^status (?P<status>\d+), tag 0x(?P<tag>[0-9a-f]+), len (?P<length>\d+)$")
+
+
+def fault_arm() -> tuple[Arm, Volume]:
+    """The fault boot: the high-speed block boot's stick and fixture volume."""
+    arm, volume = block_arms()[1]
+    if volume.label != "fixture" or arm.speed == 4:
+        fail("the fault boot is not the high-speed fixture boot")
+    if len(volume.disk) // BLOCK_BYTES <= FAULT_SECTOR:
+        fail("the fixture volume does not reach the failing block")
+    return replace(arm, name="fault-high-speed"), volume
+
+
+def judge_fault_boot(arm: Arm, boot: Boot, host: PcieHost, budget: BlockBudget, volume: Volume) -> int:
+    tally = Tally()
+    transcript = boot.transcript
+    for marker in FAULT_FAILURES:
+        found = re.search(marker, transcript)
+        tally.require(found is None, f"failure marker in serial transcript: {found.group(0) if found else ''!r}")
+    end = single(FAULT_END, transcript, "the root's end of the graph")
+    guest = transcript[: end.start()]
+    tally.require(not ROOT_FAILURE.search(guest), "the root reports a failure before the driver's exit ends the graph")
+    tally.require(boot.disk == volume.disk, f"the {arm.name} disk is not the exam's image of the {volume.label} store")
+
+    # ----------------------------------------------------------------- the driver's lines
+    device, configured = judge_descriptor_stage(arm, guest, host, tally)
+    capacity = judge_storage_stage(arm, guest, device, configured, tally)
+    authority = single(AUTHORITY, guest, "ring authority")
+    tally.require(
+        (int(authority.group("rings")), authority.group("rights")) == (1, "read"),
+        f"the driver reports {authority.group(0)!r}, the generation declares one read-only ring",
+    )
+    ready = single(READY, guest, "block ready", capacity.end())
+    tally.require(authority.end() <= ready.start(), "the driver announces the ring before it reads the ring's authority")
+    tally.require(int(ready.group("capacity")) == arm.blocks, f"the driver announces {ready.group('capacity')} blocks, the {volume.label} disk holds {arm.blocks}")
+    tally.require(
+        (int(ready.group("device")), int(ready.group("ring"))) == (budget.device, 0),
+        f"the driver serves device {ready.group('device')} ring {ready.group('ring')}, the authority row names device {budget.device} ring 0",
+    )
+    failed = single(DRIVER_FAIL, guest, "driver failure")
+    tally.require(failed.start() > ready.end(), "the driver fails before it announces the ring")
+    tally.require(not SERVED.search(guest) and not COMPLETE.search(guest), "the driver reports a served count or its completion after a failed read")
+    staged = single(STAGED, guest, "driver staged")
+    exits = [match for match in COMPONENT_EXIT.finditer(guest) if match.group("task") == staged.group("task")]
+    tally.require([match.group("status") for match in exits] == ["1"], f"the driver's task exits {[match.group(0) for match in exits]}, not once with status 1")
+    tally.require(failed.end() < exits[0].start(), "the driver's exit precedes its failure line")
+
+    # ----------------------------------------------------------------- the controller's and the device's trace
+    run = judge_controller_trace(arm, parse_trace(boot.trace, FAULT_TRACE_EVENTS), device, tally)
+    named = run.named
+    prelude = arm.commands()[:PRELUDE]
+    submits = named("usb_msd_cmd_submit")
+    parsed = [arguments_of(MSD_SUBMIT, event) for event in submits]
+    tally.require(len(parsed) >= PRELUDE + 2, f"the device received {len(parsed)} commands, not a served read before the failed one")
+    tally.require(
+        [(int(m.group("tag"), 16), int(m.group("cblen")), int(m.group("length"))) for m in parsed[:PRELUDE]]
+        == [(number, len(command.block), command.length) for number, command in enumerate(prelude, start=1)],
+        f"the device received commands {[e.arguments for e in submits[:PRELUDE]]} before the first read",
+    )
+    tally.require(run.configure < submits[0].index, "a command reached the device before Configure Endpoint")
+    for number, match in enumerate(parsed[PRELUDE:], start=PRELUDE + 1):
+        length = int(match.group("length"))
+        tally.require(
+            (int(match.group("tag"), 16), int(match.group("flags"), 16), int(match.group("cblen"))) == (number, 0x80, 10)
+            and length % BLOCK_BYTES == 0
+            and BLOCK_BYTES <= length <= MAX_SECTORS * BLOCK_BYTES,
+            f"the device received {submits[number - 1].arguments!r} as served command {number}",
+        )
+    last = len(parsed)
+    statuses = [SCSI_CHECK_CONDITION if command.status else 0 for command in prelude] + [0] * (last - PRELUDE - 1) + [SCSI_CHECK_CONDITION]
+    completes = [arguments_of(MSD_COMPLETE, event) for event in named("usb_msd_cmd_complete")]
+    tally.require(
+        [(int(m.group("tag"), 16), int(m.group("status"))) for m in completes] == list(enumerate(statuses, start=1)),
+        f"the device completed commands {[e.arguments for e in named('usb_msd_cmd_complete')]}, not the last served one alone with CHECK CONDITION",
+    )
+    wrappers = named("usb_msd_send_status")
+    sent = [arguments_of(MSD_STATUS, event) for event in wrappers]
+    tally.require(
+        [(int(m.group("tag"), 16), int(m.group("status")), int(m.group("length"))) for m in sent]
+        == [(number, int(status != 0), CSW_BYTES) for number, status in enumerate(statuses, start=1)],
+        f"the device sent status wrappers {[e.arguments for e in wrappers]}, not a failed wrapper for the last served command alone",
+    )
+    tally.require(run.run < wrappers[0].index and wrappers[-1].index < run.stop, "the controller does not stop after the failed command's status wrapper")
+    completed = named("usb_msd_cmd_complete")
+    reads = named("scsi_disk_dma_command_READ")
+    tally.require(len(reads) == last - PRELUDE, f"the disk read {len(reads)} times for {last - PRELUDE} served commands")
+    covering = []
+    for number, read in enumerate(reads, start=PRELUDE + 1):
+        tally.require(
+            submits[number - 1].index < read.index < completed[number - 1].index,
+            f"disk read {read.arguments!r} is not inside served command {number}",
+        )
+        match = arguments_of(DISK_READ, read)
+        sector, count = int(match.group("sector")), int(match.group("count"))
+        tally.require(count * BLOCK_BYTES == int(parsed[number - 1].group("length")), f"disk read {read.arguments!r} differs from served command {number} in length")
+        covering.append(sector <= FAULT_SECTOR < sector + count)
+    tally.require(covering == [False] * (last - PRELUDE - 1) + [True], f"the disk reads that cover block {FAULT_SECTOR} are {covering}, not the last served command's alone")
+    tally.require(not named("scsi_disk_dma_command_WRITE"), "the disk was written")
+    judge_interrupt_line(run, device.route, tally)
+    return tally.cases
+
+
+def first_served_fails(trace: str) -> str:
+    """The honest fault trace with every served command before the failed one removed and the failed one renumbered."""
+    lines = trace.splitlines(keepends=True)
+    tags = [int(m.group(1), 16) for m in re.finditer(r"^usb_msd_cmd_submit lun 0, tag 0x([0-9a-f]+),", trace, re.M)]
+    failed, first = tags[-1], PRELUDE + 1
+    if failed <= first:
+        fail("control builder: the failed command is the first served command")
+    kept, inside = [], False
+    for line in lines:
+        tag = re.match(r"^usb_msd_(?:cmd_submit lun 0,|cmd_complete status \d+,|send_status status \d+,) tag 0x([0-9a-f]+)", line)
+        if tag is not None and first <= int(tag.group(1), 16) < failed:
+            inside = line.startswith("usb_msd_cmd_submit")
+            continue
+        if inside and line.startswith("scsi_disk_dma_command_READ"):
+            continue
+        kept.append(line)
+    return re.sub(rf"\btag 0x{failed:x}\b", f"tag 0x{first:x}", "".join(kept))
+
+
+def fault_boot_controls(arm: Arm, boot: Boot, host: PcieHost, budget: BlockBudget, volume: Volume) -> int:
+    transcript, trace = boot.transcript, boot.trace
+    seen: set[tuple[str, str, bytes]] = {(transcript, trace, boot.disk)}
+    mutations: list[tuple[str, Callable[[], object]]] = []
+
+    def judged(label: str, mutated: Boot) -> None:
+        key = (mutated.transcript, mutated.trace, mutated.disk)
+        if key in seen:
+            fail(f"control builder: {arm.name}: {label} equals the honest boot or another control")
+        seen.add(key)
+        mutations.append((f"{arm.name}: {label}", lambda: judge_fault_boot(arm, mutated, host, budget, volume)))
+
+    def text(label: str, mutated: str) -> None:
+        judged(label, Boot(mutated, trace, b"", boot.disk))
+
+    def traced(label: str, mutated: str) -> None:
+        judged(label, Boot(transcript, mutated, b"", boot.disk))
+
+    route = host.irq(DECLARED_SLOT, 1, fail)
+    addressed = ADDRESSED.search(transcript)
+    staged = STAGED.search(transcript)
+    if addressed is None or staged is None:
+        fail("control builder: the honest fault transcript has no addressed device or no staged driver")
+    slot = int(addressed.group("slot"))
+    task = staged.group("task")
+    driver_exit = re.compile(rf"^SLIME_GRAPH component exit task={task} status=1$", re.M)
+
+    # Serial transcript: the root's end, the disk, and the descriptor stage.
+    text("a component fault", insert_before(transcript, FAULT_END, f"SLIME_GRAPH component fault task={task} instance={DRIVER}"))
+    text("a capability fault", insert_before(transcript, FAULT_END, "Caught cap fault in send phase"))
+    text("a virtual memory fault", insert_before(transcript, FAULT_END, "Caught vm fault at address 0x0"))
+    text("a panic", insert_before(transcript, FAULT_END, "panicked at src/main.rs:1:1"))
+    text("an I/O failure", insert_before(transcript, FAULT_END, "SLIME_IO FAIL reclaim task=1"))
+    text("an earlier graph failure", insert_before(transcript, READY, "SLIME_GRAPH FAIL required instance init exit status=1"))
+    text("the graph is ended twice", insert_before(transcript, FAULT_END, f"SLIME_ROOT FATAL SLIME_GRAPH FAIL required instance {DRIVER} exit status=1"))
+    text("the graph ends for the probe", edit(transcript, FAULT_END, lambda m: m.group(0).replace(DRIVER, PROBE)))
+    text("the graph is not ended", drop_line(transcript, FAULT_END))
+    judged("the disk is not the store's image", Boot(transcript, trace, b"", boot.disk + bytes(BLOCK_BYTES)))
+    text("the root binds without bus mastering", edit(transcript, BIND, lambda m: replace_group(m, "command", "0002")))
+    text("BAR 0 has another size", edit(transcript, BIND, lambda m: replace_group(m, "size", "8000")))
+    text("BAR 0 is outside the window", edit(transcript, BIND, lambda m: replace_group(m, "address", f"{host.mem32_base + 0x10000:x}")))
+    text("the root routes another IRQ", edit(transcript, BIND, lambda m: replace_group(m, "irq", plus(m.group("irq")))))
+    text("the driver runs at epoch 2", edit(transcript, RUNNING, lambda m: replace_group(m, "epoch", "2")))
+    text("the driver reports another port count", edit(transcript, RUNNING, lambda m: replace_group(m, "ports", plus(m.group("ports"), 4))))
+    text("a second connected port", insert_before(transcript, ADDRESSED, f"[{DRIVER}] port={arm.xhci_port + 1} connected speed={arm.speed}"))
+    text("a port before the controller runs", move_line_before(transcript, CONNECTED, RUNNING))
+    text("the driver names another port", edit(transcript, CONNECTED, lambda m: replace_group(m, "port", plus(m.group("port")))))
+    text("the driver names another speed", edit(transcript, CONNECTED, lambda m: replace_group(m, "speed", "4")))
+    text("the addressed port differs", edit(transcript, ADDRESSED, lambda m: replace_group(m, "port", plus(m.group("port")))))
+    text("the descriptor names another address", edit(transcript, DESCRIPTOR, lambda m: replace_group(m, "address", plus(m.group("address")))))
+    text("another device descriptor", edit(transcript, DESCRIPTOR, lambda m: replace_group(m, "bytes", flip_hex(m.group("bytes"), 35))))
+    text("the configuration names another port", edit(transcript, CONFIGURATION, lambda m: replace_group(m, "port", plus(m.group("port")))))
+    text("another configuration", edit(transcript, CONFIGURATION, lambda m: replace_group(m, "bytes", flip_hex(m.group("bytes"), 17))))
+
+    # Serial transcript: the storage stage.
+    text("the driver reports no boot keyboard", insert_before(transcript, STORAGE, f"[{DRIVER}] no boot keyboard port={arm.xhci_port}"))
+    text("the mass storage line names another slot", edit(transcript, STORAGE, lambda m: replace_group(m, "slot", plus(m.group("slot")))))
+    text("the mass storage line names another interface", edit(transcript, STORAGE, lambda m: replace_group(m, "interface", "1")))
+    text("the mass storage line names another packet size", edit(transcript, STORAGE, lambda m: replace_group(m, "packet", "64")))
+    text("another inquiry", edit(transcript, INQUIRY_LINE, lambda m: replace_group(m, "bytes", flip_hex(m.group("bytes"), 20))))
+    text("another sense key", edit(transcript, SENSE_LINE, lambda m: replace_group(m, "key", "05")))
+    text("another last LBA", edit(transcript, CAPACITY, lambda m: replace_group(m, "last", plus(m.group("last")))))
+    text("another block size", edit(transcript, CAPACITY, lambda m: replace_group(m, "block", "4096")))
+
+    # Serial transcript: the service and the failure.
+    text("no authority line", drop_line(transcript, AUTHORITY))
+    text("a writable ring reported", edit(transcript, AUTHORITY, lambda m: replace_group(m, "rights", "read,write")))
+    text("two rings reported", edit(transcript, AUTHORITY, lambda m: replace_group(m, "rings", "2")))
+    text("the ring announced before its authority", move_line_before(transcript, AUTHORITY, DRIVER_FAIL))
+    text("no ready line", drop_line(transcript, READY))
+    text("the ready line before the capacity", move_line_before(transcript, READY, CAPACITY))
+    text("another announced capacity", edit(transcript, READY, lambda m: replace_group(m, "capacity", plus(m.group("capacity")))))
+    text("another served device", edit(transcript, READY, lambda m: replace_group(m, "device", plus(m.group("device")))))
+    text("another served ring", edit(transcript, READY, lambda m: replace_group(m, "ring", "1")))
+    text("a second ready line", insert_before(transcript, DRIVER_FAIL, single(READY, transcript, "control builder: ready").group(0)))
+    text("a second authority line", insert_before(transcript, READY, single(AUTHORITY, transcript, "control builder: authority").group(0)))
+    text("the driver is staged twice", insert_before(transcript, DRIVER_FAIL, staged.group(0)))
+    text("no driver failure line", drop_line(transcript, DRIVER_FAIL))
+    text("a second driver failure line", insert_before(transcript, driver_exit, f"[{DRIVER}] fail: read failed"))
+    text("the driver fails before the ready line", move_line_before(transcript, DRIVER_FAIL, READY))
+    text("the driver reports served counts", insert_before(transcript, DRIVER_FAIL, f"[{DRIVER}] block served reads=3 sectors=3 refused=0"))
+    text("the driver reports its completion", insert_before(transcript, driver_exit, f"[{DRIVER}] xhci descriptor plane complete"))
+    text("the driver is never staged", drop_line(transcript, STAGED))
+    text("the driver exits with status 0", edit(transcript, driver_exit, lambda m: m.group(0).replace("status=1", "status=0")))
+    text("the driver exits twice", insert_before(transcript, FAULT_END, f"SLIME_GRAPH component exit task={task} status=1"))
+    text("the driver exits before its failure line", move_line_before(transcript, driver_exit, DRIVER_FAIL))
+
+    # Trace.
+    first = PRELUDE + 1
+    tags = [int(m.group(1), 16) for m in re.finditer(r"^usb_msd_cmd_submit lun 0, tag 0x([0-9a-f]+),", trace, re.M)]
+    failed = tags[-1]
+    traced("an unknown trace line", trace + "usb_xhci_doorbell_write off 0x0, val 0x0\n")
+    traced("one controller reset", drop_event(trace, "usb_xhci_reset", 1))
+    traced("a second run", duplicate_event(trace, "usb_xhci_run"))
+    traced("the controller keeps running", drop_event(trace, "usb_xhci_stop"))
+    traced("the controller stops twice", duplicate_event(trace, "usb_xhci_stop"))
+    traced("a third controller reset", duplicate_event(trace, "usb_xhci_reset"))
+    traced("a port reset before the run", move_event(trace, "usb_xhci_run", "usb_xhci_port_reset"))
+    traced("a port reset of another port", trace_edit(trace, rf"^usb_xhci_port_reset port {arm.xhci_port}, warm 0$", f"usb_xhci_port_reset port {arm.xhci_port + 1}, warm 0"))
+    traced("another enabled slot", trace_edit(trace, rf"^usb_xhci_slot_enable slotid {slot}$", f"usb_xhci_slot_enable slotid {slot + 1}"))
+    traced("Address Device on another port", trace_edit(trace, rf"^usb_xhci_slot_address slotid {slot}, port {arm.physical_port}$", f"usb_xhci_slot_address slotid {slot}, port {arm.physical_port + 1}"))
+    traced("Address Device before Enable Slot", move_event(trace, "usb_xhci_slot_enable", "usb_xhci_slot_address"))
+    traced("a second Configure Endpoint", duplicate_event(trace, "usb_xhci_slot_configure"))
+    traced("Configure Endpoint before Address Device", move_event(trace, "usb_xhci_slot_address", "usb_xhci_slot_configure"))
+    traced("a third endpoint is enabled", trace_edit(trace, rf"^(usb_xhci_ep_enable slotid {slot}, epid {BULK_OUT_EPID})$", rf"\1\nusb_xhci_ep_enable slotid {slot}, epid 5"))
+    traced("bulk IN enabled before Configure Endpoint", reorder_configure(trace, slot))
+    traced("a failed transfer", trace_edit(trace, r"^(usb_xhci_stop.*)$", r"usb_xhci_xfer_error 0x0, cc 6\n\1"))
+    traced("a command outside the run", move_event(trace, "usb_xhci_stop", "usb_msd_cmd_submit"))
+    traced("a malformed command submission", trace_edit(trace, r"^usb_msd_cmd_submit lun 0, tag 0x1,", "usb_msd_cmd_submit lun 1, tag 0x1,"))
+    traced("the device received another capacity length", trace_edit(trace, r"^(usb_msd_cmd_submit lun 0, tag 0x5, .*data-len )8$", r"\g<1>16"))
+    traced("a command before Configure Endpoint", move_event(trace, "usb_msd_cmd_submit", "usb_xhci_slot_address"))
+    traced("a served command written to the device", trace_edit(trace, rf"^usb_msd_cmd_submit lun 0, tag 0x{first:x}, flags 0x00000080,", f"usb_msd_cmd_submit lun 0, tag 0x{first:x}, flags 0x00000000,"))
+    traced("a served command of 12 bytes", trace_edit(trace, rf"^(usb_msd_cmd_submit lun 0, tag 0x{first:x}, flags 0x00000080, len )10,", r"\g<1>12,"))
+    traced("a served command of nine blocks", trace_edit(trace, rf"^(usb_msd_cmd_submit lun 0, tag 0x{first:x}, .*data-len )\d+$", rf"\g<1>{9 * BLOCK_BYTES}"))
+    traced("a served command of part of a block", trace_edit(trace, rf"^(usb_msd_cmd_submit lun 0, tag 0x{first:x}, .*data-len )\d+$", r"\g<1>100"))
+    traced("a served command with another tag", trace_edit(trace, rf"^usb_msd_cmd_submit lun 0, tag 0x{first:x},", f"usb_msd_cmd_submit lun 0, tag 0x{first + 1:x},"))
+    traced("no served read before the failed one", first_served_fails(trace))
+    traced("the first TEST UNIT READY succeeded", trace_edit(trace, r"^usb_msd_cmd_complete status 2, tag 0x2$", "usb_msd_cmd_complete status 0, tag 0x2"))
+    traced("an earlier served command failed", trace_edit(trace, rf"^usb_msd_cmd_complete status 0, tag 0x{first:x}$", f"usb_msd_cmd_complete status 2, tag 0x{first:x}"))
+    traced("the failed command succeeded", trace_edit(trace, rf"^usb_msd_cmd_complete status 2, tag 0x{failed:x}$", f"usb_msd_cmd_complete status 0, tag 0x{failed:x}"))
+    traced("the failed command's wrapper reports success", trace_edit(trace, rf"^usb_msd_send_status status 1, tag 0x{failed:x},", f"usb_msd_send_status status 0, tag 0x{failed:x},"))
+    traced("an earlier served wrapper reports failure", trace_edit(trace, rf"^usb_msd_send_status status 0, tag 0x{first:x},", f"usb_msd_send_status status 1, tag 0x{first:x},"))
+    traced("a status wrapper of another length", trace_edit(trace, rf"^(usb_msd_send_status status 1, tag 0x{failed:x}, len )13$", r"\g<1>31"))
+    traced("a malformed status wrapper event", trace_edit(trace, rf"^usb_msd_send_status status 1, tag 0x{failed:x}, len 13$", f"usb_msd_send_status status 1 tag 0x{failed:x}"))
+    traced("no status wrapper for the failed command", trace_edit(trace, rf"^usb_msd_send_status status 1, tag 0x{failed:x}, .*\n", ""))
+    traced(
+        "the controller stops before the failed command's status wrapper",
+        trace_edit(
+            trace_edit(trace, r"^usb_xhci_stop.*\n", ""),
+            rf"^(usb_msd_cmd_complete status 2, tag 0x{failed:x})$",
+            r"\1\nusb_xhci_stop",
+        ),
+    )
+    traced(
+        "a command after the failed one",
+        trace_edit(
+            trace,
+            r"^(usb_xhci_stop.*)$",
+            f"usb_msd_cmd_submit lun 0, tag 0x{failed + 1:x}, flags 0x00000080, len 10, data-len 512\n"
+            "scsi_disk_dma_command_READ Read (sector 0, count 1)\n"
+            f"usb_msd_cmd_complete status 0, tag 0x{failed + 1:x}\n"
+            f"usb_msd_send_status status 0, tag 0x{failed + 1:x}, len 13\n"
+            r"\1",
+        ),
+    )
+    traced("a disk read is missing", drop_event(trace, "scsi_disk_dma_command_READ"))
+    traced("a disk read outside its command", move_event(trace, "scsi_disk_dma_command_READ", "usb_msd_cmd_complete", 0))
+    traced("a malformed disk read", trace_edit(trace, r"^scsi_disk_dma_command_READ Read \(sector (\d+), count (\d+)\)$", r"scsi_disk_dma_command_READ Read sector \1"))
+    traced(
+        "a second disk read inside the failed command",
+        trace_edit(trace, rf"^(usb_msd_cmd_complete status 2, tag 0x{failed:x})$", r"scsi_disk_dma_command_READ Read (sector 0, count 1)\n\1"),
+    )
+    traced("a disk read of another count", trace_edit(trace, r"^scsi_disk_dma_command_READ Read \(sector 0, count 1\)$", "scsi_disk_dma_command_READ Read (sector 0, count 2)"))
+    traced("an earlier read covers the failing block", trace_edit(trace, r"^scsi_disk_dma_command_READ Read \(sector 0, count 1\)$", f"scsi_disk_dma_command_READ Read (sector {FAULT_SECTOR}, count 1)"))
+    traced("the failed read does not cover the failing block", trace_edit(trace, rf"^scsi_disk_dma_command_READ Read \(sector {FAULT_SECTOR}, count (\d+)\)$", rf"scsi_disk_dma_command_READ Read (sector {FAULT_SECTOR + 8}, count \1)"))
+    traced("the disk was written", trace_edit(trace, r"^(scsi_disk_dma_command_READ .*)$", r"\1\nscsi_disk_dma_command_WRITE Write (sector 0, count 1)"))
+    traced("the line is never raised", without_irq(trace, rf"^gic_set_irq irq {route} level 1 .*\n"))
+    traced("the CPU never takes the line", without_irq(trace, rf"^gic_acknowledge_irq v?cpu \d+ acknowledged irq {route}\n"))
+    traced("the line is never lowered", without_irq(trace, rf"^gic_set_irq irq {route} level 0 .*\n"))
+    traced("a malformed GIC event", trace_edit(trace, rf"^gic_set_irq irq {route} level 1 ", f"gic_set_irq irq {route} level 2 "))
+    traced("a malformed GIC acknowledgement", trace_edit(trace, rf"^gic_acknowledge_irq (v?cpu \d+) acknowledged irq {route}$", rf"gic_acknowledge_irq \1 took irq {route}"))
+    return run_controls(mutations)
+
+
 # --------------------------------------------------------------------------- boots
 
 
@@ -1732,6 +2043,92 @@ def boot(image: Path, arm: Arm, disk: bytes | None = None, enabled: tuple[str, .
         if disk_path.read_bytes() != disk:
             fail(f"the {arm.name} boot changed its read-only disk")
         return Boot(transcript, trace_path.read_text(), capture_path.read_bytes(), disk)
+
+
+def fault_boot(image: Path, arm: Arm, disk: bytes) -> Boot:
+    """Boot with QEMU's blkdebug driver failing every read of FAULT_SECTOR, reported to the guest."""
+    with tempfile.TemporaryDirectory(prefix=f"slime-usb-storage-{arm.name}-") as directory:
+        trace_path = Path(directory) / "trace.log"
+        disk_path = Path(directory) / "disk.img"
+        rules = Path(directory) / "blkdebug.conf"
+        disk_path.write_bytes(disk)
+        rules.write_text(f'[inject-error]\nevent = "read_aio"\niotype = "read"\nsector = "{FAULT_SECTOR}"\nerrno = "5"\n')
+        tracing: list[str] = []
+        for event in FAULT_TRACE_EVENTS:
+            tracing += ["-trace", event]
+        stick = (
+            "-drive",
+            f"if=none,id=stick,format=raw,readonly=on,rerror=report,file=blkdebug:{rules}:{disk_path}",
+            "-device",
+            f"usb-storage,bus=xhci.0,port={arm.physical_port},drive=stick",
+        )
+        transcript = run_plane(
+            image=image,
+            timeout=TIMEOUT,
+            terminal_condition=FAULT_TERMINAL,
+            fail=fail,
+            pins_path=PINS,
+            additional_arguments=(*arm.controller(), *stick, *tracing, "-D", str(trace_path)),
+        )
+        if not trace_path.is_file():
+            fail(f"the {arm.name} boot left no trace")
+        if disk_path.read_bytes() != disk:
+            fail(f"the {arm.name} boot changed its read-only disk")
+        return Boot(transcript, trace_path.read_text(), b"", disk)
+
+
+def fault_files(manifest: dict, dts: str, arm: Arm, volume: Volume, result: Boot) -> dict[str, bytes]:
+    """Every input the fault judge reads, by its path in a replay bundle."""
+    return {
+        "manifest.json": json.dumps(manifest, sort_keys=True).encode(),
+        "device-tree.dts": dts.encode(),
+        f"{arm.name}/transcript.txt": result.transcript.encode(),
+        f"{arm.name}/trace.log": result.trace.encode(),
+        f"{arm.name}/disk.img": result.disk,
+        f"{arm.name}/{volume.label}.store": volume.store,
+    }
+
+
+def judge_fault(manifest: dict, host: PcieHost, arm: Arm, volume: Volume, result: Boot) -> tuple[int, int]:
+    """Judge the fault boot, then run its controls; returns the cases and the refused controls."""
+    try:
+        _, budget = judge_block_manifest(manifest)
+        cases = judge_fault_boot(arm, result, host, budget, volume)
+    except Refusal as error:
+        fail(str(error))
+    return cases, fault_boot_controls(arm, result, host, budget, volume)
+
+
+def main_fault(arguments: argparse.Namespace) -> None:
+    arm, volume = fault_arm()
+    if arguments.replay is not None:
+        try:
+            files = exam_replay.load(arguments.replay, FAULT_TARGET)
+        except exam_replay.ReplayError as error:
+            fail(str(error))
+        if files.get(f"{arm.name}/{volume.label}.store") != volume.store:
+            fail(f"the bundle's {volume.label} store differs from the exam's")
+        result = Boot(files[f"{arm.name}/transcript.txt"].decode(), files[f"{arm.name}/trace.log"].decode(), b"", files[f"{arm.name}/disk.img"])
+        cases, refused = judge_fault(json.loads(files["manifest.json"]), parse_pcie_host(files["device-tree.dts"].decode(), fail), arm, volume, result)
+        print(f"seL4 USB fault check (replayed {arguments.replay}): cases={cases} controls-refused={refused}")
+        return
+    profile = load_qemu_profile(fail, PINS)
+    dts = dump_device_tree(profile, fail)
+    manifest = read_manifest(BLOCK_MANIFEST, BLOCK_CLOSURE)
+    image = build_image(BLOCK_CLOSURE)
+    result = fault_boot(image, arm, volume.disk)
+    if arguments.save is not None:
+        try:
+            exam_replay.save(arguments.save, FAULT_TARGET, fault_files(manifest, dts, arm, volume, result))
+        except exam_replay.ReplayError as error:
+            fail(str(error))
+    cases, refused = judge_fault(manifest, parse_pcie_host(dts, fail), arm, volume, result)
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused)
+    print(
+        "seL4 USB fault check: the xHCI driver served reads of the fixture volume at high speed until the stick failed "
+        f"block {FAULT_SECTOR}, and the controller stopped after that command's failed status wrapper; "
+        f"cases={cases} controls-refused={refused}"
+    )
 
 
 def block_files(manifest: dict, dts: str, boots: list[tuple[Arm, Volume, Boot]]) -> dict[str, bytes]:
@@ -1809,17 +2206,23 @@ def main_block(arguments: argparse.Namespace) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Boot and check the seL4 xHCI driver's read of one USB mass storage device")
     parser.add_argument("--block", action="store_true", help="judge the driver serving the stick as a read-only block ring")
-    parser.add_argument("--save", type=Path, help="with --block: save every input the judge reads into this new directory")
-    parser.add_argument("--replay", type=Path, help="with --block: judge a saved bundle; builds and boots nothing")
+    parser.add_argument("--block-fault", action="store_true", help="judge the driver's stop after the stick fails a served read")
+    parser.add_argument("--save", type=Path, help="with --block or --block-fault: save every input the judge reads into this new directory")
+    parser.add_argument("--replay", type=Path, help="with --block or --block-fault: judge a saved bundle; builds and boots nothing")
     arguments = parser.parse_args()
     if Path.cwd().resolve() != ROOT:
         fail(f"run from repository root: {ROOT}")
-    if (arguments.save or arguments.replay) and not arguments.block:
-        fail("--save and --replay apply to --block alone")
+    if arguments.block and arguments.block_fault:
+        fail("--block and --block-fault exclude each other")
+    if (arguments.save or arguments.replay) and not (arguments.block or arguments.block_fault):
+        fail("--save and --replay apply to --block and --block-fault alone")
     if arguments.save and arguments.replay:
         fail("--save and --replay exclude each other")
     if arguments.block:
         main_block(arguments)
+        return
+    if arguments.block_fault:
+        main_fault(arguments)
         return
     profile = load_qemu_profile(fail, PINS)
     host = parse_pcie_host(dump_device_tree(profile, fail), fail)

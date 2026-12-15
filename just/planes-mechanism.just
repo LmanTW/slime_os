@@ -22,6 +22,12 @@ usb_mass_storage_check: sel4_pin_check
 usb_storage_block_check: sel4_pin_check
     python3 scripts/check/check-usb-mass-storage.py --block
 
+# One high-speed boot whose stick fails a served read: the controller must stop
+# after the failed command's status wrapper.
+[group('planes / mechanism')]
+usb_storage_fault_check: sel4_pin_check
+    python3 scripts/check/check-usb-mass-storage.py --block-fault
+
 [group('planes / mechanism')]
 io_interrupt_wait_check: sel4_pin_check
     python3 scripts/check/check-io-interrupt-wait.py
