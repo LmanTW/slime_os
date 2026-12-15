@@ -1,0 +1,10 @@
+# The image build reads tracked sources and Git metadata only. Build outputs
+# are tens of gigabytes, and local secrets must never reach a build context.
+target/
+build/
+**/target/
+.claude/worktrees/
+.direnv/
+result
+result-*
+.env
