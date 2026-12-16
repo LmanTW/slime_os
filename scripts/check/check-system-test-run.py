@@ -729,8 +729,8 @@ def check_arm_controls() -> int:
                 fail(f"arm control: {name} is planned and already has a run record")
         elif not (RUN_ROOT / f"{name}.zti").is_file():
             fail(f"arm control: {name} has no run record")
-    if sum(1 for devices in declared.values() if devices) != 10 or sum(1 for devices in declared.values() if not devices) != 6:
-        fail("arm control: the network checker no longer has ten NIC arms and six arms with no device")
+    if sum(1 for devices in declared.values() if devices) != 10 or sum(1 for devices in declared.values() if not devices) != 11:
+        fail("arm control: the network checker no longer has ten NIC arms and eleven arms with no device")
 
     source = checker.read_text(encoding="utf-8")
 
