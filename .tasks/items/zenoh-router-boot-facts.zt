@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a254fe-862a-7242-8949-f22336982adf" "zenoh-router-bo
   "Repair two facts of the router boot exam so they match the plane checker as landed"
   "The item `zenoh-router-boot` pins two facts, `arm-router-failure` and `arm-client-failure`. Each needs the literal text of a failure marker. The plane checker writes both markers as f-strings. Both facts match no line of the real file, so the recipe `zenoh_router_boot_check` fails on them after the composition lands. The facts pass their controls, because the control examples are literal text.")
   with {
+    intent = #active;
     depends = { "01a25480-47cb-7492-b2af-8a0ed24afb32"; };
     owns = {
       "scripts/lib/zenoh_router_boot_exam.py";
