@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a255e8-d887-72fa-93ce-f6b2474dedab" "test-run-arm-pi
   "The arm control of the test-run check pins the count of arms with no device at the number it holds after sel4-zenoh-router"
   "The arm control of `check-system-test-run.py` pins ten network arms with a NIC and six with no device. `ARM_DEVICES` declares eleven with no device on `main`, and the arm `sel4-zenoh-router` is the eleventh. It declared ten before that arm, so the pin of six was stale before the router boot composition. `system_test_run_inventory_check` refuses the pin, and so does `system_image_closure_gates_check`, which runs it.")
   with {
+    intent = #active;
     supersedes = { "01a1ee31-983b-78a0-a2aa-0fe766c1ca2d/counts-match-the-declared-arms"; };
     owns = {
       "scripts/check/check-system-test-run.py";
