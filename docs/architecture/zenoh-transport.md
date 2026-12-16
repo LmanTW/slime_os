@@ -1007,11 +1007,44 @@ Known limits:
 - The listener keeps one session. It forwards nothing and keeps no subscription table of other sessions.
 - The reference is two captures of one router version, `rmw_zenohd` 0.6.10-r1. No stock client has been run against the
   listener or the link.
-- Both exams run on the host. The link exam feeds the link through a scripted byte stream. No component, composition or QEMU
-  boot carries the role.
+- Both exams run on the host. The link exam feeds the link through a scripted byte stream. The booted router below is the
+  one composition that carries the role.
 - The link test does not feed a batch longer than the receive buffer.
 - The `CLOSE` of the plain link is pinned against `zenoh_wire.close` and one run of the link, not against a router capture.
 - `just zenoh_router_check` and `just zenoh_router_link_check` are in no aggregate.
+
+### The booted router
+
+The composition `sel4-zenoh-router` (generation 180) runs `init`, `network-service` and two components over the loopback
+backend of the network service. It declares no network interface. `zenoh-router-node` listens on 127.0.0.1:7447 and takes the
+router role with `with_router_role`. `zenoh-router-client` dials it and takes the client role with `with_client_role`. Both
+build a plain link at the chatter key's bounds.
+
+The client declares one subscription. The router publishes four `std_msgs/String` samples once it has seen that declaration.
+The client prints each sample and closes the session after the fourth, because only the client knows it has them all. The
+router ends when it reads that `CLOSE`. A client-role session opens only against a router, so an open session shows that the
+router answered as one.
+
+Each component prints its role first, then `session open`. The router prints `peer subscribed` and `published sequence=1` to
+`4`. The client prints `subscription declared`, `received sequence=1` to `4` and `session closing`. Each ends with `session
+closed`. The router prints its role line before it attaches and listens, so that line shows no role call. The client prints
+its line after `with_client_role` returns.
+
+`scripts/lib/zenoh_router_boot_exam.py` judges the composition's files and the transcript, and `just zenoh_router_boot_check`
+boots the image under QEMU. The exam holds 19 file facts and 48 transcript mutations: 20 cases and 67 controls. It orders each
+component's lines against its own only, so it accepts any order of the two. The controls require it to accept four named
+interleavings of the honest transcript.
+
+One boot of the arm printed 17 lines that the judge accepted. All four components exited with status 0, and the graph ended
+`HEALTHY` with no failure. The recipe boots once each time it runs, so the evidence is one boot per head.
+
+Known limits:
+
+- The exchange crosses loopback. No NIC carries it, no packet is captured and no byte is compared with a router capture.
+  `zenoh_router_link_check` compares the handshake bytes on the host.
+- No stock client has run against the router. The reference is still two captures of `rmw_zenohd` 0.6.10-r1.
+- The router forwards nothing and holds one session.
+- `just zenoh_router_boot_check` is in no aggregate.
 
 ## Scouting
 
@@ -1315,6 +1348,8 @@ eclipse-zenoh 1.0.0 encoder wrote. No exam compares a token frame with the upstr
   eclipse-zenoh 1.0.0 peer wrote and answered: 78 cases, 29 refusals and 276 controls. No socket runs; explicit, not part
   of `all`;
 - `just zenoh_rmw_booted_check` — the `sel4-zenoh-rmw` boot: 17 cases and 65 controls, and the arm under QEMU;
+  explicit, not part of `all`;
+- `just zenoh_router_boot_check` — the `sel4-zenoh-router` boot: 20 cases and 67 controls, and the arm under QEMU;
   explicit, not part of `all`;
 - `just rpi5_ros2_zenoh_check` — the QEMU exchange; explicit, not part of `all`;
 - `just zenoh_external_check` — the guest connecting out to a stock listener, judged
