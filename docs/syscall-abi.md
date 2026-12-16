@@ -109,7 +109,7 @@ Labels are the operation numbers. Operands are the fast message registers
 | 66 | `IO RESOURCE REQUEST SETTLE` | `MR0=dma_account_slot`, `MR1=mapping_id`, `MR2=request_id`, `MR3=epoch` | `0` after settling exactly one live request and returning its outstanding-request charge. A second or stale settlement is refused. |
 | 67 | `IO RESOURCE MMIO READ32` | `MR0=device_slot`, `MR1=mmio_region_slot`, `MR2=epoch`, `MR3=offset` | Primary is the 32-bit volatile value. For a shared-granule region this enforces the exact declared subrange per access, which is tighter than page-granular direct mapping. |
 | 68 | `IO RESOURCE MMIO WRITE32` | `MR0=device_slot`, `MR1=mmio_region_slot`, `MR2=epoch`, `MR3` packs 32-bit offset low and value high | `0` after one bounded volatile write. Out-of-range, read-only, stale, or ungranted access is refused before the effect. |
-| 69 | `CAPABILITY BLOCK RING AUTHORITY READ` | `MR0=cursor`, `MR1=0`, `MR2=transfer descriptor` | Primary is the number of `block-authority/v1` entries written to the caller's transfer window. The caller is badge-derived and must be a reader that the generation's `resource-reader/v1` table names for this table; the builder names every instance of the executable `virtio-blk-driver`. The root serves a reader only the rows of the device in its `ioResourceBudget` row. No operand names a holder, device, or ring. The root copies authenticated bytes and enforces no block right — refusing a write on a read-only ring is the driver's decision, because that is device policy. |
+| 69 | `CAPABILITY BLOCK RING AUTHORITY READ` | `MR0=cursor`, `MR1=0`, `MR2=transfer descriptor` | Primary is the number of `block-authority/v1` entries written to the caller's transfer window. The caller is badge-derived and must be a reader that the generation's `resource-reader/v1` table names for this table; the builder names every instance of the executable `virtio-blk-driver` or `xhci-driver`. The root serves a reader only the rows of the device in its `ioResourceBudget` row. No operand names a holder, device, or ring. The root copies authenticated bytes and enforces no block right — refusing a write on a read-only ring is the driver's decision, because that is device policy. |
 | 70 | `CLOCK RATE READ` | none | Primary is the platform monotonic counter's rate in ticks per second, as the root itself reads it at boot. Ambient like `CLOCK MONOTONIC READ`: knowing what a tick means grants nothing. AArch64 components read `CNTFRQ_EL0` themselves, except in a Raspberry Pi 5 image built with `--system-timer`, where they send this label. The value is constant for the life of the boot and never comes from a component-side table. |
 | 71 | `CAPABILITY NETWORK INTERFACE READ` | `MR0=cursor`, `MR1=0`, `MR2=transfer descriptor` | Primary is the number of `network-interface/v1` entries written to the caller's transfer window. The caller is badge-derived and must be a reader that the generation's `resource-reader/v1` table names for this table; the builder names the instance `network-service`. No operand names a holder or interface. The root copies authenticated bytes only; which row is the service's own, and what it configures, is decided in userspace. |
 | 72 | `CAPABILITY NETWORK APPLICATION READ` | `MR0=cursor`, `MR1=0`, `MR2=transfer descriptor` | Primary is the number of `network-application/v4` entries written to the caller's transfer window. The caller is badge-derived and must be a reader that the generation's `resource-reader/v1` table names for this table; the builder names the instance `network-service`. No operand names another holder. The root copies authenticated rows only; application binding resolution and protocol policy remain userspace. |
@@ -199,9 +199,10 @@ B83 retired label 2's previous occupant, `BLOCK TRANSACT`, and *renumbered* the
 two directory operations down from 3 and 4 — the one place in this ABI where a
 label was reassigned rather than left frozen, because the console numbering is
 internal to the runtime transport and not part of the frozen root-label
-contract. A component reaches storage through the userspace virtio-blk driver's
-IO0 rings instead; the surviving read/write gate is per ring
-(`contracts/block-authority/v1`), not a root-checked capability.
+contract. A component reaches storage through the IO0 rings of a userspace
+block driver, `virtio-blk-driver` or `xhci-driver`, instead; the surviving
+read/write gate is per ring (`contracts/block-authority/v1`), not a
+root-checked capability.
 
 Directory *derive* is deliberately on the root service instead: it is the only
 one of the three that writes the caller's capability table, which the graph
@@ -270,7 +271,8 @@ granted a `Device`, `MmioRegion`, `InterruptSource`, or `DmaAccount` capability.
 Service id `8` was block, derived from a `Block` grant; B83 deleted `BLOCK
 TRANSACT` and B90 then deleted the kind, the service, and both rights bits. The
 id is reserved rather than reassigned. Storage authority is declared per ring in
-`contracts/block-authority/v1` and enforced by `virtio-blk-driver`.
+`contracts/block-authority/v1` and enforced by the driver that serves the
+ring, `virtio-blk-driver` or `xhci-driver`.
 
 ## Child CSpace layout
 

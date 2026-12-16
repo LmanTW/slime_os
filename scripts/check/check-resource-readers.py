@@ -14,7 +14,7 @@ this judge is what holds them:
     network destinations    network-destinations    the instance named network-service
     network interfaces      network-interface       the instance named network-service
     network applications    network-application     the instance named network-service
-    block ring authority    block-ring-authority    every instance of the executable virtio-blk-driver
+    block ring authority    block-ring-authority    every instance of the executable virtio-blk-driver or xhci-driver
 
 The builder writes a row only for a table the generation carries and an instance
 the manifest declares, and it writes no object when no row remains.
@@ -32,7 +32,7 @@ bound.
 
 The controls run first. Each is a builder with one defect: a row for another
 instance, a row for every instance, a missing row, a block reader chosen by
-instance name, a named reader chosen by executable, a row for a table the
+instance name, a block reader of one executable only, a named reader chosen by executable, a row for a table the
 generation does not carry, an empty object in place of none, rows out of order,
 an identity without the domain tag, and a table above the bound. The judge must
 refuse each one and accept its own writer.
@@ -59,15 +59,15 @@ from harness import ROOT, load_script
 
 SCHEMA = ROOT / "contracts" / "resource-reader" / "v1" / "schema.zt"
 ENTRY = "build_resource_readers"
-# (resource id in the schema, payload id in the builder, instance field, value that field must hold).
+# (resource id in the schema, payload id in the builder, instance field, values that field may hold).
 RULE = (
-    ("resourceEntropyAuthority", "entropy-authority", "name", "entropy-service"),
-    ("resourceZenohGrants", "zenoh-grants", "name", "zenoh-service"),
-    ("resourceZenohLimits", "zenoh-limits", "name", "zenoh-service"),
-    ("resourceNetworkDestinations", "network-destinations", "name", "network-service"),
-    ("resourceNetworkInterfaces", "network-interface", "name", "network-service"),
-    ("resourceNetworkApplications", "network-application", "name", "network-service"),
-    ("resourceBlockRingAuthority", "block-ring-authority", "executable", "virtio-blk-driver"),
+    ("resourceEntropyAuthority", "entropy-authority", "name", ("entropy-service",)),
+    ("resourceZenohGrants", "zenoh-grants", "name", ("zenoh-service",)),
+    ("resourceZenohLimits", "zenoh-limits", "name", ("zenoh-service",)),
+    ("resourceNetworkDestinations", "network-destinations", "name", ("network-service",)),
+    ("resourceNetworkInterfaces", "network-interface", "name", ("network-service",)),
+    ("resourceNetworkApplications", "network-application", "name", ("network-service",)),
+    ("resourceBlockRingAuthority", "block-ring-authority", "executable", ("virtio-blk-driver", "xhci-driver")),
 )
 PAYLOADS = frozenset(payload for _, payload, _, _ in RULE)
 READERS = (
@@ -76,6 +76,7 @@ READERS = (
     {"name": "network-service", "executable": "network-service"},
     {"name": "disk-a", "executable": "virtio-blk-driver"},
     {"name": "disk-b", "executable": "virtio-blk-driver"},
+    {"name": "usb-disk", "executable": "xhci-driver"},
 )
 BYSTANDERS = (
     {"name": "init", "executable": "init"},
@@ -84,6 +85,7 @@ BYSTANDERS = (
 # Instances that carry a reader's name in the other field. None of them reads.
 IMPOSTORS = (
     {"name": "virtio-blk-driver", "executable": "init"},
+    {"name": "xhci-driver", "executable": "init"},
     {"name": "entropy-copy", "executable": "entropy-service"},
     {"name": "zenoh-copy", "executable": "zenoh-service"},
     {"name": "network-copy", "executable": "network-service"},
@@ -137,10 +139,10 @@ def identity(fmt: dict, name: str) -> bytes:
 def rule_rows(fmt: dict, manifest: dict, emitted: set[str]) -> Rows:
     return sorted(
         (fmt[resource], identity(fmt, instance["name"]))
-        for resource, payload, field, value in RULE
+        for resource, payload, field, values in RULE
         if payload in emitted
         for instance in manifest["instances"]
-        if instance.get(field) == value
+        if instance.get(field) in values
     )
 
 
@@ -187,7 +189,8 @@ def manifests(fmt: dict) -> list[tuple[str, dict, set[str], bool]]:
         (f"without the instance {reader['name']}", {"instances": [i for i in everyone if i is not reader]}, set(PAYLOADS), False)
         for reader in READERS
     ]
-    full = [{"name": f"disk-{index:02}", "executable": "virtio-blk-driver"} for index in range(fmt["maxRows"])]
+    drivers = ("virtio-blk-driver", "xhci-driver")
+    full = [{"name": f"disk-{index:02}", "executable": drivers[index % 2]} for index in range(fmt["maxRows"])]
     cases.append(("as many block drivers as the row bound", {"instances": full}, {"block-ring-authority"}, False))
     over = [*full, {"name": "disk-over", "executable": "virtio-blk-driver"}]
     cases.append(("one block driver above the row bound", {"instances": over}, {"block-ring-authority"}, True))
@@ -246,7 +249,13 @@ def defects(fmt: dict) -> list[tuple[str, Builder]]:
     def block_by_name(manifest, emitted):
         rows = [row for row in rows_of(manifest, emitted) if row[0] != block]
         if "block-ring-authority" in emitted:
-            rows += [(block, identity(fmt, i["name"])) for i in manifest["instances"] if i["name"] == "virtio-blk-driver"]
+            rows += [(block, identity(fmt, i["name"])) for i in manifest["instances"] if i["name"] in ("virtio-blk-driver", "xhci-driver")]
+        return finish(rows)
+
+    def one_block_executable(manifest, emitted):
+        rows = [row for row in rows_of(manifest, emitted) if row[0] != block]
+        if "block-ring-authority" in emitted:
+            rows += [(block, identity(fmt, i["name"])) for i in manifest["instances"] if i.get("executable") == "virtio-blk-driver"]
         return finish(rows)
 
     def named_by_executable(manifest, emitted):
@@ -277,6 +286,7 @@ def defects(fmt: dict) -> list[tuple[str, Builder]]:
         ("a row for every instance", every_instance),
         ("a missing row", missing_row),
         ("a block reader chosen by instance name", block_by_name),
+        ("a block reader of one executable only", one_block_executable),
         ("a named reader chosen by executable", named_by_executable),
         ("a row for a table the generation does not carry", absent_table),
         ("an empty object in place of none", empty_object),

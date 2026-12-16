@@ -131,6 +131,7 @@ fn peer_subscribes(session: &mut GraphSession, key: &str) {
             batch: 400,
             key: GRAPH_KEY_BYTES,
             payload: 512,
+            wildcards: false,
         },
     )
     .expect("a frame");

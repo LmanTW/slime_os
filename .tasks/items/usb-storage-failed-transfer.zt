@@ -1,0 +1,88 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.bug "01a258b1-8303-7f74-a517-573282848e42" "usb-storage-failed-transfer" "planes-mechanism"
+  "A failed transfer of a served read stops the xHCI driver without stopping the controller"
+  "While the xHCI driver serves its block ring, a failed command status takes block::stop, but a failed bulk transfer or a status wrapper the driver refuses exits through fail. That exit settles no request, signals no client and leaves the controller running. When QEMU's stick fails a served read, the driver exits on the status wrapper's residue and QEMU's trace records no controller stop.")
+  with {
+    intent = #planned;
+    depends = {
+      "01a25570-bb61-7275-9b92-49ac17176b3f";
+    };
+    owns = {
+      "components/services/xhci-driver/**";
+    };
+    nonGoals = {
+      h.nonGoal "An observation of a stalled data stage, a short status wrapper, or a status wrapper with another signature or tag. QEMU 11.0.1's usb-storage stalls only on protocol misuse, so the exam provokes the residue exit alone." (h.fromHuman "nonGoals: unobserved (Recommended)" "Claude Code session f8bba53c-ead5-4b79-b224-cc7e3d44a2d3, 2026-12-09, choosing to name the three exits QEMU cannot provoke as unobserved over a human acceptance or a narrower fix");
+      h.nonGoal "An observation that the client receives a device error, that the ring is marked dead, or that outstanding requests are settled. The root ends the graph when the driver, a required instance, exits with status 1, before the probe prints." (h.fromHuman "nonGoals: unobserved (Recommended)" "Claude Code session f8bba53c-ead5-4b79-b224-cc7e3d44a2d3, 2026-12-09, choosing to leave the client side unobserved over making the driver wait for its client before it exits");
+      h.nonGoal "A failed read at SuperSpeed." (h.fromHuman "High speed only (Recommended)" "Claude Code session f8bba53c-ead5-4b79-b224-cc7e3d44a2d3, 2026-12-09, choosing one high-speed fault boot over a boot at each speed");
+      h.nonGoal "Recovery from a failed read. The driver still answers it with a device error and stops serving." h.agentDefault;
+      h.nonGoal "A transfer event or a command completion that never arrives, and a failure during the storage stage before the driver serves. Both still exit through fail." h.agentDefault;
+      h.nonGoal "The update of docs/architecture/io-substrate.md. The devloop judge gives docs/ the process class, so a documentation PR after the implementation carries it." h.agentDefault;
+    };
+    requirements = {
+      h.req "fault-boot-serves"
+        "In one high-speed boot of sel4-usb-storage, QEMU fails every read of block 2 of the fixture volume. The driver passes the descriptor stage and the five storage commands of usb-storage-block. It reports one read-only ring, then ready with the disk's block count. While the controller runs, QEMU's GIC trace shows the function's INTA line raised, taken by the CPU, then lowered."
+        { "usb_storage_fault_check"; };
+      h.req "failing-read-is-the-last-command"
+        "QEMU's trace records at least one served READ(10) that completes with status 0, then one whose disk read covers block 2. Each served command carries the next tag and one disk read of its length. The failing command completes with CHECK CONDITION, its status wrapper reports failure, and the device receives no later command."
+        { "usb_storage_fault_check"; };
+      h.req "controller-stops-after-the-failed-read"
+        "QEMU's trace records exactly one controller stop, after the status wrapper of the failed command, and no failed transfer."
+        { "usb_storage_fault_check"; };
+      h.req "driver-fails-once"
+        "After its ready line, the driver prints one failure line and no served counts or completion. Its task exits once, with status 1, and the root ends the graph for that exit. The root reports no earlier failure, no component faults, and the disk is never written."
+        { "usb_storage_fault_check"; };
+      h.req "fault-controls-are-refused"
+        "usb_storage_fault_check refuses 103 corrupted serial transcripts, traces and disk images. It judges at least 76 cases: 73 fixed and three per served read before the failing one."
+        { "usb_storage_fault_check"; };
+      h.req "block-exam-unchanged"
+        "usb_storage_block_check passes with at least 261 cases and 347 refused controls."
+        { "usb_storage_block_check"; };
+      h.req "mass-storage-exam-unchanged"
+        "usb_mass_storage_check passes with 248 cases and 302 refused controls."
+        { "usb_mass_storage_check"; };
+      h.req "keyboard-exam-unchanged"
+        "The keyboard, tablet and high-speed keyboard boots of the HID exam still pass with the changed driver."
+        { "usb_hid_keyboard_check"; };
+    };
+    acceptance = {
+      h.observedWhere "usb_storage_fault_check" {
+        h.atLeast "casesObserved" 76;
+        h.count "negativeControlsRefused" 103;
+      };
+      h.observedWhere "usb_storage_block_check" {
+        h.atLeast "casesObserved" 261;
+        h.count "negativeControlsRefused" 347;
+      };
+      h.observedWhere "usb_mass_storage_check" {
+        h.count "casesObserved" 248;
+        h.count "negativeControlsRefused" 302;
+      };
+      h.observed "usb_hid_keyboard_check";
+    };
+    decisions = {
+      h.decided "new-fault-arm"
+        "scripts/check/check-usb-mass-storage.py gains a fault arm behind --block-fault, bound by the new target usb_storage_fault_check. It saves and replays its inputs with --save and --replay."
+        "the open item usb-storage-block pins the block arm's refused controls at 347, so a fault boot inside --block would break its acceptance"
+        (h.fromHuman "New arm and target (Recommended)" "Claude Code session f8bba53c-ead5-4b79-b224-cc7e3d44a2d3, 2026-12-09, choosing a new arm and target over a separate checker or a fault boot inside --block")
+        { "fault-controls-are-refused"; "block-exam-unchanged"; "mass-storage-exam-unchanged"; };
+      h.decided "blkdebug-read-error"
+        "QEMU's blkdebug driver fails every read of block 2 with EIO, and the drive reports the error to the guest. The probe reads blocks 0, 1 and the last block first."
+        "scsi-disk then completes the READ(10) with CHECK CONDITION, and usb-storage answers with a failed status wrapper whose residue the unchanged driver refuses"
+        h.agentDefault
+        { "fault-boot-serves"; "failing-read-is-the-last-command"; };
+      h.decided "one-high-speed-boot"
+        "The fault arm boots once, at high speed, with the committed frame-store fixture on the stick."
+        "one boot keeps the run short, and the driver serves both speeds through the same code"
+        (h.fromHuman "High speed only (Recommended)" "Claude Code session f8bba53c-ead5-4b79-b224-cc7e3d44a2d3, 2026-12-09, choosing one high-speed fault boot over a boot at each speed")
+        { "fault-boot-serves"; };
+      h.decided "failure-reaches-stop"
+        "A bulk transfer and a bulk-only command return a failure to their caller. A served READ answers its request with a device error and calls stop for every failure. The storage stage still exits through fail."
+        "stop is the one exit that settles the ring, signals the client and halts the controller, and the storage stage has no ring to settle"
+        h.agentDefault
+        { "controller-stops-after-the-failed-read"; "driver-fails-once"; };
+    };
+  };
+
+item

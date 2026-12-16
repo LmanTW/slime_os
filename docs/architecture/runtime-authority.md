@@ -246,10 +246,10 @@ instance that may read it.
 | `entropy-authority/v1` | the instance named `entropy-service` |
 | `zenoh-service-grants-table/v1`, `zenoh-service-limits/v1` | the instance named `zenoh-service` |
 | `network-destination/v1`, `network-interface/v1`, `network-application/v4` | the instance named `network-service` |
-| `block-authority/v1` | every instance of the executable `virtio-blk-driver` |
+| `block-authority/v1` | every instance of the executable `virtio-blk-driver` or `xhci-driver` |
 
 - **Builder.** `build_resource_readers` in `scripts/build/generation_resources.py`
-  holds the four names. It writes one row for each table the generation carries
+  holds the five names. It writes one row for each table the generation carries
   and each instance that reads it. It writes no object when no row remains, and
   no manifest lists the object.
 - **Admission.** The root refuses a second reader table, a table that does not

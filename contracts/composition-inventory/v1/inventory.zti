@@ -602,6 +602,14 @@
     };
     {
       baseline = "";
+      composition = "sel4-usb-storage";
+      deferralReason = "";
+      owningGate = "usb_storage_block_check";
+      state = "specNative";
+      systemSpec = "contracts/system-spec/v1/systems/sel4-usb-storage.zti";
+    };
+    {
+      baseline = "";
       composition = "sel4-usb-xhci";
       deferralReason = "";
       owningGate = "usb_hid_keyboard_check";
@@ -647,6 +655,14 @@
       owningGate = "zenoh_rmw_booted_check";
       state = "specNative";
       systemSpec = "contracts/system-spec/v1/systems/sel4-zenoh-rmw.zti";
+    };
+    {
+      baseline = "";
+      composition = "sel4-zenoh-router";
+      deferralReason = "";
+      owningGate = "zenoh_router_boot_check";
+      state = "specNative";
+      systemSpec = "contracts/system-spec/v1/systems/sel4-zenoh-router.zti";
     };
     {
       baseline = "";

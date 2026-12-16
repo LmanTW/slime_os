@@ -1,0 +1,39 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.bug "01a267e9-a6ba-70d8-a7cd-aa85ccf22ed7" "serde-yanked" "quality"
+  "Cargo.lock resolves serde 1.0.229, which is yanked, so cargo-deny refuses the graph"
+  "The serde maintainers yanked serde, serde_core and serde_derive 1.0.229. The root Cargo.lock resolves all three at 1.0.229 through sel4-config-types, a build dependency from deps/rust-sel4. cargo-deny reports each yanked crate as an advisory error. Since 2026-12-09 the CI job cargo-deny and machete fails on every pull request, including #1422, #1428 and #1429. serde 1.0.230 is published and is not yanked.")
+  with {
+    intent = #active;
+    owns = {
+      "Cargo.lock";
+    };
+    nonGoals = {
+      h.nonGoal "An ignore entry or any other change to deny.toml. A yanked crate is a refused input, and the fix is a release that is not yanked." h.agentDefault;
+      h.nonGoal "The standalone lockfiles components/root-child/Cargo.lock and verification/zenoh-xcheck/Cargo.lock, which also hold serde 1.0.229. cargo-deny check reads the root workspace only, and a locked build still resolves a yanked version that a lockfile names." h.agentDefault;
+      h.nonGoal "Any Cargo.toml change. The version requirements already admit 1.0.230." h.agentDefault;
+    };
+    requirements = {
+      h.req "deny-admits-the-graph"
+        "cargo-deny check reports no advisory, ban, license or source error for the workspace graph."
+        { "deny"; };
+    };
+    acceptance = {
+      h.observed "deny";
+    };
+    invariants = {
+      h.invariant "serde-only"
+        "The Cargo.lock change moves serde, serde_core and serde_derive from 1.0.229 to 1.0.230 with their checksums, and no other package."
+        h.agentDefault;
+    };
+    decisions = {
+      h.decided "patch-upgrade"
+        "The fix runs cargo update -p serde -p serde_core -p serde_derive, which locks the three crates at 1.0.230. deny.toml ignores no yanked crate."
+        "1.0.230 is a patch release of the same minor version, and the only dependent of serde in the root graph is a build dependency"
+        h.agentDefault
+        { "deny-admits-the-graph"; };
+    };
+  };
+
+item

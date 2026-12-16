@@ -47,6 +47,40 @@ to them.
 Supported host systems are the ones `flake.nix` declares: `x86_64-linux`,
 `aarch64-linux`, and `aarch64-darwin`.
 
+### 2a. Without Nix: the dev shell in Docker
+
+A host with Docker but no Nix runs the same dev shell in a container.
+`.github/docker/slime-dev.Dockerfile` builds an image that holds the dev
+shell, both pinned Rust toolchains, and the locked crates. The image holds no
+source; you mount your checkout at `/work`.
+
+Build the image once from the repository root, with submodules checked out:
+
+```sh
+docker build -f .github/docker/slime-dev.Dockerfile -t slime-dev .
+```
+
+Then run any command inside the dev shell:
+
+```sh
+docker run --rm -it -v "$PWD":/work \
+  -v slime-target:/work/target -v slime-build:/work/build \
+  slime-dev nix develop --command just run
+```
+
+Without a command, `docker run --rm -it -v "$PWD":/work slime-dev` opens an
+interactive dev shell.
+
+- The two named volumes keep the container's `target/` and `build/` apart
+  from a host build. They also persist the incremental build between runs.
+- Mount a regular clone. A `git worktree` checkout does not work, because
+  its `.git` file points to a path outside the mount.
+- The container runs as root, so files it writes into the checkout belong to
+  root on a Linux host.
+- The image is built for the host's architecture. Rebuild it after
+  `flake.lock`, `flake.nix`, `nix/`, or `sel4/pins.toml` changes; until then,
+  the dev shell downloads the difference on each entry.
+
 ## First boot
 
 ```sh

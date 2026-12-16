@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a25436-f5c6-703d-9e34-bb68ab4efa65" "zenoh-wildcard-
   "A Profile 0 peer subscribes with * and ** key expressions"
   "Profile 0 refuses every * and $ in a key expression, so a stock peer that subscribes to a set of keys, such as the Foxglove bridge on 0/**, is refused as wildcard-keyexpr and the link fails before its first frame. The session matches a Put to a peer subscription by byte equality of the key, so it has no way to send one Put to every key an expression includes. The change: a session built with an opt-in parameter takes a peer's subscription on a canonical expression of exact chunks, * and **, and sends a Put to every key that expression includes. A session built with the default parameters refuses every wildcard as before.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";

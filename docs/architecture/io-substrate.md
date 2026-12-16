@@ -20,6 +20,7 @@ Current owners:
 - shared ring adapters: `components/lib/src/`;
 - virtio-blk, virtio-net and virtio-rng drivers:
   `components/services/virtio-*-driver/`;
+- xHCI driver: `components/services/xhci-driver/`;
 - exact network destinations: `contracts/network-destination/v1/`;
 - declared network interface/MAC/address: `contracts/network-interface/v1/`;
 - declared entropy holders: `contracts/entropy-authority/v1/`;
@@ -73,15 +74,17 @@ completion rejection. Legitimate traffic must not stall or trigger device-input
 refusal; adversarial-device behavior is a separate source-proof scope below.
 
 The product's block and link paths are userspace drivers. `virtio-blk-driver`
-serves typed block requests over IO0 rings. `virtio-net-driver` exposes one
-bounded `LinkDevice` with duplex queueing and replenished receive buffers. The
+serves typed block requests over IO0 rings. `xhci-driver` serves one read-only
+IO0 ring for a USB stick, as the [BlockDevice stage](#blockdevice-stage) states.
+`virtio-net-driver` exposes one bounded `LinkDevice` with duplex queueing and
+replenished receive buffers. The
 boot selector retains a narrow pre-admission block reader compiled only into
 selector images; it is not a root product driver.
 
-All nine block compositions (`sel4-storage`, `sel4-store`, `sel4-rollback`,
+All ten block compositions (`sel4-storage`, `sel4-store`, `sel4-rollback`,
 `sel4-replay`, `sel4-generation`, `sel4-filesystem`, `sel4-recovery`,
-`sel4-transfer`, and `sel4-data-volume`) use `components/lib/src/block_io.rs` and
-userspace-driver rings.
+`sel4-transfer`, `sel4-data-volume`, and `sel4-usb-storage`) use
+`components/lib/src/block_io.rs` and userspace-driver rings.
 Their gates require driver authority, bring-up/release and root DMA reclamation,
 not a root block service. The selector reader is `boot_selector_block.rs` under
 `#[cfg(slime_boot_selector)]`; the root product has no block command/descriptor
@@ -109,9 +112,9 @@ know also stops it.
 `sel4-recovery` declares a writable recovery disk and byte-identity-checked
 read-only guard disk; `sel4-transfer` declares a source and receiver. Each has two
 driver instances; read-only refusal belongs to driver ring authority.
-`virtio-blk-driver` reports the rights its own ring holds and each request it
-refuses for them, so a gate observes the refusal from the component that
-enforces it rather than from the refused client.
+`virtio-blk-driver` and `xhci-driver` report the rights their own ring holds
+and each request they refuse for them. A gate therefore observes the refusal
+from the component that enforces it, not from the refused client.
 
 ### Interrupt dispatch
 
@@ -180,8 +183,9 @@ and a second boot checks that the root refuses a wrong identity.
 `components/services/xhci-driver` reads one USB device's descriptors through
 qemu-xhci on qemu-arm-virt. For a boot keyboard it then reads one key's press
 and release. For a bulk-only mass storage device it reads the device's
-identity, its capacity, and its first and last blocks. The `sel4-usb-xhci`
-composition gives it the PCI
+identity and its capacity. Without a block client it then reads the first and
+last blocks. With one, it serves the stick as a read-only `block/v2`
+BlockDevice. The `sel4-usb-xhci` composition gives it the PCI
 function's BAR 0, its interrupt source, and one DMA account of four pages in one
 mapping. Its budget entry declares DMA, so the root binds the function with bus
 mastering on. The driver receives no bus, device, or function number and no IRQ
@@ -224,6 +228,15 @@ The driver keeps at most one interrupt or bulk transfer queued at a time. Its
 event loop keeps only the first event that matches, so a second
 queued transfer could complete unseen.
 
+Every ring on page 1 holds 16 TRBs, and the driver keeps the last position
+for a link TRB. Only the bulk rings wrap. When a bulk transfer does not fit
+before the ring's end, the driver writes a link TRB at the next free position.
+The link TRB returns the controller to the ring's start and toggles the
+producer cycle. The one-transfer rule means the controller has consumed every
+TRB a wrap reuses. A TRB's buffer never crosses a 64 KiB boundary, so a bulk
+transfer is one TRB per 64 KiB segment. The TRBs are chained, and only the
+last one requests an interrupt.
+
 Every event arrives through the [interrupt dispatch](#interrupt-dispatch). On
 each wake the driver clears the interrupter's pending bit, drains the event
 ring, releases the event handler through ERDP, and then acknowledges the
@@ -265,9 +278,10 @@ protocol or seat delivery exists.
    sends TEST UNIT READY again.
 4. It sends READ CAPACITY(10) and reads the last logical block address and the
    block length. A block length other than 512 bytes stops the driver.
-5. It sends READ(10) of block 0, then of the last block. It reports each block
-   in four lines of 128 bytes, because a console record holds at most 1024
-   bytes.
+5. With a block client, it runs the [BlockDevice stage](#blockdevice-stage).
+   Without one, it sends READ(10) of block 0, then of the last block. It
+   reports each block in four lines of 128 bytes, because a console record
+   holds at most 1024 bytes.
 
 Each SCSI command crosses the bulk-only transport as two or three transfers.
 The driver waits for each transfer before it queues the next:
@@ -282,8 +296,8 @@ A failed transfer stops the driver with `[xhci-driver] fail:`. A status wrapper
 with a wrong signature or tag also stops it. So does a residue that differs from
 the bytes the data stage did not carry. Only the first TEST UNIT READY may
 return a failed command status. The driver sends no write, reads one logical
-unit, and has no bulk-only reset or stall recovery. No component other than
-the driver receives a block, and no block contract exists.
+unit, and has no bulk-only reset or stall recovery. In `sel4-usb-xhci` no
+component other than the driver receives a block.
 
 `just usb_mass_storage_check` boots one image twice. The first boot attaches a
 SuperSpeed stick to xHCI port 3 of eight. The second attaches a high-speed
@@ -297,6 +311,70 @@ compares the rest of each block through the driver's report and the trace's
 disk reads. The judge does not observe the one-transfer wait. A driver that
 queues the data stage and the status wrapper before one doorbell leaves the
 same capture and trace.
+
+#### BlockDevice stage
+
+The `sel4-usb-storage` composition runs init, `xhci-driver` and the unchanged
+`data-volume-probe`. The probe is the driver's one block client. The generation
+grants the probe's peer endpoint to the driver at slot 4. Its
+`block-authority/v1` table holds one row: ring 0 of the probe, read alone. The
+driver's budget differs from its `sel4-usb-xhci` budget in four values:
+
+| Budget | `sel4-usb-xhci` | `sel4-usb-storage` |
+|---|---|---|
+| DMA pages | 4 | 12: the driver's four pages and the client's eight-page window |
+| DMA mappings | 1 | 2 |
+| Outstanding requests | 0 | 8 |
+| Buffer loans | 0 | 4 |
+
+The driver serves the ring in these steps:
+
+1. Before it starts the controller, it resolves the client's request
+   notification. A generation without that binding wires no block client, and
+   the driver serves nothing.
+2. It receives the ring loan and the data-window loan and maps both. It maps
+   the window device-write into its own DMA account, as its second mapping.
+3. It reads its ring's rights through label 69 and reports them in its
+   `authority` line.
+4. After READ CAPACITY(10), it sends the capacity to the client and reports
+   `block ready`.
+5. It polls the request notification and the peer endpoint. It checks each
+   request's shape, then its slice, then the ring's authority, in the order
+   `virtio-blk-driver` uses.
+6. GEOMETRY returns the capacity. A READ inside the capacity becomes one
+   READ(10), whose data stage lands in the client's window at the request's
+   slice. Another operation the ring grants gets UNSUPPORTED.
+7. At the client's shutdown, it reports its served reads, sectors and
+   refusals, replies to the client, and halts the controller.
+
+A request the ring's authority does not grant gets a refusal line, and no
+command reaches the device. The root copies the authority table and enforces
+no block right.
+
+A READ(10) whose status wrapper reports a failed command status, or whose
+data stage is short, gets a device error. The driver then marks the ring dead,
+settles every outstanding request, and signals the client's completion and
+state notifications. Last, it halts the controller and fails. The death of the
+client takes the same path.
+
+A failed transfer during a served READ(10) takes neither path. A stalled data
+stage, a status wrapper with a wrong signature or tag, and a residue mismatch
+stop the driver with `[xhci-driver] fail:`, as in the mass storage stage. The
+driver then publishes no completion, marks no ring dead, and does not halt the
+controller. The driver recovers no failed command.
+It serves one ring, one client and one logical unit, with one request on the
+device at a time, and it sends no WRITE or FLUSH.
+
+`just usb_storage_block_check` boots one `sel4-usb-storage` image twice. The
+first boot attaches a SuperSpeed stick to xHCI port 3 of eight. The second
+attaches a high-speed stick to xHCI port 2 of four. Each disk holds a
+`contracts/data-volume/v1` volume: the exam's frame store at SuperSpeed, and
+the committed frame-store fixture at high speed. The probe validates its volume
+through the ring, and the driver refuses its one write. The judge requires each
+READ(10) the driver serves to appear once in QEMU's trace, the device's capture
+and the disk image, and the three records to agree. Both boots share one
+manifest, so the exam does not observe that the driver takes its rights from
+the generation.
 
 ### Data volumes
 

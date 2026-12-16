@@ -1,0 +1,129 @@
+-- The index of one exam's replay bundle.
+--
+-- A QEMU checker run with `--save <dir>` writes every input its judge reads into `<dir>`, then this
+-- index as `<dir>/index.zti`. A run with `--replay <dir>` reads the index through this contract, checks
+-- each named file against its length and SHA-256, and judges the saved inputs without building or
+-- booting anything. The index crosses a persistence boundary between two runs, so it is a versioned
+-- contract and not a text format either run parses by hand. `scripts/lib/exam_replay.py` writes and
+-- reads it.
+
+ReplayFile :: type {
+  path : Text;
+  bytes : Int;
+  sha256 : Text;
+};
+
+ReplayIndex :: type {
+  formatVersion : Int;
+  target : Text;
+  files : List ReplayFile;
+};
+
+FromData @ReplayFile :: derive
+FromData @ReplayIndex :: derive
+
+formatVersion :: Int = 1;
+
+-- A bundle holds at most this many files, each at most 64 MiB: a serial transcript, a trace, a
+-- device capture and a disk image per boot fit under both bounds.
+maxFiles :: Int = 64;
+maxFileBytes :: Int = 67108864;
+-- A target is a `just` recipe name; a path is relative, its segments separated by `/`.
+maxTargetBytes :: Int = 64;
+maxPathBytes :: Int = 128;
+maxSegments :: Int = 4;
+sha256Bytes :: Int = 32;
+
+d ::= import stdlib.data;
+l ::= import stdlib.list;
+r ::= import stdlib.result;
+t ::= import stdlib.text;
+
+-- The record is closed. `decode` reads the fields it knows and ignores the rest, so a field the
+-- contract does not name would pass unseen. `onlyFields` refuses one at the top level and in every
+-- file entry; a value that is not a record or a list is left to `decode`, which refuses it.
+indexFields :: List Text = { "formatVersion"; "target"; "files"; };
+fileFields :: List Text = { "path"; "bytes"; "sha256"; };
+
+named :: List Text -> d.DataField -> Bool
+  = names field => l.any (\name. name == field.name) names;
+
+onlyFields :: List Text -> Data -> Bool
+  = names data => match d.asRecord data {
+    | #ok { value = fields; } => l.all (named names) fields;
+    | #err { error = _; } => true;
+  };
+
+filesClosed :: Data -> Bool
+  = data => match d.field "files" data {
+    | #ok { value = value; } => match d.asList value {
+      | #ok { value = items; } => l.all (onlyFields fileFields) items;
+      | #err { error = _; } => true;
+    };
+    | #err { error = _; } => true;
+  };
+
+closed :: Data -> Bool
+  = data => onlyFields indexFields data && filesClosed data;
+
+-- Removing each permitted character in turn must leave nothing.
+only :: List Text -> Text -> Bool
+  = allowed value => t.length (l.fold (\rest character. t.replace character "" rest) value allowed) == 0;
+
+lowerHexDigits :: List Text = { "0"; "1"; "2"; "3"; "4"; "5"; "6"; "7"; "8"; "9"; "a"; "b"; "c"; "d"; "e"; "f"; };
+nameCharacters :: List Text = {
+  "a"; "b"; "c"; "d"; "e"; "f"; "g"; "h"; "i"; "j"; "k"; "l"; "m"; "n"; "o"; "p"; "q"; "r"; "s"; "t";
+  "u"; "v"; "w"; "x"; "y"; "z"; "0"; "1"; "2"; "3"; "4"; "5"; "6"; "7"; "8"; "9"; "-"; "_"; ".";
+};
+
+hexOf :: Int -> Text -> Bool
+  = bytes value => t.length value == bytes * 2 && only lowerHexDigits value;
+
+-- A segment is not empty, not `.` or `..`, and holds lowercase letters, digits, `-`, `_` and `.` only.
+segmentOk :: Text -> Bool
+  = segment => t.length segment >= 1 && segment != "." && segment != ".." && only nameCharacters segment;
+
+pathOk :: Text -> Bool
+  = path => t.length path >= 1 && t.length path <= maxPathBytes
+    && l.length (t.split "/" path) <= maxSegments && l.all segmentOk (t.split "/" path);
+
+fileOk :: ReplayFile -> Bool
+  = f => pathOk f.path && f.path != "index.zti" && f.bytes >= 0 && f.bytes <= maxFileBytes && hexOf sha256Bytes f.sha256;
+
+-- No path is named twice.
+distinct :: List ReplayFile -> Bool
+  = files => l.all (\f. l.length (l.filter (\g. g.path == f.path) files) == 1) files;
+
+indexOk :: ReplayIndex -> Bool
+  = index => index.formatVersion == formatVersion
+    && t.length index.target >= 1 && t.length index.target <= maxTargetBytes && only nameCharacters index.target
+    && l.length index.files >= 1 && l.length index.files <= maxFiles
+    && l.all fileOk index.files && distinct index.files;
+
+unknownField :: DecodeIssue
+  = { path = {;}; error = #custom { message = "a field the contract does not name"; }; };
+
+outOfBounds :: DecodeIssue
+  = { path = {;}; error = #custom { message = "a value outside the bounds the contract declares"; }; };
+
+bounded :: Validation DecodeIssue ReplayIndex -> Validation DecodeIssue ReplayIndex
+  = checked => match checked {
+    | #valid { value = index; } => if indexOk index then #valid { value = index; } else r.invalidOne outOfBounds;
+    | #invalid { errors = errs; } => #invalid { errors = errs; };
+  };
+
+decodeIndex :: Data -> Validation DecodeIssue ReplayIndex
+  = data => if closed data then bounded (decode data) else r.invalidOne unknownField;
+
+{
+  ReplayFile =;
+  ReplayIndex =;
+  decodeIndex =;
+  formatVersion =;
+  maxFiles =;
+  maxFileBytes =;
+  maxTargetBytes =;
+  maxPathBytes =;
+  maxSegments =;
+  sha256Bytes =;
+}

@@ -741,6 +741,7 @@ impl Params {
             batch: GRAPH_BATCH_BYTES - super::STREAM_LENGTH_BYTES,
             key: GRAPH_KEY_BYTES,
             payload: GRAPH_BATCH_BYTES,
+            wildcards: false,
         },
         announced: GRAPH_BATCH_BYTES as u16,
         fragments: false,
