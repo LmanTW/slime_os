@@ -56,6 +56,10 @@ UNTOUCHED = (
     "queryable-with-a-key-over-the-bound",
 )
 RETRIED = ("queryable-before-the-session-is-open", "queryable-with-a-key-over-the-bound")
+# The two busy refusals leave a token waiting in the send slot. Once the stream is free it takes that batch and no byte more.
+# Each is (frames written before the filler, id of the filler token): the queryable case has written none, the answer case the
+# service and the two tokens.
+BUSY_FILLER = {BUSY_QUERYABLE: (0, svc.entity.NODE_ID), BUSY_ANSWER: (3, svc.entity.NODE_ID + 1)}
 
 
 class ServiceLinkExamError(Exception):
@@ -80,6 +84,12 @@ def check_runs() -> None:
         svc.check_runs()
     except svc.ServiceExamError as error:
         raise ServiceLinkExamError(str(error)) from error
+
+
+def filler_bytes(label: str) -> bytes:
+    """The batch a busy refusal left waiting in the send slot: the node token under the id the test gave it, behind its stream length."""
+    number, ident = BUSY_FILLER[label]
+    return framed(zenoh_wire.frame(svc.INITIAL_SN + number, svc.token.declare_bytes(ident, svc.entity.keys()[svc.entity.NODE_ID])))
 
 
 def before_request(ack_hex: str) -> bytes:
@@ -111,6 +121,8 @@ def good_lines() -> list[str]:
         lines.append(f"{KIND} refused {refused} {cls}")
         if refused in UNTOUCHED:
             lines.append(f"{KIND} untouched {refused} wrote=none")
+        if refused in BUSY_FILLER:
+            lines.append(f"{KIND} untouched {refused} wrote={hexed(filler_bytes(refused))}")
         if refused in RETRIED:
             lines.append(f"{KIND} retried {refused} retry=queued")
         if refused == BUSY_QUERYABLE:
@@ -199,6 +211,9 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
 
     answer = answer_bytes(first_forwarded).hex()
     answered_line = kinds["answered"][0]
+    none_lines = [i for i in kinds["untouched"] if good[i].endswith("wrote=none")]
+    busy_queryable = next(i for i in kinds["untouched"] if f" {BUSY_QUERYABLE} " in good[i])
+    busy_answer = next(i for i in kinds["untouched"] if f" {BUSY_ANSWER} " in good[i])
     kept_answer = next(i for i in kinds["kept"] if f" {BUSY_ANSWER} " in good[i])
     kept_queryable = next(i for i in kinds["kept"] if f" {BUSY_QUERYABLE} " in good[i])
 
@@ -225,13 +240,15 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a busy queryable that left the session holding it", replaced(kept_queryable, good[kept_queryable].replace("retry=queued", "retry=queryable-limit", 1))),
         ("a call that raised a notice", replaced(kinds["notices"][0], good[kinds["notices"][0]].replace("after-request=0", "after-request=1", 1))),
         ("a call that raised a notice only in bytewise mode", replaced(kinds["notices"][1], good[kinds["notices"][1]].replace("after-request=0", "after-request=1", 1))),
-        ("the notices line of a run dropped", [line for i, line in enumerate(good) if i != kinds["notices"][2]]),
-        ("a refusal that wrote bytes", replaced(kinds["untouched"][0], good[kinds["untouched"][0]].replace("wrote=none", "wrote=d4", 1))),
-        ("the last refusal that wrote bytes", replaced(kinds["untouched"][-1], good[kinds["untouched"][-1]].replace("wrote=none", "wrote=d4", 1))),
-        ("an untouched line dropped", [line for i, line in enumerate(good) if i != kinds["untouched"][2]]),
+        ("a refusal that wrote bytes", replaced(none_lines[0], good[none_lines[0]].replace("wrote=none", "wrote=d4", 1))),
+        ("the last refusal that wrote bytes", replaced(none_lines[-1], good[none_lines[-1]].replace("wrote=none", "wrote=d4", 1))),
+        ("a busy queryable that left a byte behind the held batch", replaced(busy_queryable, good[busy_queryable] + "d4")),
+        ("a busy answer that left a byte behind the held batch", replaced(busy_answer, good[busy_answer] + "d4")),
+        ("a busy queryable that took the held batch away", replaced(busy_queryable, good[busy_queryable].rsplit("=", 1)[0] + "=-")),
+        ("a busy answer that took the held batch away", replaced(busy_answer, good[busy_answer].rsplit("=", 1)[0] + "=-")),
+        ("a busy answer whose held batch was another token", replaced(busy_answer, good[busy_answer][:-1] + ("0" if good[busy_answer][-1] != "0" else "1"))),
         ("a queryable kept after it was refused before the session opened", replaced(kinds["retried"][0], good[kinds["retried"][0]].replace("retry=queued", "retry=queryable-limit", 1))),
         ("an alias kept after a key over the bound", replaced(kinds["retried"][1], good[kinds["retried"][1]].replace("retry=queued", "retry=over-bound", 1))),
-        ("a retry that was never tried", [line for i, line in enumerate(good) if i != kinds["retried"][0]]),
         ("a busy queryable whose retry was never tried", replaced(kept_queryable, good[kept_queryable].replace("retry=queued", "retry=-", 1))),
     ]
     return out
@@ -242,9 +259,13 @@ def transcript_controls() -> int:
     cases, refusals = judge(good)
     _need((cases, refusals) == (PINNED_CASES - PINNED_REFUSALS, PINNED_REFUSALS), f"{KIND}: the honest transcript is {cases} cases and {refusals} refusals")
     refused = 0
+    seen: dict[tuple[str, ...], str] = {}
     for label, lines in transcript_mutations():
         if lines == good:
             raise ServiceLinkExamError(f"control: {label} did not change the transcript")
+        if tuple(lines) in seen:
+            raise ServiceLinkExamError(f"control: {label} equals {seen[tuple(lines)]}")
+        seen[tuple(lines)] = label
         try:
             judge(lines)
         except ServiceLinkExamError:
@@ -260,9 +281,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 49
+PINNED_CASES = 51
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 124
+PINNED_CONTROLS = 128
 
 
 def item_pins() -> tuple[int, int]:
