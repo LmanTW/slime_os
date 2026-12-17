@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2827e-8ffd-776e-b647-8006f7bc75a3" "zenoh-serial-by
   "A Zenoh link reads and writes a serial port through a byte adapter that frames each batch as z-serial does"
   "A Zenoh link reads and writes a byte stream whose batches carry a 2-byte length. A serial line carries one z-serial frame for each batch and no length. The framer exists. The PL011 driver serves `serial-device` v2 with a write of at most 52 bytes and a read of at most 48 bytes. Nothing joins the three, so no link can run over the port. The decision record `docs/decisions/zenoh-link-transports.md` plans a serial link and puts the receive ring first. QEMU's PL011 holds back bytes the guest has not read, so a ring is not observable there. The human chose this adapter before the ring.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_serial_link*";
       "components/lib/src/lib.rs";
