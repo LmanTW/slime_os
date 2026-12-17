@@ -25,25 +25,25 @@ item :: s.Item = (h.task "01a2830f-6ced-7378-b1d5-222ec10b4379" "zenoh-rmw-servi
         "A client-role link queues, in order, the declaration of the service key alias and of its queryable with the info extension, then the token of the node and the token of its service server, each at the next sequence number after the OPEN_SYN. The bytes equal what the session writes for the same calls, behind a stream length, in each captured run and in both feeding modes."
         { "zenoh_rmw_service_link_check"; };
       h.req "service-link-holds-the-call"
-        "After the router's REQUEST is fed and the link pumped, the session of the link holds the request's id, body and attachment, and the link has raised no notice for it. The three runs are the two captured and the service exam's derived third, so a link that reports a constant is told from one that reports the request."
+        "After the router's REQUEST is fed and the link pumped, the session of the link holds the request's id, body and attachment, and the link has raised no notice for it: the owner drains the notices before the request and counts none after it. The three runs are the two captured and the service exam's derived third, so a link that reports a constant is told from one that reports the request."
         { "zenoh_rmw_service_link_check"; };
       h.req "service-link-answers-the-call"
         "The link queues the answer to the call its session holds as one FRAME at the next sequence number: a RESPONSE whose put carries an attachment that repeats the request's sequence number, then a RESPONSE_FINAL, under the request's own id. The session then holds no request. The bytes equal the answer the service exam builds for each run."
         { "zenoh_rmw_service_link_check"; };
       h.req "service-link-refuses-what-must-stay-refused"
-        "A link with no client role refuses the answer as `invalid-config`. A client-role link refuses an answer with no request held, a queryable before the session is open, a second queryable, a queryable or an answer while the send slot holds a batch, and a key over the bound, each by name. A refused answer leaves the request held, and a refused queryable leaves the session without it, so the same declaration is queued once the stream is free."
+        "A link with no client role refuses the answer as `invalid-config`. A client-role link refuses an answer with no request held, a queryable before the session is open, a second queryable, a queryable or an answer while the send slot holds a batch, and a key over the bound, each by name. Each refusal wrote no byte to the stream, even after the stream was free to take one. A refused answer leaves the request held. A refused queryable leaves the session without it, so the same declaration is queued once the cause is gone: after the session opens, after a key over the bound, and after the send slot frees."
         { "zenoh_rmw_service_link_check"; };
       h.req "defaults-unchanged"
         "A link built as before behaves exactly as before. The links, the client role, the client Put, the token, the topics and the graph-client exams, and the service exam, are reproduced unchanged."
         { "zenoh_links_check"; "zenoh_rmw_client_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_token_check"; "zenoh_rmw_service_check"; "zenoh_rmw_caller_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 102 corrupted records before it judges the real run: 92 mutated transcripts and 10 corrupted captures."
+        "The judge refuses 124 corrupted records before it judges the real run: 114 mutated transcripts and 10 corrupted captures."
         { "zenoh_rmw_service_link_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_service_link_check" {
-        h.count "casesObserved" 36;
-        h.count "negativeControlsRefused" 102;
+        h.count "casesObserved" 49;
+        h.count "negativeControlsRefused" 124;
       };
       h.observed "zenoh_links_check";
       h.observed "zenoh_rmw_client_check";

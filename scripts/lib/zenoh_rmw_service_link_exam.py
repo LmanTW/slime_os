@@ -47,6 +47,15 @@ REFUSALS = (
 )
 BUSY_ANSWER = "answer-while-the-send-slot-is-busy"
 BUSY_QUERYABLE = "queryable-while-the-send-slot-is-busy"
+# The refusals after which the stream is shown to have taken no byte, and the two after which the declaration is retried.
+UNTOUCHED = (
+    "answer-with-no-client-role",
+    "answer-before-any-request",
+    "queryable-before-the-session-is-open",
+    "second-queryable",
+    "queryable-with-a-key-over-the-bound",
+)
+RETRIED = ("queryable-before-the-session-is-open", "queryable-with-a-key-over-the-bound")
 
 
 class ServiceLinkExamError(Exception):
@@ -94,11 +103,16 @@ def good_lines() -> list[str]:
         for mode in MODES:
             lines.append(f"{KIND} sent {name} {mode} {hexed(before_request(ack))}")
             lines.append(f"{KIND} request {name} {mode} id={request['id']} body={request['body'].hex()} attachment={request['attachment'].hex()}")
+            lines.append(f"{KIND} notices {name} {mode} after-request=0")
             lines.append(f"{KIND} answered {name} {mode} wrote={hexed(answer_bytes(forwarded))} request=none")
             lines.append(f"{KIND} ok {name}-{mode}")
     first = svc.parse_request(bytes.fromhex(svc.data.RUNS[0][4]))
     for refused, cls in REFUSALS:
         lines.append(f"{KIND} refused {refused} {cls}")
+        if refused in UNTOUCHED:
+            lines.append(f"{KIND} untouched {refused} wrote=none")
+        if refused in RETRIED:
+            lines.append(f"{KIND} retried {refused} retry=queued")
         if refused == BUSY_QUERYABLE:
             lines.append(f"{KIND} kept {refused} retry=queued")
         if refused == BUSY_ANSWER:
@@ -144,7 +158,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     def replaced(index: int, text: str) -> list[str]:
         return [text if i == index else line for i, line in enumerate(good)]
 
-    kinds = {kind: [i for i, line in enumerate(good) if line.startswith(f"{KIND} {kind} ")] for kind in ("fed", "sent", "request", "answered", "ok", "refused", "kept")}
+    kinds = {kind: [i for i, line in enumerate(good) if line.startswith(f"{KIND} {kind} ")] for kind in ("fed", "sent", "request", "notices", "answered", "ok", "refused", "untouched", "retried", "kept")}
     out: list[tuple[str, list[str]]] = [
         ("an empty transcript", []),
         ("a line that is not a service link exam line", [*good, "service ok service-1"]),
@@ -209,6 +223,15 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a busy answer that dropped the request", replaced(kept_answer, good[kept_answer].replace("request=1", "request=none", 1))),
         ("a busy answer that kept another request", replaced(kept_answer, good[kept_answer].replace("request=1", "request=7", 1))),
         ("a busy queryable that left the session holding it", replaced(kept_queryable, good[kept_queryable].replace("retry=queued", "retry=queryable-limit", 1))),
+        ("a call that raised a notice", replaced(kinds["notices"][0], good[kinds["notices"][0]].replace("after-request=0", "after-request=1", 1))),
+        ("a call that raised a notice only in bytewise mode", replaced(kinds["notices"][1], good[kinds["notices"][1]].replace("after-request=0", "after-request=1", 1))),
+        ("the notices line of a run dropped", [line for i, line in enumerate(good) if i != kinds["notices"][2]]),
+        ("a refusal that wrote bytes", replaced(kinds["untouched"][0], good[kinds["untouched"][0]].replace("wrote=none", "wrote=d4", 1))),
+        ("the last refusal that wrote bytes", replaced(kinds["untouched"][-1], good[kinds["untouched"][-1]].replace("wrote=none", "wrote=d4", 1))),
+        ("an untouched line dropped", [line for i, line in enumerate(good) if i != kinds["untouched"][2]]),
+        ("a queryable kept after it was refused before the session opened", replaced(kinds["retried"][0], good[kinds["retried"][0]].replace("retry=queued", "retry=queryable-limit", 1))),
+        ("an alias kept after a key over the bound", replaced(kinds["retried"][1], good[kinds["retried"][1]].replace("retry=queued", "retry=over-bound", 1))),
+        ("a retry that was never tried", [line for i, line in enumerate(good) if i != kinds["retried"][0]]),
         ("a busy queryable whose retry was never tried", replaced(kept_queryable, good[kept_queryable].replace("retry=queued", "retry=-", 1))),
     ]
     return out
@@ -237,9 +260,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 36
+PINNED_CASES = 49
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 102
+PINNED_CONTROLS = 124
 
 
 def item_pins() -> tuple[int, int]:
