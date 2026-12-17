@@ -1125,7 +1125,7 @@ The bounds hold before the bytes they name are taken:
 | Body | 512 bytes |
 | Records in a body | 8 |
 | Links in a record | 8 |
-| Locators in a record | 4, each at most 64 bytes |
+| Locators in a record | 4, each 1 to 64 bytes of UTF-8 |
 | ZID | 1 to 16 bytes, not ending in a zero byte |
 | Node id, sequence number, link | 32 bits |
 
@@ -1139,6 +1139,7 @@ directions. Each fault below is a refusal:
 | A body with no record | `malformed-message` |
 | A record with an option bit the codec does not name | `malformed-message` |
 | A ZID of length 0, or a ZID that ends in a zero byte | `malformed-message` |
+| An empty locator, or a locator that is not UTF-8 | `malformed-message` |
 | A role byte other than 1, 2 or 4 | `unsupported-whatami` |
 | A count, length, node id, sequence number or link above its bound | `over-bound` |
 | A number that does not fit 32 bits | `over-bound` |
