@@ -83,11 +83,13 @@ failed TLS check. The owner dropped vsock: this record plans no vsock link.
   serial port, bound to `sel4_serial_graph_check`, and `check-sel4-component-graph.py` has its `sel4-serial` arm. No
   `pl011-driver`, no `serial-probe` and no `sel4-serial` composition exist. `serial-device/v1` has no read operation.
   That exam grades the port and the driver. It excludes framing and receive buffering beyond one reply per read. The
-  serial slice reuses it for the port and writes its own exams for the framer, the receive ring and the stock peer.
+  serial slice reuses it for the port and writes its own exams for the framer, the adapter, the receive ring and the stock peer.
   This split is an agent default.
-- **The read path is new, and the PL011 driver owns it.** The PL011 driver must receive bytes into a bounded ring. A
-  receive overrun is counted and the affected frame is dropped by the framer. The driver never waits without a deadline,
-  as `uart16550.rs` already holds for transmit.
+- **The read path is new, and the PL011 driver owns it.** The driver polls and returns at most 48 bytes for each read. It
+  never waits without a deadline, as `uart16550.rs` already holds for transmit. The adapter holds no receive ring.
+  QEMU's `pl011_can_receive` returns the free FIFO slots, so the host holds back the rest and no booted run overruns. A
+  ring is not observable under QEMU. A host-only item adds it for a real UART, and it counts an overrun and drops the
+  affected frame. The owner chose the adapter before the ring on 2026-12-17.
 - **The line is a capability, not ambient.** A composition grants one holder one serial device with `read` and `write`
   rights. The grant follows `serial-device/v1` and extends it in a new version. The wire contract stays a Zutai schema.
   An existing `serial-device/v1` operation does not change.

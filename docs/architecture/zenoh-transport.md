@@ -1253,6 +1253,27 @@ the Rust test `zenoh_tokens::the_peer_tokens_exam` prints the values it decoded.
 eclipse-zenoh 1.0.0 encoder wrote. No exam compares a token frame with the upstream crates in both directions;
 `zenoh-peer-tokens-xcheck` plans that.
 
+## Serial link
+
+`SerialLink` in `components/lib/src/zenoh_serial_link.rs` is a `ByteLink` over a serial device. It sits between `LinkOf` and the
+device, so the link and the session are unchanged. A serial line carries one z-serial frame for each batch and no length
+prefix. The adapter removes the 2-byte length from each batch the link sends and restores it on each frame it delivers.
+
+- **Send.** The adapter collects a batch, frames it with `zenoh_serial::encode`, and writes the frame in pieces of at most 52
+  bytes, the payload of `serial-device` v2. A prefix of 0 or above 1500 resets the link before any byte reaches the device.
+- **Partial write.** The adapter keeps the rest of a frame the device took in part. It writes the rest on the next `send` or
+  `recv`. An open link calls `recv` on every pump. A closed link and a link with a full framer do not. While `write_pending()`
+  is true, the owner calls `recv` with an empty buffer until it is false.
+- **Receive.** The adapter reads at most 48 bytes, the data of `serial-device` v2, and feeds the framer's `Receiver` up to each
+  sentinel. A frame that fails its checks is dropped and counted. A frame with no data is dropped and counted, because the
+  link reads a zero length as an empty batch and ends.
+- **Failure.** Any device error resets the link. An empty read is a would-block, not a failure.
+- **No ring.** The adapter holds the last reply of the device and no more. QEMU's PL011 holds back host bytes until the guest
+  reads, so a booted run cannot overrun it. A receive ring is a later item for a real UART.
+
+`Device` is a trait with `write` and `read`. No implementation of it over the PL011 endpoint exists yet, so no booted link
+runs over the port. `just zenoh_serial_link_check` judges the adapter over a scripted device, and not the driver.
+
 ## Limitations
 
 - `sel4-zenoh` crosses the loopback backend, so there is no packet capture there. The
@@ -1340,6 +1361,11 @@ eclipse-zenoh 1.0.0 encoder wrote. No exam compares a token frame with the upstr
 - `just zenoh_tokens_check` — six token frames built from named values and decoded to those values, three scenarios of
   the session's token table by id, and eight variants refused by name and class. Two frames carry bytes the
   eclipse-zenoh 1.0.0 encoder wrote. The judge `scripts/lib/zenoh_tokens_exam.py` refuses 43 corrupted records;
+- `just zenoh_serial_link_check` — 49 lines a Rust test prints from the adapter over a scripted device: 21 sends, 16 receives,
+  8 device failures, a partial write, 2 bad length prefixes, and the first batch of a connector link. The judge derives each
+  line from the z-serial host reference `scripts/lib/zserial_wire.py`, which reproduces 56 stock vectors first. It
+  requires the connector's first batch to be the INIT_SYN of `scripts/lib/zenoh_links_exam.py`. The judge refuses 250
+  corrupted records;
 - `just zenoh_rmw_check` — 60 batches from three sessions of an `rmw_zenoh_cpp` peer, replayed into a graph
   session. The host reference `scripts/lib/zenoh_rmw_wire.py` writes every captured frame again byte for
   byte. The session's `INIT_ACK` and its silence after the handshake are judged. 11 variants are
