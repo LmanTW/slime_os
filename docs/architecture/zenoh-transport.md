@@ -20,6 +20,7 @@ Owners:
   `contracts/zenoh-rmw-session/v1/`, `contracts/zenoh-rmw-graph/v1/` and, for the samples,
   `contracts/zenoh-rmw-data/v1/`;
 - scouting datagrams: `components/lib/src/zenoh_scouting.rs` (see [Scouting](#scouting));
+- link-state body of an OAM, the gossip of a stock node: `components/lib/src/zenoh_linkstate.rs` (see [Link-state gossip](#link-state-gossip));
 - link configurations: `contracts/zenoh-link-limits/v1/` judges a named configuration, and
   `zenoh_profile0/limits.rs` states the same arithmetic in Rust; FRAGMENT:
   `zenoh_profile0/fragment.rs`; reassembly into storage the component lends:
@@ -1103,8 +1104,76 @@ Known limits:
 - For the locator count `220901aaffffffffff`, five continuation bytes and no last byte, the codec says `leb128-overflow` and the
   reference says `truncated`. Both refuse it, and no exam row holds it.
 - The exam runs on the host. No socket, component, composition or QEMU boot carries scouting, and the codec answers no SCOUT.
-- Gossip is not decoded. No capture of it is in the repository.
+- Scouting does not carry gossip. The [link-state codec](#link-state-gossip) reads the gossip of a connected node.
 - `just zenoh_scouting_check` is in no aggregate.
+
+## Link-state gossip
+
+`components/lib/src/zenoh_linkstate.rs` reads and writes the body of the gossip that stock eclipse-zenoh 1.0.0 peers and routers
+send after the handshake. Each telling is an `OAM` message of id 1. Its body lists link-state records. A record holds a node id
+(`psid`) and a sequence number (`sn`). It may hold a ZID, a role and a list of locators. It always holds a list of links, and a
+link is the node id of a neighbour.
+
+The session still accepts that `OAM` and ignores its body, as the Boundary section says. The codec is a pure function of the
+body. It keeps no routing table, sends nothing, reads no clock and opens no socket. No component links it. A locator in a record
+is text that the sender chose. It grants no authority, and no node connects to it.
+
+The bounds hold before the bytes they name are taken:
+
+| Bound | Value |
+| --- | --- |
+| Body | 512 bytes |
+| Records in a body | 8 |
+| Links in a record | 8 |
+| Locators in a record | 4, each at most 64 bytes |
+| ZID | 1 to 16 bytes, not ending in a zero byte |
+| Node id, sequence number, link | 32 bits |
+
+A role is the byte 1 for a router, 2 for a peer or 4 for a client. A HELLO uses another encoding.
+
+A record with no ZID names no node. An empty locator list differs from no locator list, and the codec keeps them apart in both
+directions. Each fault below is a refusal:
+
+| Fault | Refusal class |
+| --- | --- |
+| A body with no record | `malformed-message` |
+| A record with an option bit the codec does not name | `malformed-message` |
+| A ZID of length 0, or a ZID that ends in a zero byte | `malformed-message` |
+| A role byte other than 1, 2 or 4 | `unsupported-whatami` |
+| A count, length, node id, sequence number or link above its bound | `over-bound` |
+| A number that does not fit 32 bits | `over-bound` |
+| A number of 5 bytes with a continuation bit on the last byte | `leb128-overflow` |
+| A non-canonical number | `leb128-noncanonical` |
+| A body that ends inside a record | `truncated` |
+| A byte after the last record | `trailing-bytes` |
+
+The upstream source reads a body with no record and an unknown option bit as accepted. No run observed the stock reader on
+either. The codec refuses both on purpose.
+
+Each class belongs to `contracts/zenoh-profile/v1`. The codec adds none.
+
+`encode` writes as it checks. It refuses with the class of the first fault it reaches in record order. A body that passes 512
+bytes before a later record's own fault is therefore `over-bound`.
+
+`scripts/lib/zenoh_linkstate_exam.py` judges the codec against `scripts/lib/zenoh_linkstate_capture.py`. The capture holds 21
+bodies from four runs of stock nodes on `lo`, with multicast scouting off and gossip on. A recording TCP proxy sat on each
+link. The runs are three peers, two routers and a peer, a router and two peers, and two peers where one has no listener. The
+widest captured body is 109 bytes and holds 3 records.
+
+The judge names the node each record describes. It reads the ZID of a record in reverse byte order and pads it to 32 digits. The
+result equals the printed ZID of exactly one node of the run, and the role byte equals that node's role. A reference codec in
+the exam writes each captured body byte for byte. The host test `zenoh_linkstate::tests::the_linkstate_exam` receives every body and node it judges,
+26 hostile bodies, 12 encoder inputs and 3 widest bodies in `ZENOH_LINKSTATE_CAPTURES`. It prints the bytes with each verdict. The
+widest bodies include one of exactly 512 bytes, and a body of 513 bytes is refused in both directions. The exam judges 118
+cases and 38 refusals, and it refuses 385 corrupted records.
+
+Known limits:
+
+- Every byte comes from one wheel, `eclipse-zenoh` 1.0.0, in four runs on the loopback of one x86_64 Linux host.
+- No record of a client node, and no run where a node sends a second link-state after its first, was captured.
+- The captured ZIDs are all 16 bytes. The shorter forms are judged against the reference codec only.
+- No node sends gossip, builds a routing table or acts on a record. The session ignores the body.
+- `just zenoh_linkstate_check` is in no aggregate.
 
 ## Queries
 
@@ -1401,6 +1470,9 @@ eclipse-zenoh 1.0.0 encoder wrote. No exam compares a token frame with the upstr
 - `just zenoh_scouting_check` — a codec for the SCOUT and HELLO datagrams of Zenoh scouting against the bytes a stock
   eclipse-zenoh 1.0.0 peer wrote and answered: 78 cases, 29 refusals and 276 controls. No socket runs; explicit, not part
   of `all`;
+- `just zenoh_linkstate_check` — a codec for the link-state body of an `OAM` message against 21 bodies that stock
+  eclipse-zenoh 1.0.0 peers and routers wrote while they gossiped: 118 cases, 38 refusals and 385 controls. No socket runs;
+  explicit, not part of `all`;
 - `just zenoh_rmw_booted_check` — the `sel4-zenoh-rmw` boot: 17 cases and 65 controls, and the arm under QEMU;
   explicit, not part of `all`;
 - `just zenoh_router_boot_check` — the `sel4-zenoh-router` boot: 20 cases and 67 controls, and the arm under QEMU;
