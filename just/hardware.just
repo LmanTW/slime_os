@@ -703,7 +703,7 @@ zenoh_serial_link_check:
 
 # Judges the device binding of the serial adapter. The binding turns each write and read of the adapter into one `serial-device` v2
 # request and each reply into the call's result. A Rust test under the module path `zenoh_serial_device::` prints one line for each
-# write, each read, each refusal and each invalid reply, and two lines for a link served by the real `pl011_serve::serve`. The judge
+# write, each read, each refusal and each invalid reply, and four lines for a link over the binding. The judge
 # builds each request from the layout of `contracts/serial-device/v2`. The expectation is scripts/lib/zenoh_serial_device_exam.py.
 # The recipe is in no aggregate. It fails until the binding lands.
 [group('hardware')]

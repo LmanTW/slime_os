@@ -13,7 +13,9 @@ of the binding.
 * A buffer of no byte sends no request.
 * A reply of no-device is a missing device. Every other refusal, and a read that times out, is a device fault.
 * A missing reply, a reply of another protocol, and a count that the request could not have moved are a bad reply.
-* A link over the binding and the real `pl011_serve::serve` writes the INIT_SYN frame to the port and delivers a frame it reads.
+* A link over the binding and a peer that runs `pl011_serve::serve` writes the INIT_SYN frame to the port and delivers a frame it reads.
+  `serve` with no port answers no-device, and the binding reports it for a write and for a read. No line shows that the test's peer
+  calls `serve`, so the item lists that as unobserved.
 
 The judge is trusted only after it refuses a corrupted transcript, so the controls run before the test does.
 """
@@ -93,6 +95,7 @@ WRITES = (
     ("status-malformed", 4, "malformed", 0, "err fault"),
     ("count-over-length", 4, "ok", 5, "err bad-reply"),
     ("count-short-of-ok", 4, "ok", 3, "err bad-reply"),
+    ("timeout-count-over-length", 10, "timeout", 11, "err bad-reply"),
 )
 # The reply is not a valid v2 reply: a missing reply, and a reply of another protocol.
 WRITE_BAD = (("no-reply", "err bad-reply"), ("bad-magic", "err bad-reply"))
@@ -107,6 +110,8 @@ READS = (
 READ_ERRORS = (
     ("status-no-device", 16, "no-device", "err no-device"),
     ("status-device-error", 16, "device-error", "err fault"),
+    ("status-bad-length", 16, "bad-length", "err fault"),
+    ("status-bad-op", 16, "bad-op", "err fault"),
     ("status-timeout", 16, "timeout", "err fault"),
     ("status-malformed", 16, "malformed", "err fault"),
     ("count-over-length", 16, "ok", "err bad-reply"),
@@ -142,6 +147,8 @@ def good_lines() -> list[str]:
     batch = link_exam.reference_syn()
     out.append(f"end connector-first-send {wire.encode(batch).hex()}")
     out.append(f"end recv-b{RECV_BATCH} {link_exam.link_stream(link_exam.payload(RECV_BATCH)).hex()}")
+    out.append("end no-port-write err no-device")
+    out.append("end no-port-read err no-device")
     return out
 
 
@@ -212,6 +219,9 @@ def _mutations(line: str) -> list[tuple[str, str]]:
             changes.append(("the magic changed", f"{kind} {name} {_flip(req, 0)} {result}"))
             changes.append(("no request sent", f"{kind} {name} - {result}"))
         return changes
+    if kind == "end" and fields[2] == "err":
+        other = "fault" if fields[3] != "fault" else "no-device"
+        return [("an error reported as ok", f"end {fields[1]} ok"), (f"{fields[3]} reported as {other}", f"end {fields[1]} err {other}")]
     if kind == "end":
         return [("one nibble of the stream changed", f"end {fields[1]} {_flip(fields[2], len(fields[2]) // 2)}"),
                 ("the stream cut short", f"end {fields[1]} {fields[2][:-2]}")]
@@ -241,16 +251,17 @@ def transcript_controls() -> int:
     return refused
 
 
-def contract_controls() -> int:
-    """The judge reads its numbers from the contract, so the contract's own values must be the ones the layout needs."""
+def contract_preconditions() -> None:
+    """The judge reads its numbers from the contract, so the contract's own values must be the ones the layout needs.
+    These checks refuse no input, so they are not counted as controls."""
     _need((MAX_WRITE, MAX_READ, OP_WRITE, OP_READ, VERSION) == (52, 48, 1, 2, 2), "control: the contract's numbers are not the ones this exam was written for")
     _need(len(request(OP_WRITE, 1, b"x")) == 64, "control: a request is not 64 bytes")
     _need(request(OP_READ, 8, b"") != request(OP_WRITE, 8, b""), "control: a read request equals a write request")
-    return 3
 
 
 def all_controls() -> int:
-    return transcript_controls() + contract_controls() + fact_controls()
+    contract_preconditions()
+    return transcript_controls() + fact_controls()
 
 
 def item_pins() -> tuple[int, int]:

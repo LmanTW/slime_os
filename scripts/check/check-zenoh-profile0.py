@@ -5662,8 +5662,8 @@ def serial_link_main(controls_only: bool) -> int:
     return 0
 
 
-SERIAL_DEVICE_CASES = 31
-SERIAL_DEVICE_CONTROLS = 261
+SERIAL_DEVICE_CASES = 36
+SERIAL_DEVICE_CONTROLS = 293
 SERIAL_DEVICE_FILTER = "zenoh_serial_device::"
 # The exam's own Rust test, by name: a filter that matches nothing passes silently.
 SERIAL_DEVICE_TESTS = ("zenoh_serial_device::the_device_exam",)
