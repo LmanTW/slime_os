@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2830f-6ced-7378-b1d5-222ec10b4379" "zenoh-rmw-servi
   "A client-role Profile 0 link serves a ROS service call"
   "A client-role session serves a ROS service call, and no link carries one. `LinkOf::absorb` drops the query events, and the link has no method that declares a queryable or answers a call, so an owner of a link cannot make a router forward a call to it. This item gives a link with the client role two methods. `declare_queryable` queues the declaration of the service key and of its queryable, which the session writes complete. `answer_service` queues the answer to the call the session holds. The link raises no notice for a call. The owner reads the call from the session after a pump, as it reads a token set, so `Notice` gains no variant and the exhaustive matches on it in `zenoh_node.rs`, `zenoh-peer` and `lidar-publisher` are unchanged. The calling direction needs the reply payload, which only the `ReplyDelivered` event holds, so it needs a notice and is a later item. The decision record zenoh-ros-services.md chose the server direction first, and the human chose it again for the link.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_link.rs";
       "components/lib/src/zenoh_link/**";
