@@ -8,13 +8,14 @@
 
 use super::lane::DEFAULT_PRIORITY;
 use super::{
-    ATTACHMENT_GID_LEN_AT, Bounds, CONSOLIDATION_LATEST, EXT_ATTACHMENT, EXT_QOS_NETWORK,
-    EXT_QOS_UNIT, EXT_RESPONDER, EXT_TIMEOUT, EXT_WIRE_EXPR, FLAG_BIT5, FLAG_BIT6, FLAG_Z,
-    GID_BYTES, ID_CLOSE, ID_D_FINAL, ID_D_QUERYABLE, ID_D_SUBSCRIBER, ID_DECLARE, ID_FRAME,
-    ID_INIT, ID_KEEP_ALIVE, ID_OPEN, ID_PUSH, ID_PUT, ID_QUERY, ID_REPLY, ID_REQUEST, ID_RESPONSE,
-    ID_RESPONSE_FINAL, ID_U_QUERYABLE, MAX_ATTACHMENT_BYTES, MAX_BATCH_BYTES, MAX_COOKIE_BYTES,
-    Mapping, Qos, Refusal, STREAM_LENGTH_BYTES, U_SUBSCRIBER_HEADER, WIRE_EXPR_FLAG_NAMED,
-    WIRE_EXPR_FLAG_SENDER, key_expression,
+    ATTACHMENT_GID_LEN_AT, Bounds, CONSOLIDATION_LATEST, CONSOLIDATION_NONE, EXT_ATTACHMENT,
+    EXT_QOS_NETWORK, EXT_QOS_UNIT, EXT_QUERY_ATTACHMENT, EXT_QUERY_BODY, EXT_RESPONDER, EXT_TARGET,
+    EXT_TIMEOUT, EXT_WIRE_EXPR, FLAG_BIT5, FLAG_BIT6, FLAG_Z, GID_BYTES, ID_CLOSE, ID_D_FINAL,
+    ID_D_QUERYABLE, ID_D_SUBSCRIBER, ID_DECLARE, ID_FRAME, ID_INIT, ID_KEEP_ALIVE, ID_OPEN,
+    ID_PUSH, ID_PUT, ID_QUERY, ID_REPLY, ID_REQUEST, ID_RESPONSE, ID_RESPONSE_FINAL,
+    ID_U_QUERYABLE, MAX_ATTACHMENT_BYTES, MAX_BATCH_BYTES, MAX_CALL_BODY_BYTES, MAX_COOKIE_BYTES,
+    Mapping, Qos, Refusal, STREAM_LENGTH_BYTES, TARGET_ALL_COMPLETE, U_SUBSCRIBER_HEADER,
+    WIRE_EXPR_FLAG_NAMED, WIRE_EXPR_FLAG_SENDER, key_expression,
 };
 use slime_proto::zenoh_profile as p;
 
@@ -601,6 +602,43 @@ fn response(
 
 /// A RESPONSE to a ROS service request: the reply of `response`, whose put carries the 33-byte `attachment` as its
 /// extension. The attachment repeats the request's sequence number, which is how the caller matches the reply.
+/// A REQUEST that calls a ROS service, as the stock server accepted it: the key in full under the sender's mapping, the
+/// network QoS, the mandatory target `AllComplete` and the timeout, then consolidation `None`, the body and the 33-byte
+/// attachment.
+fn service_request(
+    writer: &mut Writer<'_>,
+    id: u32,
+    key: &str,
+    timeout_ms: u32,
+    attachment: &[u8],
+    body: &[u8],
+    bounds: Bounds,
+) -> Result<(), EncodeError> {
+    let key = check_key(key, bounds.key)?;
+    if body.len() > MAX_CALL_BODY_BYTES {
+        return Err(EncodeError::PayloadTooLong);
+    }
+    if attachment.len() != MAX_ATTACHMENT_BYTES {
+        return Err(EncodeError::AttachmentLength);
+    }
+    writer.byte(ID_REQUEST | FLAG_BIT5 | FLAG_BIT6 | FLAG_Z)?;
+    writer.leb(id)?;
+    writer.leb(GLOBAL_SCOPE)?;
+    writer.prefixed(key)?;
+    writer.byte(EXT_QOS_NETWORK | 0x80)?;
+    writer.byte(QOS_QUERY)?;
+    writer.byte(EXT_TARGET | 0x80)?;
+    writer.leb(TARGET_ALL_COMPLETE)?;
+    writer.byte(EXT_TIMEOUT)?;
+    writer.leb(timeout_ms)?;
+    writer.byte(ID_QUERY | FLAG_BIT5 | FLAG_Z)?;
+    writer.byte(CONSOLIDATION_NONE)?;
+    writer.byte(EXT_QUERY_BODY)?;
+    writer.prefixed(body)?;
+    writer.byte(EXT_QUERY_ATTACHMENT)?;
+    writer.prefixed(attachment)
+}
+
 fn response_with_attachment(
     writer: &mut Writer<'_>,
     id: u32,
@@ -845,6 +883,21 @@ impl<'a> FrameEncoder<'a> {
     ) -> Result<(), EncodeError> {
         let bounds = self.bounds;
         self.message(|writer| request(writer, id, target, timeout_ms, bounds))
+    }
+
+    /// A REQUEST that calls the ROS service under `key`, carrying `body` and the 33-byte `attachment`.
+    pub fn service_request(
+        &mut self,
+        id: u32,
+        key: &str,
+        timeout_ms: u32,
+        attachment: &[u8],
+        body: &[u8],
+    ) -> Result<(), EncodeError> {
+        let bounds = self.bounds;
+        self.message(|writer| {
+            service_request(writer, id, key, timeout_ms, attachment, body, bounds)
+        })
     }
 
     /// A RESPONSE to the request `id`: one reply carrying `payload` under `key`, from the responder `zid`.

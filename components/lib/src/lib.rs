@@ -60,6 +60,8 @@ mod zenoh_queries;
 #[cfg(test)]
 mod zenoh_rmw;
 #[cfg(test)]
+mod zenoh_rmw_caller;
+#[cfg(test)]
 mod zenoh_rmw_data;
 #[cfg(test)]
 mod zenoh_rmw_data_link;
