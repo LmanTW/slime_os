@@ -311,6 +311,9 @@ impl Writer<'_> {
 }
 
 /// Writes a link-state body for `records` into `out` and returns its length. A body over 512 bytes is refused.
+///
+/// The encoder writes as it checks. It refuses with the class of the first fault it reaches, in record order, so a body that
+/// passes 512 bytes before a later record's own fault is `over-bound`, not that fault.
 pub fn encode(out: &mut [u8], records: &[Record<'_>]) -> Result<usize, Refusal> {
     if records.is_empty() {
         return Err(Refusal::MalformedMessage);
