@@ -137,7 +137,7 @@ zenoh_router_link_check:
 # Judges a pure codec for the link-state body of a Zenoh OAM message, which stock eclipse-zenoh 1.0.0 peers and routers gossip with
 # after the handshake. A body lists records: a node id, a sequence number, a ZID, a role, locators and the ids of linked nodes.
 # scripts/lib/zenoh_linkstate_capture.py holds 21 bodies from four runs of stock nodes on loopback. The Rust test is fed those
-# bodies, 25 hostile bodies, 10 encoder inputs and 2 widest bodies as rows. The codec must read and write the stock bytes and refuse
+# bodies, 26 hostile bodies, 12 encoder inputs and 3 widest bodies as rows. The codec must read and write the stock bytes and refuse
 # the hostile bodies and the encoder inputs by class. It opens no socket, keeps no routing table and sends nothing. The Rust test prints
 # one line for each thing it did. The expectation is scripts/lib/zenoh_linkstate_exam.py. Nothing here needs a registry or a ROS
 # install. The recipe is in no aggregate. It fails until the codec lands.

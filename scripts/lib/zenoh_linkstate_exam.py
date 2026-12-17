@@ -7,13 +7,13 @@ codec opens no socket, keeps no routing table and sends nothing.
 
 The Rust test `zenoh_linkstate::tests::the_linkstate_exam` reads its input from `ZENOH_LINKSTATE_CAPTURES`, one row to a line, and
 prints one `[zenoh-exam] linkstate ...` line for each thing it did. `rows` builds that input: the node and body rows of the
-capture, the hostile bodies, the encoder inputs and the two widest bodies. This module builds the whole transcript from the
+capture, the hostile bodies, the encoder inputs and the three widest bodies. This module builds the whole transcript from the
 captured bytes and a reference codec written here, and the Rust must print it, line for line:
 
 * every row the test was fed, so the transcript binds what the Rust fed;
 * each captured body, decoded to records, with each record's node named from the ZIDs the test was fed, and the bytes the
   encoder writes for those records, which equal the stock bytes;
-* the two widest bodies the bounds admit, written and read back;
+* the three widest bodies the bounds admit, written and read back;
 * each hostile body the codec refuses, with its bytes and its class, and each encoder input it refuses, with its fields.
 
 A record is written as `psid|sn|zid|role|locators|links`. The ZID is hex or `-`. The role is the byte 1, 2 or 4 or `-`. The
@@ -219,6 +219,7 @@ HOSTILE = (
     ("record-options-noncanonical", "018000000000", "leb128-noncanonical"),
     ("record-reserved-option-bit", "0108000000", "malformed-message"),
     ("record-psid-over-32-bits", "0100" + "8080808010" + "0000", "over-bound"),
+    ("record-sn-over-32-bits", "010000" + "8080808010" + "00", "over-bound"),
     ("record-zid-length-0", "010100000000", "malformed-message"),
     ("record-zid-17-bytes", "0101000011" + "01" * 17 + "00", "over-bound"),
     ("record-zid-ends-in-zero", "01010000010000", "malformed-message"),
@@ -239,6 +240,10 @@ HOSTILE = (
 LONG_ZID = bytes(range(1, 17))
 FULL_RECORD: Record = (MAX_VALUE, MAX_VALUE, LONG_ZID, 1, tuple("l" * MAX_LOCATOR_BYTES for _ in range(MAX_LOCATORS)), (MAX_VALUE,) * MAX_LINKS)
 SMALL_RECORD: Record = (0, 0, LONG_ZID, 2, None, (1,))
+# A second record that brings a body with FULL_RECORD to exactly 512 bytes, and one byte more: the two sides of the body bound.
+EDGE_LOCATORS = ("l" * 26, "m" * MAX_LOCATOR_BYTES, "n" * MAX_LOCATOR_BYTES)
+EDGE_512: Record = (0, 0, LONG_ZID, 2, EDGE_LOCATORS, ())
+EDGE_513: Record = (0, 0, LONG_ZID, 2, ("l" * 27, *EDGE_LOCATORS[1:]), ())
 
 # Records the encoder refuses: (label, records, class).
 ENCODE_REFUSALS = (
@@ -251,13 +256,16 @@ ENCODE_REFUSALS = (
     ("encode-locator-65-bytes", ((0, 0, None, None, ("a" * 65,), ()),), "over-bound"),
     ("encode-nine-links", ((0, 0, None, None, None, (1,) * 9),), "over-bound"),
     ("encode-value-over-32-bits", ((MAX_VALUE + 1, 0, None, None, None, ()),), "over-bound"),
+    ("encode-sn-over-32-bits", ((0, MAX_VALUE + 1, None, None, None, ()),), "over-bound"),
     ("encode-body-over-512-bytes", (FULL_RECORD, FULL_RECORD), "over-bound"),
+    ("encode-body-513-bytes", (FULL_RECORD, EDGE_513), "over-bound"),
 )
 
-# The two widest bodies the bounds admit: (label, records).
+# The three widest bodies the bounds admit: (label, records).
 WIDEST = (
     ("widest-record", (FULL_RECORD,)),
     ("widest-list", (SMALL_RECORD,) * MAX_RECORDS),
+    ("widest-body-512-bytes", (FULL_RECORD, EDGE_512)),
 )
 
 
@@ -460,6 +468,12 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         line = re.sub(r"@(\d+|-)", lambda m: "@" + other(m.group(1)), good[index], count=1)
         return [line if i == index else good[i] for i in range(len(good))]
 
+    def read_back_changed(index: int) -> list[str]:
+        """The line at `index` with the records it read back changed, and the bytes and the fed input left as they were."""
+        fields = good[index].split(" ")
+        fields[-1] = fields[-1].replace(str(MAX_VALUE), str(MAX_VALUE - 1), 1)
+        return [" ".join(fields) if i == index else good[i] for i in range(len(good))]
+
     def line_of(kind: str, name: str) -> int:
         return next(i for i in where[kind] if f" {name} " in good[i])
 
@@ -494,7 +508,8 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a hostile body the test was not given", replaced(next(i for i in where["fed"] if " hostile record-nine-links " in good[i]), "0100000009", "0100000008")),
         ("an encoder input refused as another class", replaced(line_of("refused", "encode-nine-links"), "over-bound", "truncated")),
         ("an encoder input the test was not given", replaced(next(i for i in where["fed"] if " encode encode-zid-17-bytes " in good[i]), "0102030405060708090a0b0c0d0e0f1011", "0102030405060708090a0b0c0d0e0f10")),
-        ("a widest body that was not read back", replaced(where["widest"][1], "|2|-|1;", "|2|-|2;")),
+        ("a widest body that was not read back", read_back_changed(where["widest"][0])),
+        ("a refused body reported as accepted", [good[i] if i != line_of("refused", "record-trailing-byte") else "linkstate body hostile 0 >B 010000000000 0|0|-|-|-|-@-" for i in range(len(good))]),
         ("a body decoded with a record fewer", replaced(multi, ";", ";;")),
     ]
     return out
@@ -526,9 +541,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 148
-PINNED_REFUSALS = 35
-PINNED_CONTROLS = 365
+PINNED_CASES = 156
+PINNED_REFUSALS = 38
+PINNED_CONTROLS = 385
 
 
 def item_pins() -> tuple[int, int]:

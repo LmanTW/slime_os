@@ -29,10 +29,10 @@ item :: s.Item = (h.task "01a2b0d0-6c1e-7a3b-9f42-5d8e1c7a4b60" "zenoh-linkstate
         "A record with no locator list and a record with an empty one are different values. The decoder keeps them apart, and the encoder writes each as it was read."
         { "zenoh_linkstate_check"; };
       h.req "the-codec-refuses-a-hostile-body"
-        "The Rust test is fed 25 hostile bodies as bytes. The codec refuses each with the class the exam names, and the verdict line repeats the bytes it refused."
+        "The Rust test is fed 26 hostile bodies as bytes. The codec refuses each with the class the exam names, and the verdict line repeats the bytes it refused."
         { "zenoh_linkstate_check"; };
       h.req "the-bounds-hold-in-both-directions"
-        "The codec admits a body of at most 512 bytes, 8 records, 8 links in a record, 4 locators of at most 64 bytes, a ZID of at most 16 bytes and numbers of at most 32 bits. The widest record and the widest list are written and read back as written. The Rust test is fed 10 encoder inputs, and the encoder refuses each with the class the exam names."
+        "The codec admits a body of at most 512 bytes, 8 records, 8 links in a record, 4 locators of at most 64 bytes, a ZID of at most 16 bytes and numbers of at most 32 bits. The widest record, the widest list and a body of exactly 512 bytes are written and read back as written. A body of 513 bytes is refused in both directions. A sequence number above 32 bits is refused in both directions. The Rust test is fed 12 encoder inputs, and the encoder refuses each with the class the exam names."
         { "zenoh_linkstate_check"; };
       h.req "the-judge-refuses-corruption"
         "The judge refuses a transcript that drops, duplicates, reorders or invents a line, names the wrong node for a record, reports a refusal with another class or on other bytes, or accepts a body the codec refuses. It refuses a corrupted capture. The count is exact."
@@ -40,8 +40,8 @@ item :: s.Item = (h.task "01a2b0d0-6c1e-7a3b-9f42-5d8e1c7a4b60" "zenoh-linkstate
     };
     acceptance = {
       h.observedWhere "zenoh_linkstate_check" {
-        h.count "casesObserved" 148;
-        h.count "negativeControlsRefused" 365;
+        h.count "casesObserved" 156;
+        h.count "negativeControlsRefused" 385;
       };
     };
     decisions = {
