@@ -42,6 +42,10 @@ mod put_tests;
 mod token_tests;
 
 #[cfg(test)]
+#[path = "zenoh_link/service_tests.rs"]
+mod service_tests;
+
+#[cfg(test)]
 #[path = "zenoh_link/entity_tests.rs"]
 mod entity_tests;
 
@@ -710,6 +714,51 @@ impl<
         }
         let mut body = [0u8; FRAMED];
         let outcome = self.session.send_declare_subscriber(id, key, &mut body)?;
+        let batch = outcome.batch(&body);
+        self.queue(batch)
+    }
+
+    /// Queues the declaration of `key` under `alias` and of the queryable `id` on it. A link with the client role
+    /// declares the queryable complete, which a router needs before it forwards a ROS service request. The owner reads
+    /// the request a peer then asks from the session, as it reads a token set, and the link raises no notice for it.
+    pub fn declare_queryable(
+        &mut self,
+        handle: LinkHandle,
+        id: u32,
+        alias: u32,
+        key: &str,
+    ) -> Result<(), Error> {
+        self.check(handle)?;
+        if self.full() {
+            return Err(Error::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self
+            .session
+            .send_declare_queryable(id, alias, key, &mut body)?;
+        let batch = outcome.batch(&body);
+        self.queue(batch)
+    }
+
+    /// Queues the answer to the ROS service request the session holds: a RESPONSE whose put carries the attachment that
+    /// repeats the request's sequence number, then the RESPONSE_FINAL. Only a link with the client role answers one.
+    pub fn answer_service(
+        &mut self,
+        handle: LinkHandle,
+        key: &str,
+        zid: &[u8],
+        timestamp: i64,
+        gid: &[u8],
+        payload: &[u8],
+    ) -> Result<(), Error> {
+        self.check(handle)?;
+        if self.full() {
+            return Err(Error::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self
+            .session
+            .send_service_answer(key, zid, timestamp, gid, payload, &mut body)?;
         let batch = outcome.batch(&body);
         self.queue(batch)
     }
