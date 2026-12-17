@@ -31,19 +31,19 @@ item :: s.Item = (h.task "01a2827e-8ffd-776e-b647-8006f7bc75a3" "zenoh-serial-by
         "A write that the device takes in part is resumed at the byte where it stopped. The device sees each byte of the frame once and in order."
         { "zenoh_serial_link_check"; };
       h.req "a-bad-prefix-is-refused"
-        "A batch whose length prefix is 0 or above 1500 resets the link, and the adapter writes no byte of it."
+        "A batch whose length prefix is 0 or above 1500 resets the link. The device receives no byte of that batch, and each limit line records the bytes the device received."
         { "zenoh_serial_link_check"; };
       h.req "a-real-link-writes-one-frame"
         "A connector link built over the adapter writes its first batch as one frame. The data of that frame is the batch the same link writes over a plain stream."
         { "zenoh_serial_link_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 243 inputs. 242 corrupt an honest transcript and 1 removes the declaration of the module."
+        "The judge refuses 247 inputs. 246 corrupt an honest transcript and 1 removes the declaration of the module."
         { "zenoh_serial_link_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_serial_link_check" {
         h.count "casesObserved" 50;
-        h.count "negativeControlsRefused" 243;
+        h.count "negativeControlsRefused" 247;
       };
     };
     decisions = {

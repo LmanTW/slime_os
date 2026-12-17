@@ -13,7 +13,7 @@ module owns what those lines must be. Nothing here reads the Rust of the adapter
 * Each frame the device returns reaches the link as the batch with its length restored, however the reads cut it. A frame that
   does not decode, a run with no sentinel and a frame with no data are dropped and counted, each once.
 * A device that is absent, failed or answers wrongly resets the link. A write the device took in part loses and repeats no byte.
-* A prefix that names no data or more than 1500 bytes is refused.
+* A prefix that names no data or more than 1500 bytes is refused, and the device receives no byte of that batch.
 * The first batch a real link writes over the adapter is one frame. Its data is the batch the same link writes over a plain
   stream.
 
@@ -72,7 +72,8 @@ DEVICE_LINES = (
     "device read-empty ok 0",
     "device eof false",
 )
-LIMIT_LINES = ("limit prefix-over-1500 err reset", "limit prefix-zero err reset")
+# A limit line ends with the bytes the device received, `-` for none. A bad prefix is refused before any byte is written.
+LIMIT_LINES = ("limit prefix-over-1500 err reset -", "limit prefix-zero err reset -")
 LINK_PATTERN = re.compile(r"^link connector-first-send ([0-9a-f]+) ([0-9a-f]+)$")
 
 
@@ -219,7 +220,12 @@ def _mutations(line: str) -> list[tuple[str, str]]:
         changed = [*fields[:-1], swaps[last]]
         return [(f"{fields[1]} reported as {swaps[last]}", " ".join(changed))]
     if kind == "limit":
-        return [("a refusal reported as ok", f"limit {fields[1]} ok -"), ("a refusal reported as closed", f"limit {fields[1]} err closed")]
+        return [
+            ("a refusal reported as ok", f"limit {fields[1]} ok -"),
+            ("a refusal reported as closed", f"limit {fields[1]} err closed -"),
+            ("a refusal after one byte reached the device", f"limit {fields[1]} err reset 00"),
+            ("a refusal after a frame reached the device", f"limit {fields[1]} err reset {wire.encode(b'x').hex()}"),
+        ]
     if kind == "link":
         batch = bytes.fromhex(fields[2])
         stream = bytes.fromhex(fields[3])
