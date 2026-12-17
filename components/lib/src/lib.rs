@@ -47,6 +47,7 @@ pub mod zenoh_link;
 pub mod zenoh_link_limits_v3;
 #[cfg(test)]
 mod zenoh_links;
+pub mod zenoh_linkstate;
 #[cfg(test)]
 mod zenoh_liveliness;
 pub mod zenoh_node;
@@ -73,6 +74,7 @@ pub mod zenoh_scouting;
 #[cfg(test)]
 mod zenoh_send_window;
 pub mod zenoh_serial;
+pub mod zenoh_serial_link;
 pub mod zenoh_service;
 #[cfg(feature = "component-runtime")]
 pub mod zenoh_service_client;

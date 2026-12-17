@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2b0d0-6c1e-7a3b-9f42-5d8e1c7a4b60" "zenoh-linkstate
   "A pure codec reads and writes the link-state body of a Zenoh OAM message"
   "Stock eclipse-zenoh 1.0.0 peers and routers gossip after the handshake. Each sends OAM messages of id 1 whose body lists link-state records: a node id, a sequence number, a ZID, a role, the locators the node listens on and the ids of the nodes it links to. The Profile 0 session accepts that OAM and ignores its body, so nothing in this repository reads gossip, and no capture of it is on main. This item holds 21 bodies from four runs of stock nodes on loopback and judges a codec against them. The codec does no I/O: it keeps no routing table, sends nothing and reads no clock. The exam covers one wheel on one host. A client node, a ZID shorter than 16 bytes in a capture, and a node that sends a second link-state after its first were not captured.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_linkstate.rs";
       "components/lib/src/zenoh_linkstate/**";
