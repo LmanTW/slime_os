@@ -1195,9 +1195,9 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   error reply, a Delete reply and a fragmented reply. A session with the client role reads one request that carries a
   target, a ROS service call, as the next section says. No exam judges a request or response on a best-effort lane of
   a session with negotiated lanes. That session applies such a frame as it applies a reliable one.
-- **No service.** The plain link ignores query events, and the Zenoh service answers no query. A session with the client
-  role serves a ROS service call, which carries a target and a consolidation of none (see A ROS service call), and calls
-  one (see Calling a ROS service).
+- **No service.** The plain link raises no notice for a query, and the Zenoh service answers no query. A session with the
+  client role serves a ROS service call, which carries a target and a consolidation of none (see A ROS service call), and
+  calls one (see Calling a ROS service). A link with the client role serves a call (see Serving a call over a link).
 
 ### A ROS service call
 
@@ -1244,8 +1244,8 @@ What the capture does not show:
 - A router forwarded the request only to a queryable declared with `21 01`, and only while the node held a service-server
   token. Without either, the caller printed `service not available`. The exam pins `21 01` and does not explain its value.
   The first byte of the 21-byte body is carried and not explained.
-- No link carries a call. `zenoh_link.rs` ignores the query events. A session calls a service, as the next subsection
-  says, and no component does.
+- A link with the client role serves a call, as the subsection after the next says, and no link makes one. A session
+  calls a service, as the next subsection says, and no component serves or calls one.
 
 ### Calling a ROS service
 
@@ -1297,7 +1297,50 @@ What the capture does not show:
   does not claim it needs them. The capture does not show whether `ros2 service list` or `ros2 node list` lists a caller
   without them.
 - The first byte of the 21-byte body is carried and not explained.
-- No link carries a call, and no component calls a ROS service.
+- No link makes a call, and no component calls a ROS service. A link that makes one needs a notice for the reply payload,
+  because only the `ReplyDelivered` event holds it.
+
+### Serving a call over a link
+
+A link with the client role serves a ROS service call. A link with no client role refuses the answer and declares its
+queryable plain, as the session does.
+
+| Call | What the link queues |
+| --- | --- |
+| `declare_queryable(handle, id, alias, key)` | One `FRAME` with the declaration of the key under the alias and of the queryable on it. The session writes the queryable complete, with the info extension `21 01`, because a router forwards a service request only to such a queryable. |
+| `answer_service(handle, key, zid, timestamp, gid, payload)` | One `FRAME` with the answer to the call the session holds: a `RESPONSE` whose put carries the attachment that repeats the call's sequence number, then a `RESPONSE_FINAL`. |
+
+The link raises no notice for a call, so `Notice` has no variant for one. After a pump the owner reads the call from the
+session: `session().peer_request()`, `peer_call()` and `peer_attachment()`. The owner passes the key, the responder id, the
+timestamp, the GID and the payload of the answer, and the link writes them. Neither the link nor the session parses a message.
+The answer finishes the request, and the session then holds none.
+
+Both calls check the handle, then the send slot, then ask the session, and queue what it wrote. A refusal writes no byte of
+its own and leaves nothing behind.
+
+- **Refused by name.** An answer with no client role is `invalid-config`. An answer with no request held is
+  `unexpected-message`. A queryable before the session is open is `not-open`, and a second queryable is `queryable-limit`.
+  A key over the bound is `over-bound`. A queryable or an answer while the send slot holds a batch is `send-busy`.
+- **A refusal leaves no trace.** After a refused queryable the same declaration is queued once the cause is gone: after the
+  session opens, after a key over the bound, and after the send slot frees. After a refused answer the request is still
+  held. A busy refusal leaves the batch already waiting in the slot and no byte more, and the stream takes that batch when it
+  is free.
+- **One at a time.** The link holds one queryable and one request, as the session does.
+
+`just zenoh_rmw_service_link_check` judges this. It drives a link through the handshake of the runs of
+`scripts/lib/zenoh_rmw_service_data.py`, with the service exam's derived third request, over a scripted byte stream, fed
+whole and one byte at a time. The link declares the service and the tokens of the node and of its service server, takes the
+router's `REQUEST`, and answers it. The exam builds the bytes from the service exam's builders and requires the link to write
+them. It judges 44 cases and 7 refusals, and it refuses 128 corrupted records. The Rust test drains the notices before the
+request and counts none after it.
+
+What the exam does not show:
+
+- A host script was the server in both captured runs, so no capture shows a link of ours serving a call, and the third
+  request is derived and not captured.
+- The exam judges the link over a scripted byte stream, not a socket and not a component. No component serves a ROS service,
+  no QEMU gate runs the link, and no live ROS run is checked in.
+- A link that makes a call is a later item.
 
 ## Peer tokens
 
@@ -1366,7 +1409,8 @@ runs over the port. `just zenoh_serial_link_check` judges the adapter over a scr
   The graph link does. No component, composition or QEMU gate runs it, so it is judged on the host over a
   scripted byte stream.
 - The graph holds each entity's QoS and does not match a publisher to a subscription. The link answers
-  no query, and neither does the service. A client-role plain link declares tokens, as the client role section says. In one earlier run,
+  no query, and neither does the service. A client-role plain link declares tokens, as the client role section says, and
+  serves a ROS service call, as the section on serving a call over a link says. In one earlier run,
   with no token declared, `ros2 topic list` and `ros2 node list` showed no Slime node, and `ros2 topic echo` received the
   Puts of a Slime publisher.
 - The data session is observed by replaying two captured sessions, one talker and one listener, of
