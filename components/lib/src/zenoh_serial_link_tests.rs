@@ -49,6 +49,28 @@ enum Fault {
     ReadBadReply,
 }
 
+/// Wraps a link's stream and records every byte the link hands to `send`.
+struct Tap<L: ByteLink> {
+    inner: L,
+    sent: Vec<u8>,
+}
+
+impl<L: ByteLink> ByteLink for Tap<L> {
+    fn send(&mut self, buf: &[u8]) -> Result<usize, LinkError> {
+        let took = self.inner.send(buf)?;
+        self.sent.extend_from_slice(&buf[..took]);
+        Ok(took)
+    }
+
+    fn recv(&mut self, buf: &mut [u8]) -> Result<usize, LinkError> {
+        self.inner.recv(buf)
+    }
+
+    fn eof(&self) -> bool {
+        self.inner.eof()
+    }
+}
+
 struct Scripted {
     /// Every byte a write took, in order.
     written: Vec<u8>,
@@ -251,7 +273,7 @@ fn the_link_exam() {
 
     let config = Config { zid: &(1..=16).collect::<Vec<u8>>(), lease_ms: 600_000, initial_sn: 0, cookie: b"" };
     let mut link = Link::new(
-        SerialLink::new(Scripted::new(52, READ_MAX, Fault::None)),
+        Tap { inner: SerialLink::new(Scripted::new(52, READ_MAX, Fault::None)), sent: Vec::new() },
         Role::Connector,
         &config,
         1,
@@ -260,12 +282,12 @@ fn the_link_exam() {
     let handle = link.handle();
     link.open(handle, 0).expect("open");
     link.pump(handle, 0).expect("pump");
-    while link.io().write_pending() {
+    while link.io().inner.write_pending() {
         link.pump(handle, 1).expect("pump");
     }
-    let wire = link.io().device().written.clone();
+    let wire = link.io().inner.device().written.clone();
     let mut data = [0u8; MAX_DATA];
     let length = decode(&wire, &mut data).expect("one frame");
-    let syn = data[..length].to_vec();
-    line(&format!("link connector-first-send {} {}", hex(&wire), hex(&with_length(&syn))));
+    assert_eq!(&data[..length], &link.io().sent[LENGTH_BYTES..], "the frame holds what the link sent");
+    line(&format!("link connector-first-send {} {}", hex(&wire), hex(&link.io().sent)));
 }

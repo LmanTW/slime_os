@@ -14,7 +14,8 @@
 //! The adapter takes a whole batch before it writes a byte, so a prefix of 0 or above [`MAX_DATA`] resets the link with nothing
 //! on the device. The frame it has built may outlast one call when the device takes part of it. The link treats a batch as sent
 //! once `send` accepts its last byte, and it does not call `send` again for it, so [`recv`](ByteLink::recv) also writes what is
-//! left of the frame. The link calls `recv` on every pump.
+//! left of the frame. An open link calls `recv` on every pump. A closed link and a link whose framer is full do not, so while
+//! [`write_pending`](SerialLink::write_pending) is true the owner calls `recv` with an empty buffer until it is false.
 //! `scripts/lib/zenoh_serial_link_exam.py` judges what the test prints.
 
 use crate::zenoh_link::{ByteLink, LinkError};
