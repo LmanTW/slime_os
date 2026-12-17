@@ -1,0 +1,92 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2830f-6ced-7378-b1d5-222ec10b4379" "zenoh-rmw-service-link" "zenoh-transport"
+  "A client-role Profile 0 link serves a ROS service call"
+  "A client-role session serves a ROS service call, and no link carries one. `LinkOf::absorb` drops the query events, and the link has no method that declares a queryable or answers a call, so an owner of a link cannot make a router forward a call to it. This item gives a link with the client role two methods. `declare_queryable` queues the declaration of the service key and of its queryable, which the session writes complete. `answer_service` queues the answer to the call the session holds. The link raises no notice for a call. The owner reads the call from the session after a pump, as it reads a token set, so `Notice` gains no variant and the exhaustive matches on it in `zenoh_node.rs`, `zenoh-peer` and `lidar-publisher` are unchanged. The calling direction needs the reply payload, which only the `ReplyDelivered` event holds, so it needs a notice and is a later item. The decision record zenoh-ros-services.md chose the server direction first, and the human chose it again for the link.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_link.rs";
+      "components/lib/src/zenoh_link/**";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "The calling direction on a link. The reply payload lives only in the `ReplyDelivered` event, so a link that calls needs a `Notice` variant, and that breaks the matches on `Notice` in `zenoh_node.rs`, `zenoh-peer` and `lidar-publisher`, which this item does not own. A later item carries it." h.agentDefault;
+      h.nonGoal "A notice for a query. The link raises none, and the owner reads the call from `session().peer_request()`, `peer_call()` and `peer_attachment()`." h.agentDefault;
+      h.nonGoal "The graph link. It reads no query message, and a second query path would repeat the first." h.agentDefault;
+      h.nonGoal "A link with no client role. It refuses the answer, and it declares the queryable plain, as the session does today." h.agentDefault;
+      h.nonGoal "A component, a composition, a system spec or a QEMU gate that serves a ROS service, and a live ROS run. This item judges the link on the host over a scripted byte stream and the captured bytes." h.agentDefault;
+      h.nonGoal "More than one queryable or one call in flight. The session holds one of each." h.agentDefault;
+      h.nonGoal "A change to the session, the decoder or the encoder. The link calls what `zenoh-rmw-service` landed." h.agentDefault;
+    };
+    requirements = {
+      h.req "service-link-declares-the-service"
+        "A client-role link queues, in order, the declaration of the service key alias and of its queryable with the info extension, then the token of the node and the token of its service server, each at the next sequence number after the OPEN_SYN. The bytes equal what the session writes for the same calls, behind a stream length, in each captured run and in both feeding modes."
+        { "zenoh_rmw_service_link_check"; };
+      h.req "service-link-holds-the-call"
+        "After the router's REQUEST is fed and the link pumped, the session of the link holds the request's id, body and attachment, and the link has raised no notice for it. The three runs are the two captured and the service exam's derived third, so a link that reports a constant is told from one that reports the request."
+        { "zenoh_rmw_service_link_check"; };
+      h.req "service-link-answers-the-call"
+        "The link queues the answer to the call its session holds as one FRAME at the next sequence number: a RESPONSE whose put carries an attachment that repeats the request's sequence number, then a RESPONSE_FINAL, under the request's own id. The session then holds no request. The bytes equal the answer the service exam builds for each run."
+        { "zenoh_rmw_service_link_check"; };
+      h.req "service-link-refuses-what-must-stay-refused"
+        "A link with no client role refuses the answer as `invalid-config`. A client-role link refuses an answer with no request held, a queryable before the session is open, a second queryable, a queryable or an answer while the send slot holds a batch, and a key over the bound, each by name. A refused answer leaves the request held, and a refused queryable leaves the session without it, so the same declaration is queued once the stream is free."
+        { "zenoh_rmw_service_link_check"; };
+      h.req "defaults-unchanged"
+        "A link built as before behaves exactly as before. The links, the client role, the client Put, the token, the topics and the graph-client exams, and the service exam, are reproduced unchanged."
+        { "zenoh_links_check"; "zenoh_rmw_client_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_token_check"; "zenoh_rmw_service_check"; "zenoh_rmw_caller_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 102 corrupted records before it judges the real run: 92 mutated transcripts and 10 corrupted captures."
+        { "zenoh_rmw_service_link_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_service_link_check" {
+        h.count "casesObserved" 36;
+        h.count "negativeControlsRefused" 102;
+      };
+      h.observed "zenoh_links_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_client_put_check";
+      h.observed "zenoh_rmw_token_check";
+      h.observed "zenoh_rmw_service_check";
+      h.observed "zenoh_rmw_caller_check";
+    };
+    decisions = {
+      h.decided "no-notice-for-a-call"
+        "The link raises no notice for a query, and the owner reads the call from the session after a pump."
+        "a `Notice` variant breaks the matches on `Notice` in three files outside this item's owns, the server item took the same route with `peer_call` and `peer_attachment`, and the session already holds everything an owner needs to answer"
+        h.agentDefault
+        { "service-link-holds-the-call"; };
+      h.decided "server-direction-first"
+        "The link serves a call and does not make one."
+        "the calling direction needs a notice for the reply payload, and the human chose the server direction first when asked which scope to take"
+        h.agentDefault
+        { "service-link-answers-the-call"; };
+      h.decided "the-link-passes-the-answer-through"
+        "The owner passes the key, the responder id, the timestamp, the GID and the payload of the answer, and the link writes them."
+        "the session parses no message and the owner is the one place that knows the CDR of the reply, so a copy in the link would decide what a reply is"
+        h.agentDefault
+        { "service-link-answers-the-call"; };
+      h.decided "a-refusal-leaves-no-trace"
+        "A refused queryable leaves the session without it, and a refused answer leaves the request held."
+        "a busy slot is a state the owner meets, so the owner retries, and a link that kept half of a refused call would refuse the retry"
+        h.agentDefault
+        { "service-link-refuses-what-must-stay-refused"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the host exam and this item land in a planning pull request, and the implementation pull request changes only the paths in owns"
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "service-link-declares-the-service"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_rmw_service_link_check"
+        "The router's bytes are the two runs the service exam holds, and a host script was the server in both, so no capture shows a link of ours serving a call. The exam judges the link over a scripted byte stream, not a socket, and the third request is derived and not captured."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_service_link_check"
+        "The exam judges the link and not a component. No component serves a ROS service, no QEMU gate runs the link, and no live ROS run is checked in."
+        h.agentDefault;
+    };
+  };
+
+item
