@@ -1362,7 +1362,8 @@ runs over the port. `just zenoh_serial_link_check` judges the adapter over a scr
   the session's token table by id, and eight variants refused by name and class. Two frames carry bytes the
   eclipse-zenoh 1.0.0 encoder wrote. The judge `scripts/lib/zenoh_tokens_exam.py` refuses 43 corrupted records;
 - `just zenoh_serial_link_check` — 49 lines a Rust test prints from the adapter over a scripted device: 21 sends, 16 receives,
-  8 device failures, a partial write, 2 bad length prefixes, and the first batch of a connector link. The judge derives each
+  a partial write, 2 bad length prefixes, and the first batch of a connector link. It also prints 8 device lines: 6 failures,
+  an empty read and the end-of-stream answer. The judge derives each
   line from the z-serial host reference `scripts/lib/zserial_wire.py`, which reproduces 56 stock vectors first. It
   requires the connector's first batch to be the INIT_SYN of `scripts/lib/zenoh_links_exam.py`. The judge refuses 250
   corrupted records;
