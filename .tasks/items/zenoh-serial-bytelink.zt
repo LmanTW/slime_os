@@ -1,0 +1,68 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2827e-8ffd-776e-b647-8006f7bc75a3" "zenoh-serial-bytelink" "zenoh-transport"
+  "A Zenoh link reads and writes a serial port through a byte adapter that frames each batch as z-serial does"
+  "A Zenoh link reads and writes a byte stream whose batches carry a 2-byte length. A serial line carries one z-serial frame for each batch and no length. The framer exists. The PL011 driver serves `serial-device` v2 with a write of at most 52 bytes and a read of at most 48 bytes. Nothing joins the three, so no link can run over the port. The decision record `docs/decisions/zenoh-link-transports.md` plans a serial link and puts the receive ring first. QEMU's PL011 holds back bytes the guest has not read, so a ring is not observable there. The human chose this adapter before the ring.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_serial_link*";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A receive ring in the PL011 driver. The adapter reads the driver's reply of at most 48 bytes and holds no ring. The ring is a later item for a line that does not wait for the reader." h.agentDefault;
+      h.nonGoal "A component, a composition or a boot that runs the adapter. This item is a library module judged on the host. A booted run is a later item." h.agentDefault;
+      h.nonGoal "The stock peer, its baud rate and the pseudo-terminal. A later item owns them." h.agentDefault;
+      h.nonGoal "A change to the framer, to `serial-device` or to a driver. The adapter calls them as they are." h.agentDefault;
+      h.nonGoal "A change to the session or to `LinkOf`. The adapter implements `ByteLink` and the link is unchanged." h.agentDefault;
+      h.nonGoal "The heap mode, FRAGMENT and a batch over 1500 bytes. The decision record keeps them refused on a serial link." h.agentDefault;
+    };
+    requirements = {
+      h.req "each-batch-is-one-stock-frame"
+        "For each of 7 batch sizes from 1 to 1500 bytes, the adapter writes the frame that `z-serial` writes, with no length prefix. The stream may arrive whole or one byte at a time. The device may take 7 bytes of a write instead of 52. The frame is the same."
+        { "zenoh_serial_link_check"; };
+      h.req "each-frame-is-one-batch-with-its-length"
+        "The device returns 8 byte streams, read 1 byte or 48 bytes at a time. The adapter gives the link the batches that a z-serial receiver delivers, each behind its 2-byte length. It counts each dropped frame once. It drops and counts a frame with no data, because the link ends on a zero length."
+        { "zenoh_serial_link_check"; };
+      h.req "a-device-failure-ends-the-link"
+        "A write or a read that the device answers with no-device, device-error or a reply that is not a valid v2 reply resets the link. A read that returns no byte is a would-block. The adapter never reports the end of the stream."
+        { "zenoh_serial_link_check"; };
+      h.req "a-partial-write-loses-and-repeats-no-byte"
+        "A write that the device takes in part is resumed at the byte where it stopped. The device sees each byte of the frame once and in order."
+        { "zenoh_serial_link_check"; };
+      h.req "a-bad-prefix-is-refused"
+        "A batch whose length prefix is 0 or above 1500 resets the link, and the adapter writes no byte of it."
+        { "zenoh_serial_link_check"; };
+      h.req "a-real-link-writes-one-frame"
+        "A connector link built over the adapter writes its first batch as one frame. The data of that frame is the batch the same link writes over a plain stream."
+        { "zenoh_serial_link_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 243 inputs. 242 corrupt an honest transcript and 1 removes the declaration of the module."
+        { "zenoh_serial_link_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_serial_link_check" {
+        h.count "casesObserved" 50;
+        h.count "negativeControlsRefused" 243;
+      };
+    };
+    decisions = {
+      h.decided "the-adapter-is-a-byte-link-and-the-link-is-unchanged"
+        "The adapter implements `ByteLink` over a trait for the device, and `LinkOf` runs over it as it does over a TCP stream."
+        "the session machine takes no I/O and the decision record keeps a change to it out of scope. The adapter owns the framing, and a test device stands in for the driver, so the exam runs on the host without QEMU"
+        h.agentDefault
+        { "each-batch-is-one-stock-frame"; "a-real-link-writes-one-frame"; };
+      h.decided "no-ring-in-the-adapter"
+        "The adapter reads the driver's reply of at most 48 bytes and holds no receive ring."
+        "QEMU's PL011 reports only its free FIFO slots as ready. The host holds back the rest until the guest reads, so no booted run can overrun it. A ring needs a line that does not wait, which the first target does not have. The human chose the adapter before the ring"
+        (h.fromHuman "Plan the serial ByteLink first, ring later" "board question on the receive ring, 2026-12-17, choosing the adapter over a host-only ring and over stopping at the port")
+        { "each-frame-is-one-batch-with-its-length"; };
+      h.decided "an-empty-frame-is-a-drop"
+        "A frame with no data is dropped and counted. The adapter does not give the link a zero length."
+        "the reference receiver delivers such a frame as data of length 0, and the link reads a zero length as an empty batch and ends. The stock sender can write one, so the adapter must not end the link on it"
+        h.agentDefault
+        { "each-frame-is-one-batch-with-its-length"; };
+    };
+  };
+
+item

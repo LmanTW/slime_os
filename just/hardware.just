@@ -670,6 +670,16 @@ zenoh_link_v3_reader_check:
 zenoh_serial_frame_check:
     python3 scripts/check/check-zenoh-profile0.py --slice serial-frame
 
+# Judges the serial adapter that lets a Zenoh link read and write a UART. The adapter takes each batch of the link with its 2-byte
+# length removed, writes it as one z-serial frame in the 52-byte writes of `serial-device` v2, reads frames back in 48-byte reads
+# and restores the length on each frame it delivers. A Rust test under the module path `zenoh_serial_link::` prints one line for
+# each batch size and write mode, each received byte stream and read size, each device failure and each prefix limit, and one line
+# for the first batch of a real link. The judge compares them with `scripts/lib/zserial_wire.py`. The expectation is
+# scripts/lib/zenoh_serial_link_exam.py. The recipe is in no aggregate. It fails until the adapter lands.
+[group('hardware')]
+zenoh_serial_link_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice serial-link
+
 # Judges the TLS dependency of the Zenoh transport before any link uses it. `slime-components` must build for
 # aarch64-unknown-none with and without its `tls` feature, `cargo deny check` must report no error under the policy of
 # `deny.toml` as it stood when the exam was written, and only the component library may declare the TLS crates, as

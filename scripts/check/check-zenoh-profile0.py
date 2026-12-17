@@ -201,6 +201,7 @@ import zenoh_holder_fault_exam
 import zenoh_lost_holder_exam
 import zenoh_tls_dependency_exam
 import zenoh_serial_frame_exam
+import zenoh_serial_link_exam
 import zserial_wire
 import zenoh_service_arm
 import zenoh_service_component_exam
@@ -5545,6 +5546,59 @@ def serial_frame_main(controls_only: bool) -> int:
     return 0
 
 
+SERIAL_LINK_CASES = 50
+SERIAL_LINK_CONTROLS = 243
+SERIAL_LINK_FILTER = "zenoh_serial_link::"
+# The exam's own Rust test, by name: a filter that matches nothing passes silently.
+SERIAL_LINK_TESTS = ("zenoh_serial_link::the_link_exam",)
+assert len(SERIAL_LINK_TESTS) == 1
+
+
+def run_serial_link() -> list[str]:
+    stdout, output = cargo_tests((SERIAL_LINK_FILTER,), {**_os.environ})
+    passed = tests_passed(output)
+    missing = [name for name in SERIAL_LINK_TESTS if name not in passed]
+    if missing:
+        fail(f"serial-link: the exam's tests did not run and pass ({len(missing)} of {len(SERIAL_LINK_TESTS)}): {', '.join(missing)}")
+    return [line[len("zlink "):] for line in exam_lines(stdout) if line.startswith("zlink ")]
+
+
+def serial_link_main(controls_only: bool) -> int:
+    """The serial adapter writes each batch as the frame z-serial writes, restores the length on each frame it reads, and
+    ends the link on a device failure. The reference reproduces every stock frame before it judges anything."""
+    exam = zenoh_serial_link_exam
+    if all(name in tests_passed("") for name in SERIAL_LINK_TESTS):
+        fail("control: a run with the serial-link exam test missing was read as complete")
+    try:
+        held = zserial_wire.self_test()
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        honest = exam.judge(exam.good_lines())
+    except (exam.LinkError, zserial_wire.ZSerialError) as error:
+        fail(f"serial-link: {error}")
+    if honest + len(exam.FACTS) != SERIAL_LINK_CASES:
+        fail(f"serial-link: an honest transcript and the facts are {honest + len(exam.FACTS)} cases, the checker pins {SERIAL_LINK_CASES}")
+    if refused_controls != SERIAL_LINK_CONTROLS:
+        fail(f"serial-link: {refused_controls} controls, the checker pins {SERIAL_LINK_CONTROLS}")
+    if item_cases and item_cases != SERIAL_LINK_CASES:
+        fail(f"serial-link: the item fixes {item_cases} cases, the checker pins {SERIAL_LINK_CASES}")
+    if item_controls and item_controls != SERIAL_LINK_CONTROLS:
+        fail(f"serial-link: the item requires {item_controls} controls, the checker pins {SERIAL_LINK_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 serial-link judge: reference holds {held} vectors, refused {refused_controls} corrupted inputs")
+        return 0
+    try:
+        cases = exam.check_facts() + exam.judge(run_serial_link())
+    except (exam.LinkError, zserial_wire.ZSerialError) as error:
+        fail(f"serial-link: {error}")
+    if cases != SERIAL_LINK_CASES:
+        fail(f"serial-link: the run observed {cases} cases, the checker pins {SERIAL_LINK_CASES}")
+    print(f"[zenoh-profile0] slice=serial-link cases={cases} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 serial-link check: the serial adapter frames each batch as z-serial does and ends the link on a device failure")
+    return 0
+
+
 def tls_dependency_main(controls_only: bool) -> int:
     """The TLS stack builds for the bare-metal target, passes `cargo deny` under the policy as it stands, and reaches only the
     component library's optional feature. Every command runs once and the judge reads what it printed."""
@@ -5661,7 +5715,7 @@ def scouting_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -5806,6 +5860,8 @@ def main() -> int:
         return tls_dependency_main(arguments.controls_only)
     if arguments.slice == "serial-frame":
         return serial_frame_main(arguments.controls_only)
+    if arguments.slice == "serial-link":
+        return serial_link_main(arguments.controls_only)
     refused_controls = controls(arguments.slice)
     if arguments.controls_only:
         print(f"zenoh profile 0 {arguments.slice} judge: refused {refused_controls} corrupted transcripts")
