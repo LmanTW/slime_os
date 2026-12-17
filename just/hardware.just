@@ -701,6 +701,15 @@ zenoh_serial_frame_check:
 zenoh_serial_link_check:
     python3 scripts/check/check-zenoh-profile0.py --slice serial-link
 
+# Judges the device binding of the serial adapter. The binding turns each write and read of the adapter into one `serial-device` v2
+# request and each reply into the call's result. A Rust test under the module path `zenoh_serial_device::` prints one line for each
+# write, each read, each refusal and each invalid reply, and two lines for a link served by the real `pl011_serve::serve`. The judge
+# builds each request from the layout of `contracts/serial-device/v2`. The expectation is scripts/lib/zenoh_serial_device_exam.py.
+# The recipe is in no aggregate. It fails until the binding lands.
+[group('hardware')]
+zenoh_serial_device_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice serial-device
+
 # Judges the TLS dependency of the Zenoh transport before any link uses it. `slime-components` must build for
 # aarch64-unknown-none with and without its `tls` feature, `cargo deny check` must report no error under the policy of
 # `deny.toml` as it stood when the exam was written, and only the component library may declare the TLS crates, as
