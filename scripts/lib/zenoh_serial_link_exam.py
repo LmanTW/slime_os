@@ -14,8 +14,8 @@ module owns what those lines must be. Nothing here reads the Rust of the adapter
   does not decode, a run with no sentinel and a frame with no data are dropped and counted, each once.
 * A device that is absent, failed or answers wrongly resets the link. A write the device took in part loses and repeats no byte.
 * A prefix that names no data or more than 1500 bytes is refused, and the device receives no byte of that batch.
-* The first batch a real link writes over the adapter is one frame. Its data is the batch the same link writes over a plain
-  stream.
+* The first batch a real link writes over the adapter is one frame. Its data is the INIT_SYN that `zenoh_links_exam` derives for
+  the connector, and the stream the link wrote is that INIT_SYN behind its length.
 
 The expectation is derived from `zserial_wire`, which reproduces every stock frame before it is used. The judge is trusted only
 after it refuses a corrupted transcript, so the controls run before the test does.
@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import re
 
+import zenoh_links_exam as links
 import zserial_wire as wire
 from harness import ROOT
 
@@ -74,7 +75,8 @@ DEVICE_LINES = (
 )
 # A limit line ends with the bytes the device received, `-` for none. A bad prefix is refused before any byte is written.
 LIMIT_LINES = ("limit prefix-over-1500 err reset -", "limit prefix-zero err reset -")
-LINK_PATTERN = re.compile(r"^link connector-first-send ([0-9a-f]+) ([0-9a-f]+)$")
+# The batch the test connector announces: the first release's, 512 bytes. A real link writes the INIT_SYN of `links`, with its ZID.
+LINK_BATCH = 512
 
 
 class LinkError(Exception):
@@ -120,23 +122,14 @@ def receive_expectation(stream: bytes) -> tuple[int, int, bytes]:
     return len(kept), dropped, b"".join(link_stream(data) for data in kept)
 
 
+def reference_syn() -> bytes:
+    """The INIT_SYN a connector link writes first: the reference of the `links` exam, announcing `LINK_BATCH`."""
+    return links.init_syn_bytes(LINK_BATCH)
+
+
 def _honest_link_line() -> str:
-    batch = payload(30)
+    batch = reference_syn()
     return f"link connector-first-send {wire.encode(batch).hex()} {link_stream(batch).hex()}"
-
-
-def link_holds(line: str) -> bool:
-    """The frame is the stream's batch behind no length, and the stream's length names exactly that batch."""
-    match = LINK_PATTERN.match(line)
-    if match is None:
-        return False
-    frame, stream = bytes.fromhex(match.group(1)), bytes.fromhex(match.group(2))
-    if len(stream) < 3:
-        return False
-    length = int.from_bytes(stream[:2], "little")
-    if length != len(stream) - 2 or not 1 <= length <= wire.MAX_DATA:
-        return False
-    return frame == wire.encode(stream[2:])
 
 
 def good_lines(streams: tuple = STREAMS) -> list[str]:
@@ -162,10 +155,7 @@ def judge(lines: list[str], streams: tuple = STREAMS) -> int:
     expected = good_lines(streams)
     _need(len(lines) == len(expected), f"zlink: the test printed {len(lines)} lines, the exam requires {len(expected)}")
     for index, (line, want) in enumerate(zip(lines, expected, strict=True)):
-        if want.startswith("link "):
-            _need(link_holds(line), f"zlink: line {index} is {line[:90]!r}, which is not one frame over the link's own stream")
-        else:
-            _need(line == want, f"zlink: line {index} is {line[:90]!r}, the exam requires {want[:90]!r}")
+        _need(line == want, f"zlink: line {index} is {line[:90]!r}, the exam requires {want[:90]!r}")
     return len(expected)
 
 
@@ -231,12 +221,16 @@ def _mutations(line: str) -> list[tuple[str, str]]:
         stream = bytes.fromhex(fields[3])
         flipped = bytearray(stream)
         flipped[0] ^= 0x01
+        constant = payload(30)
         return [
             ("one nibble of the frame changed", f"link connector-first-send {_flip(fields[2], len(fields[2]) // 2)} {fields[3]}"),
             ("a stream whose length names another size", f"link connector-first-send {fields[2]} {bytes(flipped).hex()}"),
             ("a frame that holds the length prefix", f"link connector-first-send {wire.encode(stream).hex()} {fields[3]}"),
             ("a stream with no batch", f"link connector-first-send {wire.encode(b'').hex()} 0000"),
             ("a frame the stream does not carry", f"link connector-first-send {wire.encode(batch[:-1] + bytes([batch[-1] ^ 1])).hex()} {fields[3]}"),
+            ("a self-consistent pair for a constant and no link", f"link connector-first-send {wire.encode(constant).hex()} {link_stream(constant).hex()}"),
+            ("a self-consistent pair for the INIT_SYN of another batch", f"link connector-first-send {wire.encode(links.init_syn_bytes(1500)).hex()} {link_stream(links.init_syn_bytes(1500)).hex()}"),
+            ("a stream that holds the INIT_SYN without its length", f"link connector-first-send {fields[2]} {fields[2]}"),
         ]
     raise LinkError(f"control: the line {line[:40]!r} has no mutation")
 

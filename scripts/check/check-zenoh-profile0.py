@@ -5547,7 +5547,7 @@ def serial_frame_main(controls_only: bool) -> int:
 
 
 SERIAL_LINK_CASES = 50
-SERIAL_LINK_CONTROLS = 247
+SERIAL_LINK_CONTROLS = 250
 SERIAL_LINK_FILTER = "zenoh_serial_link::"
 # The exam's own Rust test, by name: a filter that matches nothing passes silently.
 SERIAL_LINK_TESTS = ("zenoh_serial_link::the_link_exam",)

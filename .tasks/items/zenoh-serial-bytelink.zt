@@ -34,16 +34,16 @@ item :: s.Item = (h.task "01a2827e-8ffd-776e-b647-8006f7bc75a3" "zenoh-serial-by
         "A batch whose length prefix is 0 or above 1500 resets the link. The device receives no byte of that batch, and each limit line records the bytes the device received."
         { "zenoh_serial_link_check"; };
       h.req "a-real-link-writes-one-frame"
-        "A connector link built over the adapter writes its first batch as one frame. The data of that frame is the batch the same link writes over a plain stream."
+        "A connector link over the adapter writes its INIT_SYN as one frame. It uses the ZID of the `links` exam and a batch of 512 bytes. The stream it wrote is the INIT_SYN of `zenoh_links_exam` behind its 2-byte length. The frame is that INIT_SYN as z-serial frames it."
         { "zenoh_serial_link_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 247 inputs. 246 corrupt an honest transcript and 1 removes the declaration of the module."
+        "The judge refuses 250 inputs. 249 corrupt an honest transcript and 1 removes the declaration of the module."
         { "zenoh_serial_link_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_serial_link_check" {
         h.count "casesObserved" 50;
-        h.count "negativeControlsRefused" 247;
+        h.count "negativeControlsRefused" 250;
       };
     };
     decisions = {
