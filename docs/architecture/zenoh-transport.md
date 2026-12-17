@@ -1126,12 +1126,14 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   target, a ROS service call, as the next section says. No exam judges a request or response on a best-effort lane of
   a session with negotiated lanes. That session applies such a frame as it applies a reliable one.
 - **No service.** The plain link ignores query events, and the Zenoh service answers no query. A session with the client
-  role serves a ROS service call, which carries a target and a consolidation of none (see A ROS service call).
+  role serves a ROS service call, which carries a target and a consolidation of none (see A ROS service call), and calls
+  one (see Calling a ROS service).
 
 ### A ROS service call
 
-A ROS 2 service call over `rmw_zenoh_cpp` is a Zenoh query, and a session with the client role can serve one. A session
-with no client role refuses every form below as it always did, so the stock refusals above hold for it.
+A ROS 2 service call over `rmw_zenoh_cpp` is a Zenoh query, and a session with the client role can serve one and make one.
+A session with no client role refuses every form below as it always did, so the stock refusals above hold for it. This
+subsection describes serving a call, and the next one describes calling.
 
 | Message | What a client-role session reads or writes |
 | --- | --- |
@@ -1172,8 +1174,59 @@ What the capture does not show:
 - A router forwarded the request only to a queryable declared with `21 01`, and only while the node held a service-server
   token. Without either, the caller printed `service not available`. The exam pins `21 01` and does not explain its value.
   The first byte of the 21-byte body is carried and not explained.
-- No link carries a call. `zenoh_link.rs` ignores the query events. A Slime component that calls a ROS service is a later
-  item.
+- No link carries a call. `zenoh_link.rs` ignores the query events. A session calls a service, as the next subsection
+  says, and no component does.
+
+### Calling a ROS service
+
+A session with the client role can also call a ROS service. A session with no client role writes no call and refuses the
+reply, as it always did.
+
+| Message | What a client-role session writes or reads |
+| --- | --- |
+| The call | `send_service_call` writes one `FRAME` at the next sequence number: a `REQUEST` under the service key in full, with the sender mapping. Its extensions are the network QoS, the mandatory target `AllComplete` and the timeout. Its query is consolidation `None`, the owner's body and a 33-byte attachment. |
+| The reply | One `FRAME` holds a `RESPONSE` whose put is `0x81` and carries a 33-byte attachment, then a `RESPONSE_FINAL`. The session reports `ReplyDelivered` with the request id and the payload, then `QueryFinished`. |
+
+The owner states the call in a `CallRequest`: the request id, the key, the timeout, the sequence number, the timestamp, the
+16-byte GID and the body. The session writes those values and numbers nothing. It holds the call's sequence number, and it
+accepts a reply only when two things match. The reply's request id is the call's, and its attachment repeats the call's
+sequence number. A refused reply leaves the call outstanding and holds no sequence number.
+
+`reply_sequence()` returns the sequence number of the last accepted reply. `ReplyDelivered` has no field for it, because
+adding one breaks the matches on `Event` in the exams. The `RESPONSE` and the `RESPONSE_FINAL` arrive in one `FRAME`, so the
+number outlives the call. The next call clears it.
+
+- **Refused by name.** A session with no client role refuses a reply with an attachment as `unsupported-message`. A
+  client-role session refuses a reply with an attachment shorter than 33 bytes as `malformed-message`.
+- **A reply that does not match.** A reply with no call outstanding, to another request id, with another sequence number,
+  or with no attachment is `unexpected-message`.
+- **The call.** A session with no client role gets `invalid-config`. A second call while one is outstanding is
+  `request-limit`. A call that does not fit the peer's batch is `encode`, and it spends no sequence number and leaves
+  nothing outstanding. A body over `MAX_CALL_BODY_BYTES`, 32 bytes, is refused at the encoder.
+- **One at a time.** The session holds one call, as the queries above do.
+
+`just zenoh_rmw_caller_check` judges this. `scripts/lib/zenoh_rmw_service_client_data.py` holds three runs of
+`rmw_zenohd` 0.6.10-r1 with a host script as the caller and a stock `add_two_ints_server` as the server. The server logged
+`Incoming request` once in each run. The first two runs call with request id 1 and sequence number 1. The third calls with
+id 7 and sequence number 41, so a reply that repeats a constant, or one that swaps the id for the sequence number, fails
+it. The exam requires the call it builds from named values to equal the bytes the stock server accepted. It judges 27
+cases and 8 refusals, and it refuses 99 corrupted records. The five refusals made on a batch are fed bytes the exam
+builds, and the test prints them.
+
+The exam's batch for a reply to another call changes the request id of the `RESPONSE` and of the `RESPONSE_FINAL`
+together. A frame applies whole, so the final's check refuses it first. The Rust test feeds a second frame that changes the
+`RESPONSE`'s id alone, which only the `RESPONSE`'s own check refuses, and the printed transcript does not show it.
+
+What the capture does not show:
+
+- The caller in all three runs is a host script, not a ROS node. The stock server is real. The call names the key in full
+  with the sender mapping, where the stock client names it through an alias the server declared, so no capture shows the
+  stock client's own call from this side.
+- A fourth run with the caller declaring no token got the same reply, so the router routed without the tokens. The exam
+  does not claim it needs them. The capture does not show whether `ros2 service list` or `ros2 node list` lists a caller
+  without them.
+- The first byte of the 21-byte body is carried and not explained.
+- No link carries a call, and no component calls a ROS service.
 
 ## Peer tokens
 
