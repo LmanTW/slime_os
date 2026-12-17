@@ -47,6 +47,7 @@ pub mod zenoh_link;
 pub mod zenoh_link_limits_v3;
 #[cfg(test)]
 mod zenoh_links;
+pub mod zenoh_linkstate;
 #[cfg(test)]
 mod zenoh_liveliness;
 pub mod zenoh_node;
