@@ -1214,7 +1214,8 @@ cases and 8 refusals, and it refuses 99 corrupted records. The five refusals mad
 builds, and the test prints them.
 
 The exam's batch for a reply to another call changes the request id of the `RESPONSE` and of the `RESPONSE_FINAL`
-together. A frame applies whole, so the final's check refuses it first. The Rust test feeds a second frame that changes the
+together. A session with no check on the `RESPONSE` still refuses that batch at the `RESPONSE_FINAL`, and a refused frame
+changes nothing, so the batch does not judge the `RESPONSE`'s own check. The Rust test feeds a second frame that changes the
 `RESPONSE`'s id alone, which only the `RESPONSE`'s own check refuses, and the printed transcript does not show it.
 
 What the capture does not show:
