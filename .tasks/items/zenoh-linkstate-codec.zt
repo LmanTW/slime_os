@@ -1,0 +1,86 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2b0d0-6c1e-7a3b-9f42-5d8e1c7a4b60" "zenoh-linkstate-codec" "zenoh-transport"
+  "A pure codec reads and writes the link-state body of a Zenoh OAM message"
+  "Stock eclipse-zenoh 1.0.0 peers and routers gossip after the handshake. Each sends OAM messages of id 1 whose body lists link-state records: a node id, a sequence number, a ZID, a role, the locators the node listens on and the ids of the nodes it links to. The Profile 0 session accepts that OAM and ignores its body, so nothing in this repository reads gossip, and no capture of it is on main. This item holds 21 bodies from four runs of stock nodes on loopback and judges a codec against them. The codec does no I/O: it keeps no routing table, sends nothing and reads no clock. The exam covers one wheel on one host. A client node, a ZID shorter than 16 bytes in a capture, and a node that sends a second link-state after its first were not captured.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_linkstate.rs";
+      "components/lib/src/zenoh_linkstate/**";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the session, the link or the Profile 0 decoder. The session keeps accepting the OAM and ignoring its body. Handing a decoded body to a caller is a later item." h.agentDefault;
+      h.nonGoal "A node that sends gossip, a routing table, a route or a forward. The codec reads and writes bytes and does nothing with them." h.agentDefault;
+      h.nonGoal "A socket, a component, a composition, a system spec or a QEMU gate. Nothing here makes a node connect to a locator a record names. A locator is text the sender chose and grants nothing." h.agentDefault;
+      h.nonGoal "An OAM of an id other than 1, a link-state record with an extension, and any message other than the body. The session still refuses them." h.agentDefault;
+      h.nonGoal "Any change to `contracts/zenoh-profile/v1`. The codec reuses its refusal classes and adds none." h.agentDefault;
+      h.nonGoal "A peer other than eclipse-zenoh 1.0.0, a record of a client, a non-default configuration of the stock node, and a run on a real network interface. The captures are four runs of one wheel on loopback." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-codec-reads-and-writes-the-stock-bodies"
+        "The codec decodes each of the 21 bodies the stock nodes wrote, in the order the proxy read them. The bytes its encoder writes for the decoded records equal the stock bytes."
+        { "zenoh_linkstate_check"; };
+      h.req "each-record-names-its-node"
+        "The ZID of a record, read in reverse byte order, is the printed ZID of exactly one node of its run, padded to 32 digits. The record's role byte equals that node's role. A record with no ZID names no node."
+        { "zenoh_linkstate_check"; };
+      h.req "an-empty-locator-list-is-not-no-list"
+        "A record with no locator list and a record with an empty one are different values. The decoder keeps them apart, and the encoder writes each as it was read."
+        { "zenoh_linkstate_check"; };
+      h.req "the-codec-refuses-a-hostile-body"
+        "The Rust test is fed 25 hostile bodies as bytes. The codec refuses each with the class the exam names, and the verdict line repeats the bytes it refused."
+        { "zenoh_linkstate_check"; };
+      h.req "the-bounds-hold-in-both-directions"
+        "The codec admits a body of at most 512 bytes, 8 records, 8 links in a record, 4 locators of at most 64 bytes, a ZID of at most 16 bytes and numbers of at most 32 bits. The widest record and the widest list are written and read back as written. The Rust test is fed 10 encoder inputs, and the encoder refuses each with the class the exam names."
+        { "zenoh_linkstate_check"; };
+      h.req "the-judge-refuses-corruption"
+        "The judge refuses a transcript that drops, duplicates, reorders or invents a line, names the wrong node for a record, reports a refusal with another class or on other bytes, or accepts a body the codec refuses. It refuses a corrupted capture. The count is exact."
+        { "zenoh_linkstate_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_linkstate_check" {
+        h.count "casesObserved" 148;
+        h.count "negativeControlsRefused" 365;
+      };
+    };
+    decisions = {
+      h.decided "the-first-slice-is-the-codec-and-the-session-is-unchanged"
+        "The first gossip slice is a pure codec judged on the host. The session keeps ignoring the body of the OAM, and no node sends gossip."
+        "the human chose the host-only codec. A hook in the session changes `session.rs`, which many exams grade"
+        (h.fromHuman "Link-state codec, host only" "Board question, 2026-12-17, answering what the first gossip slice covers")
+        { "the-codec-reads-and-writes-the-stock-bodies"; };
+      h.decided "the-capture-is-a-recording-proxy-on-loopback"
+        "The captures come from the pinned wheel with multicast scouting off and gossip on. A recording TCP proxy sat on each link and cut the stream into batches by the 2-byte length. `scripts/lib/zenoh_linkstate_capture.py` states the topology and the roles."
+        "a link-state body only crosses a link between two nodes, so a proxy between them is the one place both directions are visible. The captures are four runs on one host"
+        h.agentDefault
+        { "the-codec-reads-and-writes-the-stock-bodies"; "each-record-names-its-node"; };
+      h.decided "a-record-names-a-node-through-the-reversed-zid"
+        "The judge reads a record's ZID in reverse byte order and compares it with the printed ZID of the nodes of the run, padded to 32 digits. The test is fed the node rows and does the same."
+        "the stock node prints its ZID as a number and writes it as little-endian bytes, and it drops leading zeros when it prints. One captured ZID printed in 31 digits"
+        h.agentDefault
+        { "each-record-names-its-node"; };
+      h.decided "the-codec-is-stricter-than-the-stock-reader"
+        "The codec refuses a record with an option bit it does not name, a body with no record and a ZID that ends in a zero byte. The upstream source reads the first two as accepted. No run observed the stock reader on any of the three."
+        "a record that no node of ours writes is hostile input, and Profile 0 already refuses a ZID that ends in a zero byte on the session"
+        h.agentDefault
+        { "the-codec-refuses-a-hostile-body"; };
+      h.decided "the-refusal-classes-are-the-profile-vocabulary"
+        "The codec reports a refusal as a class of `contracts/zenoh-profile/v1`: truncated, trailing-bytes, unsupported-whatami, malformed-message, over-bound, leb128-noncanonical and leb128-overflow. A number above 32 bits is over-bound. A fifth continuation byte is leb128-overflow."
+        "the vocabulary is closed and two refusals of one input should not differ. The wire records belong to eclipse-zenoh and need no schema here"
+        h.agentDefault
+        { "the-codec-refuses-a-hostile-body"; };
+      h.decided "bounds-are-small-and-fixed"
+        "A body is at most 512 bytes, a body holds at most 8 records, a record holds at most 8 links and 4 locators of 64 bytes, and a ZID is at most 16 bytes."
+        "512 is the batch size Profile 0 already uses. The widest captured body is 109 bytes and holds 3 records, so each bound sits above what one run showed"
+        h.agentDefault
+        { "the-bounds-hold-in-both-directions"; };
+      h.decided "no-implementation-pull-request-before-the-code"
+        "The planning pull request lands the exam, the captures and the item as `#planned`. The implementation pull request adds `zenoh_linkstate.rs`, registers it in `lib.rs` and sets `intent = #active`."
+        "the exam reads the lines of a Rust test that does not exist yet, so the recipe fails until the codec lands"
+        h.agentDefault
+        { "the-codec-reads-and-writes-the-stock-bodies"; };
+    };
+  };
+
+item

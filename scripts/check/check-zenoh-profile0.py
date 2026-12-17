@@ -105,6 +105,10 @@ model of the holder roster writes every line of eight scripted scenarios, with e
 service reclaims a holder whose task the root reports dead, expires a holder that has not detached when the wait ends,
 refuses a reclaimed holder every later request, and serves the other holder throughout. Eighteen wrong services are each
 refused. The server half's exam runs beside it.
+`--slice linkstate` judges a pure codec for the link-state body of an OAM message, which stock eclipse-zenoh peers and routers
+gossip with after the handshake. The exam holds 21 bodies from four runs of stock nodes, requires the codec to read and write
+those bytes, and requires the refusals the item names by class. The codec opens no socket and keeps no routing table.
+
 `--slice scouting` judges a pure codec for the SCOUT and HELLO datagrams of Zenoh scouting. The exam holds what a stock
 eclipse-zenoh 1.0.0 peer wrote and answered on 224.0.0.224 port 7446, requires the codec to read and write those bytes, and
 requires the refusals the item names by class. The codec opens no socket and joins no group.
@@ -165,6 +169,7 @@ import zenoh_rmw_data_exam
 import zenoh_rmw_client_exam
 import zenoh_router_exam
 import zenoh_router_link_exam
+import zenoh_linkstate_exam
 import zenoh_scouting_exam
 import zenoh_rmw_client_put_exam
 import zenoh_rmw_token_exam
@@ -5713,9 +5718,64 @@ def scouting_main(controls_only: bool) -> int:
     return 0
 
 
+LINKSTATE_FILTER = "zenoh_linkstate::tests::"
+# The exam's own Rust test, by name: a filter that matches nothing passes silently.
+LINKSTATE_TESTS = tuple(f"zenoh_linkstate::tests::{name}" for name in (
+    "the_linkstate_exam",
+))
+
+
+def exam_lines_linkstate(output: str) -> list[str]:
+    """The `[zenoh-exam] linkstate ...` lines of a run, with the marker removed."""
+    return [line for line in exam_lines(output) if line.startswith("linkstate ")]
+
+
+def run_linkstate() -> list[str]:
+    # The captures reach the Rust test only through this variable, one row to a line: the kind, then its fields.
+    environment = {**_os.environ, "ZENOH_LINKSTATE_CAPTURES": zenoh_linkstate_exam.rows()}
+    stdout, output = cargo_tests((LINKSTATE_FILTER,), environment)
+    passed = tests_passed(output)
+    missing = [name for name in LINKSTATE_TESTS if name not in passed]
+    if missing:
+        fail(f"linkstate: the exam's tests did not run and pass ({len(missing)} of {len(LINKSTATE_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines_linkstate(stdout)
+
+
+def linkstate_main(controls_only: bool) -> int:
+    sample = "\n".join(f"test {name} ... ok" for name in LINKSTATE_TESTS[1:])
+    if all(name in tests_passed(sample) for name in LINKSTATE_TESTS):
+        fail("control: a run with a linkstate exam test missing was read as complete")
+    exam = zenoh_linkstate_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        positive, refusals = exam.judge(exam.good_lines())
+    except exam.LinkstateExamError as error:
+        fail(str(error))
+    if positive + refusals != exam.PINNED_CASES:
+        fail(f"linkstate: an honest transcript is {positive + refusals} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"linkstate: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"linkstate: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"linkstate: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 linkstate judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = exam.judge(run_linkstate())
+    except exam.LinkstateExamError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=linkstate cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 linkstate check: the codec read and wrote the link-state bodies of stock eclipse-zenoh peers and routers, and refused what the item names")
+    return 0
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -5834,6 +5894,8 @@ def main() -> int:
         return router_link_main(arguments.controls_only)
     if arguments.slice == "scouting":
         return scouting_main(arguments.controls_only)
+    if arguments.slice == "linkstate":
+        return linkstate_main(arguments.controls_only)
     if arguments.slice == "stack-boot":
         return stack_boot_main(arguments.controls_only)
     if arguments.slice == "stack-compositions":

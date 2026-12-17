@@ -134,6 +134,17 @@ zenoh_router_check:
 zenoh_router_link_check:
     python3 scripts/check/check-zenoh-profile0.py --slice router-link
 
+# Judges a pure codec for the link-state body of a Zenoh OAM message, which stock eclipse-zenoh 1.0.0 peers and routers gossip with
+# after the handshake. A body lists records: a node id, a sequence number, a ZID, a role, locators and the ids of linked nodes.
+# scripts/lib/zenoh_linkstate_capture.py holds 21 bodies from four runs of stock nodes on loopback. The Rust test is fed those
+# bodies, 25 hostile bodies, 10 encoder inputs and 2 widest bodies as rows. The codec must read and write the stock bytes and refuse
+# the hostile bodies and the encoder inputs by class. It opens no socket, keeps no routing table and sends nothing. The Rust test prints
+# one line for each thing it did. The expectation is scripts/lib/zenoh_linkstate_exam.py. Nothing here needs a registry or a ROS
+# install. The recipe is in no aggregate. It fails until the codec lands.
+[group('hardware')]
+zenoh_linkstate_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice linkstate
+
 # Judges a pure codec for the SCOUT and HELLO datagrams of Zenoh scouting. A stock eclipse-zenoh 1.0.0 peer, in peer mode with multicast
 # scouting on and gossip off on loopback, wrote 2 SCOUTs and 3 HELLOs and answered or ignored 19 datagrams, which
 # scripts/lib/zenoh_scouting_capture.py holds. The Rust test is fed those bytes, 13 hostile HELLOs, 2 widest messages and 4 encoder inputs as rows. The codec must read and write those bytes, refuse what the stock peer was lax about,
