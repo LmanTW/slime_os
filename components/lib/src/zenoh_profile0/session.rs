@@ -472,6 +472,19 @@ enum Change {
     PeerTokens(IdSet<MAX_PEER_TOKENS>),
 }
 
+/// One call of a ROS service, as its owner states it. The session writes every field and numbers nothing: `sequence`,
+/// `timestamp` and `gid` become the attachment the reply must repeat, and `id` is the request id the reply carries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CallRequest<'a> {
+    pub id: u32,
+    pub key: &'a str,
+    pub timeout_ms: u32,
+    pub sequence: i64,
+    pub timestamp: i64,
+    pub gid: &'a [u8],
+    pub body: &'a [u8],
+}
+
 /// What a session holds about queries, by id and key: the queryable the peer declared, the request the peer asked
 /// and has not had finished, and the request this side asked and has not had finished. Each holds at most one,
 /// because a link carries one query at a time.
@@ -484,6 +497,12 @@ struct Queries {
     /// The CDR body of that request, and its length.
     peer_call: Option<([u8; MAX_CALL_BODY_BYTES], usize)>,
     own_request: Option<u32>,
+    /// The sequence number in the attachment of the ROS service call in `own_request`, which its reply must repeat.
+    /// `None` for a request that is not a service call.
+    own_sequence: Option<i64>,
+    /// The sequence number the last accepted service reply repeated. A reply and its RESPONSE_FINAL arrive in one
+    /// frame, so this outlives the call, until the next call or the end of the session.
+    reply_sequence: Option<i64>,
     /// The queryable this side declared, and the alias of its key. A received frame never changes them.
     own_queryable: Option<u32>,
     own_alias: u32,
@@ -1780,12 +1799,25 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     mapping,
                     key,
                     payload,
+                    attachment,
                 } => {
                     room(used)?;
                     if self.queries.own_request != Some(id) {
                         return Err(SessionError::UnexpectedMessage);
                     }
                     self.query_key(key, mapping)?;
+                    // A service call takes a reply whose attachment repeats the call's sequence number, and no other.
+                    // A request that is not a service call takes a reply with no attachment, and no other.
+                    let repeated = attachment
+                        .and_then(|raw| raw.first_chunk::<8>())
+                        .map(|word| i64::from_le_bytes(*word));
+                    if repeated != self.queries.own_sequence {
+                        return Err(SessionError::UnexpectedMessage);
+                    }
+                    if repeated.is_some() {
+                        note(journal, used, Change::Queries(self.queries));
+                        self.queries.reply_sequence = repeated;
+                    }
                     events.push(Event::ReplyDelivered {
                         request: id,
                         payload,
@@ -1798,6 +1830,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     }
                     note(journal, used, Change::Queries(self.queries));
                     self.queries.own_request = None;
+                    self.queries.own_sequence = None;
                     events.push(Event::QueryFinished { request: id })?;
                 }
             }
@@ -2265,6 +2298,37 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         }
         let outcome = self.send_frame(out, |frame| frame.request(id, target, timeout_ms))?;
         self.queries.own_request = Some(id);
+        Ok(outcome)
+    }
+
+    /// The sequence number the last accepted ROS service reply repeated, or `None` before the first. It stays after the
+    /// reply finishes the call, and the next call clears it.
+    pub const fn reply_sequence(&self) -> Option<i64> {
+        self.queries.reply_sequence
+    }
+
+    /// Writes a FRAME that calls a ROS service: a REQUEST under `call.key` with the mandatory target `AllComplete`, the
+    /// owner's body and a 33-byte attachment built from the owner's sequence number, timestamp and GID. Only a session
+    /// with the client role calls a service. One request is outstanding at a time. The reply must repeat `call.id` and
+    /// the sequence number, which this session holds until the call finishes.
+    pub fn send_service_call<'a>(
+        &mut self,
+        call: &CallRequest<'_>,
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        if !self.client {
+            return Err(SessionError::InvalidConfig);
+        }
+        if self.queries.own_request.is_some() {
+            return Err(SessionError::RequestLimit);
+        }
+        let attachment = encode::attachment(call.sequence, call.timestamp, call.gid)?;
+        let outcome = self.send_frame(out, |frame| {
+            frame.service_request(call.id, call.key, call.timeout_ms, &attachment, call.body)
+        })?;
+        self.queries.own_request = Some(call.id);
+        self.queries.own_sequence = Some(call.sequence);
+        self.queries.reply_sequence = None;
         Ok(outcome)
     }
 

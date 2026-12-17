@@ -355,12 +355,14 @@ pub enum Network<'a> {
         timeout_ms: u32,
         call: Option<ServiceCall<'a>>,
     },
-    /// One reply to a request, a Put with no attachment, timestamp or encoding.
+    /// One reply to a request, a Put with no timestamp or encoding. `attachment` is the 33 bytes a ROS service reply
+    /// carries, which only a session with the client role reads.
     Response {
         id: u32,
         mapping: Mapping,
         key: QueryKey<'a>,
         payload: &'a [u8],
+        attachment: Option<&'a [u8]>,
     },
     /// The end of the replies to a request.
     ResponseFinal { id: u32 },
@@ -1227,6 +1229,7 @@ fn response<'a>(
     reader: &mut Reader<'a>,
     header: u8,
     bounds: &Bounds,
+    client: bool,
 ) -> Result<Network<'a>, Refusal> {
     let id = reader.leb(p::LEB128_MAX_BITS)?;
     let mapping = Mapping::from_flag(header & FLAG_BIT6 != 0);
@@ -1252,9 +1255,19 @@ fn response<'a>(
             reader.take(length)?;
         }
     }
-    if reader.u8()? != ID_REPLY || reader.u8()? != ID_PUT {
+    if reader.u8()? != ID_REPLY {
         return Err(Refusal::UnsupportedMessage);
     }
+    // A session with the client role reads the put of a ROS service reply, whose only extension is the attachment. Every
+    // other session, and every other put, is read as it always was.
+    let put = reader.u8()?;
+    let attachment = if client && put == ID_PUT | FLAG_Z {
+        service_reply_attachment(reader)?
+    } else if put == ID_PUT {
+        None
+    } else {
+        return Err(Refusal::UnsupportedMessage);
+    };
     let size = reader.leb(p::LEB128_MAX_BITS)? as usize;
     if size > bounds.payload {
         return Err(Refusal::OverBound);
@@ -1265,7 +1278,23 @@ fn response<'a>(
         mapping,
         key,
         payload,
+        attachment,
     })
+}
+
+/// The attachment extension of the put in a ROS service reply: 33 bytes, which repeat the call's sequence number.
+fn service_reply_attachment<'a>(reader: &mut Reader<'a>) -> Result<Option<&'a [u8]>, Refusal> {
+    if reader.u8()? != EXT_ATTACHMENT {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    let length = reader.leb(p::LEB128_MAX_BITS)? as usize;
+    if length > MAX_ATTACHMENT_BYTES {
+        return Err(Refusal::OverBound);
+    }
+    if length < MAX_ATTACHMENT_BYTES {
+        return Err(Refusal::MalformedMessage);
+    }
+    Ok(Some(reader.take(length)?))
 }
 
 fn response_final<'a>(reader: &mut Reader<'a>, header: u8) -> Result<Network<'a>, Refusal> {
@@ -1481,7 +1510,7 @@ fn parse_message<'a>(
         ID_PUSH => push(reader, header, bounds, client),
         ID_OAM => oam(reader, header),
         ID_REQUEST => request(reader, header, bounds, client),
-        ID_RESPONSE => response(reader, header, bounds),
+        ID_RESPONSE => response(reader, header, bounds, client),
         ID_RESPONSE_FINAL => response_final(reader, header),
         _ => Err(Refusal::UnsupportedMessage),
     }

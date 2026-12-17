@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a27d9e-99ed-72f0-b96c-1ee621e45ff3" "zenoh-rmw-calle
   "A client-role Profile 0 session calls a ROS service through a router"
   "A ROS 2 service call over `rmw_zenoh_cpp` is a Zenoh query, and a Profile 0 session cannot make one. A host probe with a host-script caller, `rmw_zenohd` 0.6.10-r1 and a stock `add_two_ints_server` completed the call in three runs, and the server logged `Incoming request` each time. The session lacks two things. `send_request` writes a REQUEST for the latest value, and the stock server needs a mandatory target of `AllComplete`, a query body and a 33-byte attachment. The decoder refuses the server's RESPONSE, because its put carries an attachment. The reply repeats the request's id and the attachment's sequence number, which is how a caller matches it to its call. This item gives a session with the client role those two forms, and judges it against the router's own bytes. The decision record zenoh-ros-services.md chose the server direction first, and zenoh-rmw-service landed it.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";

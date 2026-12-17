@@ -223,6 +223,7 @@ fn network_summary(message: &Network<'_>) -> String {
             mapping: m,
             key,
             payload,
+            ..
         } => format!(
             "RESPONSE:id={id},mapping={},key={key:?},payload={payload:?}",
             mapping_name(*m)
