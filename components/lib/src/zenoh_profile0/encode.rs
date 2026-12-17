@@ -600,8 +600,6 @@ fn response(
     writer.prefixed(payload)
 }
 
-/// A RESPONSE to a ROS service request: the reply of `response`, whose put carries the 33-byte `attachment` as its
-/// extension. The attachment repeats the request's sequence number, which is how the caller matches the reply.
 /// A REQUEST that calls a ROS service, as the stock server accepted it: the key in full under the sender's mapping, the
 /// network QoS, the mandatory target `AllComplete` and the timeout, then consolidation `None`, the body and the 33-byte
 /// attachment.
@@ -639,6 +637,8 @@ fn service_request(
     writer.prefixed(attachment)
 }
 
+/// A RESPONSE to a ROS service request: the reply of `response`, whose put carries the 33-byte `attachment` as its
+/// extension. The attachment repeats the request's sequence number, which is how the caller matches the reply.
 fn response_with_attachment(
     writer: &mut Writer<'_>,
     id: u32,
