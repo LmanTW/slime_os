@@ -1,0 +1,96 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a287aa-8555-76ef-a69e-2c20fe732ff5" "zenoh-rmw-durability" "zenoh-transport"
+  "A client-role Profile 0 session answers a late subscriber's history query"
+  "A ROS 2 publisher with `transient_local` durability keeps its last samples, and `rmw_zenoh_cpp` serves them to a late subscriber as two Zenoh queries. The first names the topic's alias with the suffix `/@adv/**`. The second names the alias of the publisher's own queryable. A Profile 0 session refuses both. Its decoder refuses the wildcard suffix on an alias. It refuses a timeout that needs 64 bits, a target of 1, and a query body with a parameter string. A host probe used a stock publisher of depth 3 and a stock `ros2 topic echo` started late. The router forwarded both queries unchanged, and the publisher answered each with the three cached samples. The subscriber printed `data: hello`. The probe covers one run and depth 3 only. It shows no depth 1, no keep-all history and no cache shorter than `_max`.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_profile0/**";
+      "components/lib/src/zenoh_rmw_durability*";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A link that carries the query, and a component that holds a cache. `zenoh_link.rs` ignores query events, and the service link item owns it. A later item carries the link." h.agentDefault;
+      h.nonGoal "The cache. The owner holds the samples, chooses their sequence numbers and timestamps, and passes each one in. A cache in the session would be a second place that decides what a sample is." h.agentDefault;
+      h.nonGoal "The subscriber side: a session that sends the history query and reads the cached samples. This item covers the publisher side only." h.agentDefault;
+      h.nonGoal "Depth 1, keep-all history, a cache shorter than `_max`, and a queryable that refuses another parameter. The capture has a depth of 3 and a full cache, so no exam here judges those cases. No live ROS run is checked in either." h.agentDefault;
+      h.nonGoal "A session that has served a stock subscriber. The exam judges the answer against the bytes the stock publisher wrote, and the session's own declarations against the stock publisher's declarations. No router accepted the session's queryable." h.agentDefault;
+      h.nonGoal "The meaning of the parameter string and of the source-info extension. The session carries bytes, and the owner passes them in." h.agentDefault;
+      h.nonGoal "The graph session and the graph link. They read no query message." h.agentDefault;
+      h.nonGoal "A session with no client role. It refuses every form this item admits, as it does today, and the queries exam keeps its 15 refusals." h.agentDefault;
+      h.nonGoal "A live ROS run, a component, a composition, a system spec or a QEMU gate. This item judges the session on the host over the captured bytes." h.agentDefault;
+    };
+    requirements = {
+      h.req "durability-takes-the-query"
+        "A client-role session takes each of the two REQUEST FRAMEs the router forwarded in the capture. Each has the target 1, a timeout of nine bytes of `0xff`, and a query body with consolidation `None` and the parameters `_max=3;_anyke`. The first names the topic's alias with the suffix `/@adv/**`, and the second names the alias of the queryable. The session raises `QueryReceived` for each and holds the parameter string for the owner."
+        { "zenoh_rmw_durability_check"; };
+      h.req "durability-matches-the-key"
+        "The session answers a query whose key includes the key of its queryable. It resolves the alias of the topic and the suffix to a wildcard key and compares that key with the queryable's. The direct query and the wildcard query both pass. A wildcard query that misses the queryable's key is refused as `undeclared-key`."
+        { "zenoh_rmw_durability_check"; };
+      h.req "durability-writes-the-answer"
+        "A client-role session writes the messages the stock publisher wrote. Each cached sample gets one RESPONSE under the topic key in full. Its put carries a timestamp, the source-info extension and a 33-byte attachment. A RESPONSE_FINAL follows the samples. The two requests of the capture get the same three samples."
+        { "zenoh_rmw_durability_check"; };
+      h.req "durability-declares-the-history-queryable"
+        "A client-role session declares the alias of the topic key, then the alias of `<topic>/@adv/pub/<zid>/<entity>/_` and a queryable on it. Each declaration equals the stock publisher's, apart from the info extension the queryable carries."
+        { "zenoh_rmw_durability_check"; };
+      h.req "durability-refuses-what-must-stay-refused"
+        "The default decoder refuses the wildcard key of the first query and the direct query, as it does today. A client-role session refuses five more inputs. They are a parameter string on a service call and a parameter string over the bound. They also include another wide timeout, a topic alias it never declared, and a wildcard query that misses its queryable. It refuses an answer with no client role and an answer with no request outstanding."
+        { "zenoh_rmw_durability_check"; };
+      h.req "defaults-unchanged"
+        "A session and a link built as before decode and encode exactly as before. The queries exam, the stock-peer exam, the client role, the token declaration, the graph client, the service server and the service caller are reproduced unchanged."
+        { "zenoh_queries_check"; "zenoh_session_check"; "zenoh_stock_check"; "zenoh_rmw_client_check"; "zenoh_rmw_token_check"; "zenoh_rmw_graph_client_check"; "zenoh_rmw_service_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 103 corrupted records before it judges the real run: 83 mutated transcripts and 20 corrupted captures."
+        { "zenoh_rmw_durability_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_durability_check" {
+        h.count "casesObserved" 27;
+        h.count "negativeControlsRefused" 103;
+      };
+      h.observed "zenoh_queries_check";
+      h.observed "zenoh_session_check";
+      h.observed "zenoh_stock_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_token_check";
+      h.observed "zenoh_rmw_graph_client_check";
+      h.observed "zenoh_rmw_service_check";
+    };
+    decisions = {
+      h.decided "behind-the-client-role"
+        "Only a session with the client role admits the query and the answer forms. The decoder already carries the client flag."
+        "the queries exam pins the stock refusals and zenoh-queryables binds them, so admitting these forms for every session would retire requirements that item holds"
+        h.agentDefault
+        { "durability-refuses-what-must-stay-refused"; };
+      h.decided "the-owner-holds-the-cache"
+        "The owner passes each cached sample with its sequence number, timestamp and GID. The session writes one RESPONSE for each, then the RESPONSE_FINAL."
+        "the session holds one request at a time and parses no message. The owner is the one place that knows what a sample is. A cache in the session would decide that for every owner"
+        h.agentDefault
+        { "durability-writes-the-answer"; };
+      h.decided "an-unbounded-timeout-is-one-value"
+        "The session reports a timeout of nine bytes of `0xff` as `u32::MAX` milliseconds, and refuses any other value that needs more than 32 bits."
+        "`QueryReceived` carries a `u32`. A new event variant or a wider field would change every owner that matches it. The stock subscriber sends one value for no timeout"
+        h.agentDefault
+        { "durability-takes-the-query"; };
+      h.decided "the-handshake-is-borrowed"
+        "The exam's INIT_ACK is the router's batch to a client that offers no QoS extension, copied from the service capture. The OPEN_ACK, the REQUEST FRAMEs and the RESPONSE bytes are the capture's."
+        "the stock publisher offered the QoS extension, so the router's INIT_ACK to it carries an extension. A Slime client never receives that extension. The OPEN_ACK of the capture carries the sequence number of the first REQUEST, and the session refuses a FRAME whose sequence number differs"
+        h.agentDefault
+        { "durability-takes-the-query"; };
+      h.decided "the-declarations-are-the-publishers"
+        "The exam compares the topic alias, the history alias and the queryable the session writes with the stock publisher's own declarations, which the capture holds. The history key names the ZID in reverse byte order, as the stock publisher wrote it."
+        "no stock subscriber served by the session confirmed its declarations, so the stock publisher's bytes are the only record of what a router accepts"
+        h.agentDefault
+        { "durability-declares-the-history-queryable"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the capture, the host exam and this item land in a planning pull request. The implementation pull request changes only the paths in owns"
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "durability-takes-the-query"; };
+    };
+  };
+
+item
