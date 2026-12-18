@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2843f-1d96-7390-8bf0-69b115402cc3" "zenoh-rmw-link-
   "A client-role Profile 0 link calls a ROS service"
   "A client-role session calls a ROS service (`zenoh-rmw-caller`) and a link serves one (`zenoh-rmw-service-link`), and no link makes a call. The reply payload lives only in the `ReplyDelivered` event, which `LinkOf::absorb` drops, so an owner of a link cannot read the answer to a call it made. A `Notice` variant for the reply would break the exhaustive matches on `Notice` in `zenoh_node.rs`, `zenoh-peer` and `lidar-publisher`, which a probe confirmed. The session already holds the reply's sequence number for the owner, so this item has it hold the payload too. A client-role link gains one method, `call_service`, which queues the call. The owner reads the reply from the session after a pump, through `reply_sequence()` and the new `reply_payload()`, as it reads a call it serves. The link raises no notice, and `Notice` gains no variant. The human chose this route: the link's calling direction first, then a composition that boots a router node, a serving component and a calling component.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_link.rs";
       "components/lib/src/zenoh_link/**";

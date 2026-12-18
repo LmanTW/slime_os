@@ -28,8 +28,8 @@ use super::reassembly::{Progress, Run};
 use super::tables::{IdSet, InsertError, Keys, SlotTable};
 use super::{
     Bounds, Frame, InterestMode, MAX_ATTACHMENT_BYTES, MAX_BATCH_BYTES, MAX_CALL_BODY_BYTES,
-    MAX_COOKIE_BYTES, MAX_KEY_BYTES, Mapping, Message, Network, Qos, QueryKey, Refusal,
-    STREAM_LENGTH_BYTES, decode_batch_admitting, decode_batch_client, decode_batch_qos,
+    MAX_COOKIE_BYTES, MAX_KEY_BYTES, MAX_REPLY_BYTES, Mapping, Message, Network, Qos, QueryKey,
+    Refusal, STREAM_LENGTH_BYTES, decode_batch_admitting, decode_batch_client, decode_batch_qos,
     decode_batch_with, frame_of,
 };
 use slime_proto::zenoh_profile as p;
@@ -503,6 +503,8 @@ struct Queries {
     /// The sequence number the last accepted service reply repeated. A reply and its RESPONSE_FINAL arrive in one
     /// frame, so this outlives the call, until the next call or the end of the session.
     reply_sequence: Option<i64>,
+    /// The payload of that reply, and its length.
+    reply_payload: Option<([u8; MAX_REPLY_BYTES], usize)>,
     /// The queryable this side declared, and the alias of its key. A received frame never changes them.
     own_queryable: Option<u32>,
     own_alias: u32,
@@ -1815,8 +1817,16 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                         return Err(SessionError::UnexpectedMessage);
                     }
                     if repeated.is_some() {
+                        if payload.len() > MAX_REPLY_BYTES {
+                            return Err(SessionError::Decode(Refusal::OverBound));
+                        }
                         note(journal, used, Change::Queries(self.queries));
                         self.queries.reply_sequence = repeated;
+                        let mut kept = [0u8; MAX_REPLY_BYTES];
+                        if let Some(slot) = kept.get_mut(..payload.len()) {
+                            slot.copy_from_slice(payload);
+                        }
+                        self.queries.reply_payload = Some((kept, payload.len()));
                     }
                     events.push(Event::ReplyDelivered {
                         request: id,
@@ -2307,6 +2317,14 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.queries.reply_sequence
     }
 
+    /// The payload of the last accepted ROS service reply, or `None` before the first. It stays after the reply finishes
+    /// the call, with its sequence number, and the next call clears it. A payload over `MAX_REPLY_BYTES` is refused as
+    /// `over-bound`, so what this returns is the whole payload.
+    pub fn reply_payload(&self) -> Option<&[u8]> {
+        let (payload, length) = self.queries.reply_payload.as_ref()?;
+        payload.get(..*length)
+    }
+
     /// Writes a FRAME that calls a ROS service: a REQUEST under `call.key` with the mandatory target `AllComplete`, the
     /// owner's body and a 33-byte attachment built from the owner's sequence number, timestamp and GID. Only a session
     /// with the client role calls a service. One request is outstanding at a time. The reply must repeat `call.id` and
@@ -2329,6 +2347,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.queries.own_request = Some(call.id);
         self.queries.own_sequence = Some(call.sequence);
         self.queries.reply_sequence = None;
+        self.queries.reply_payload = None;
         Ok(outcome)
     }
 
