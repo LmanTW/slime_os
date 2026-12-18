@@ -1429,11 +1429,13 @@ service exam is unchanged.
   The check runs before the writer takes a byte, so a refused sample leaves the request open.
 
 `just zenoh_rmw_durability_check` judges this. `scripts/lib/zenoh_rmw_durability_data.py` holds the two `REQUEST` frames that
-`rmw_zenohd` 0.6.10-r1 forwarded to a stock `ros2 topic pub` of depth 3, the three `RESPONSE` messages it answered each with,
-and the publisher's own declarations. A stock `ros2 topic echo` started late printed `data: hello`. The exam rebuilds each
-declaration and each `RESPONSE` from named values and requires it to equal the stock bytes. It judges 18 cases and 9
-refusals, and it refuses 103 corrupted records. The history key names the publisher's ZID in reverse byte order, and the exam
-requires that form.
+`rmw_zenohd` 0.6.10-r1 forwarded to a stock `ros2 topic pub` of depth 3. It also holds the three `RESPONSE` messages the
+publisher answered each with, and its own declarations. A stock `ros2 topic echo` started late printed `data: hello`.
+
+The exam rebuilds each alias and each `RESPONSE` from named values and requires it to equal the stock bytes. It requires the
+queryable to equal the stock queryable once the info extension is removed. A client-role session writes that extension, and
+the stock publisher's declaration carries none. It judges 18 cases and 9 refusals, and it refuses 103 corrupted
+records. The history key names the publisher's ZID in reverse byte order, and the exam requires that form.
 
 What the capture does not show:
 
