@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a283f8-b3c1-717b-b504-d36a2dd1399c" "zenoh-serial-de
   "A Zenoh link reaches the second serial port through a device that speaks serial-device v2"
   "The serial adapter `SerialLink` calls a `Device` trait with a write of at most 52 bytes and a read of at most 48 bytes. Its exam runs over a scripted device. The PL011 driver serves `serial-device` v2 over an endpoint with 64-byte requests and replies. Nothing implements `Device` over that call, so no component can run a link on the port. This item adds that implementation as a library module over a peer that answers one request with one reply, and judges it on the host.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_serial_device*";
       "components/lib/src/lib.rs";
