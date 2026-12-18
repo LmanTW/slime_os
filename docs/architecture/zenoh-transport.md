@@ -1384,8 +1384,27 @@ prefix. The adapter removes the 2-byte length from each batch the link sends and
 - **No ring.** The adapter holds the last reply of the device and no more. QEMU's PL011 holds back host bytes until the guest
   reads, so a booted run cannot overrun it. A receive ring is a later item for a real UART.
 
-`Device` is a trait with `write` and `read`. No implementation of it over the PL011 endpoint exists yet, so no booted link
-runs over the port. `just zenoh_serial_link_check` judges the adapter over a scripted device, and not the driver.
+`Device` is a trait with `write` and `read`. `just zenoh_serial_link_check` judges the adapter over a scripted device, and not
+the driver.
+
+### Device binding
+
+`SerialDevice` in `components/lib/src/zenoh_serial_device.rs` implements `Device` over `serial-device` v2. It takes a `Peer`, the
+trait of `pl011_probe`, which answers one 64-byte request with one 64-byte reply. A component supplies a peer over its endpoint
+call. No component does so yet, so no booted link runs over the port.
+
+- **Write.** A write of 1 to 52 bytes is one OP_WRITE request. A timeout reply is a prefix, so the call returns its count. A
+  count over the length of the request is a bad reply.
+- **Read.** A read is one OP_READ request whose length is the buffer, capped at 48. A count over that length is a bad reply.
+- **Empty calls.** A call with no byte sends no request.
+- **Refusals.** A reply of no-device is `NoDevice`. Every other refusal, and a read that times out, is `Fault`.
+- **Invalid replies.** A missing reply, a reply that is not a valid v2 reply, and a count the request could not have moved are
+  `BadReply`.
+- **No wait.** The binding never waits and never retries. The adapter resumes the rest of a frame from the count of a write.
+
+`just zenoh_serial_device_check` judges the binding. The judge builds each request from the layout of
+`contracts/serial-device/v2`. It cannot tell a scripted peer from `pl011_serve::serve`, so no line shows which one the test's
+`end` lines use.
 
 ## Limitations
 
@@ -1475,6 +1494,10 @@ runs over the port. `just zenoh_serial_link_check` judges the adapter over a scr
 - `just zenoh_tokens_check` — six token frames built from named values and decoded to those values, three scenarios of
   the session's token table by id, and eight variants refused by name and class. Two frames carry bytes the
   eclipse-zenoh 1.0.0 encoder wrote. The judge `scripts/lib/zenoh_tokens_exam.py` refuses 43 corrupted records;
+- `just zenoh_serial_device_check` — 35 lines a Rust test prints from the device binding: 16 writes, 15 reads and 4 end lines. One
+  write and one read send no byte. The first end line runs a connector link, and the second runs the adapter, both over
+  `pl011_serve::serve` and a fake port. The last two call the binding over `serve` with no port. The judge builds each request from the
+  layout of `contracts/serial-device/v2` and refuses 293 corrupted records;
 - `just zenoh_serial_link_check` — 49 lines a Rust test prints from the adapter over a scripted device: 21 sends, 16 receives,
   a partial write, 2 bad length prefixes, and the first batch of a connector link. It also prints 8 device lines: 6 failures,
   an empty read and the end-of-stream answer. The judge derives each
