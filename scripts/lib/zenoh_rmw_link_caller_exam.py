@@ -66,6 +66,9 @@ REPLY_BOUND = 32
 SECOND_ID = 7
 SECOND_SEQUENCE = 41
 SECOND_PAYLOAD = bytes([0, 1, 0, 0]) + (6).to_bytes(8, "little")
+# The notices the owner drains before the reply: the handshake completing is the only one the link raises, since a call raises none
+# and a token raises none for its own side. A test that drains nothing prints 0, and one that drains a notice for the call prints more.
+DRAINED_BEFORE_REPLY = 1
 
 
 class LinkCallerExamError(Exception):
@@ -150,9 +153,10 @@ def good_lines() -> list[str]:
         for mode in MODES:
             lines.append(f"{KIND} sent {name} {mode} {hexed(written_bytes(ack, call))}")
             lines.append(f"{KIND} reply {name} {mode} {reply_line(reply)}")
-            lines.append(f"{KIND} notices {name} {mode} after-reply=0")
+            lines.append(f"{KIND} notices {name} {mode} drained-before-reply={DRAINED_BEFORE_REPLY} after-reply=0")
             lines.append(f"{KIND} finished {name} {mode} request=none")
             lines.append(f"{KIND} ok {name}-{mode}")
+    lines.append(f"{KIND} second derived from={data.RUNS[0][0]} id={SECOND_ID} sequence={SECOND_SEQUENCE} sum=6")
     lines.append(f"{KIND} second sent wrote={hexed(second_call_bytes())}")
     lines.append("linkcaller second cleared reply=none sequence=none")
     lines.append(f"{KIND} second reply id={SECOND_ID} sequence={SECOND_SEQUENCE} payload={SECOND_PAYLOAD.hex()}")
@@ -166,7 +170,7 @@ def good_lines() -> list[str]:
         if refused in RETRIED:
             lines.append(f"{KIND} retried {refused} retry=queued")
         if refused in CLOSES:
-            lines.append(f"{KIND} closed {refused} link=closed reply=none")
+            lines.append(f"{KIND} closed {refused} link=closed reply=none sequence=none")
     return lines
 
 
@@ -243,6 +247,10 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
 
     none_lines = [i for i in kinds["untouched"] if good[i].endswith("wrote=none")]
     busy_line = next(i for i in kinds["untouched"] if f" {BUSY} " in good[i])
+    second_derived = next(i for i in kinds["second"] if good[i].startswith(f"{KIND} second derived "))
+    second_sent = next(i for i in kinds["second"] if good[i].startswith(f"{KIND} second sent "))
+    second_cleared = next(i for i in kinds["second"] if good[i].startswith(f"{KIND} second cleared "))
+    second_reply_line = next(i for i in kinds["second"] if good[i].startswith(f"{KIND} second reply "))
     first_ack, first_call = data.RUNS[0][2], data.RUNS[0][4]
     sent = hexed(written_bytes(first_ack, first_call))
     sent_line = kinds["sent"][0]
@@ -268,13 +276,20 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("the third reply reported with the id as the sequence number", replaced(third_reply, good[third_reply].replace("id=7 sequence=41", "id=41 sequence=7", 1))),
         ("a reply reported with another payload", replaced(reply_line_index, good[reply_line_index].replace("05000000", "06000000", 1))),
         ("a reply cut to a shorter payload", replaced(reply_line_index, good[reply_line_index].rsplit("payload=", 1)[0] + "payload=000100000500")),
-        ("a payload left over after the second call", replaced(kinds["second"][1], good[kinds["second"][1]].replace("reply=none", "reply=held", 1))),
-        ("a sequence number left over after the second call", replaced(kinds["second"][1], good[kinds["second"][1]].replace("sequence=none", "sequence=1", 1))),
-        ("the second reply reported with the first call's id", replaced(kinds["second"][2], good[kinds["second"][2]].replace(f"id={SECOND_ID}", "id=1", 1))),
-        ("the second reply reported with the first call's sequence number", replaced(kinds["second"][2], good[kinds["second"][2]].replace(f"sequence={SECOND_SEQUENCE}", "sequence=1", 1))),
-        ("the second reply reported with the first reply's payload", replaced(kinds["second"][2], good[kinds["second"][2]].replace(SECOND_PAYLOAD.hex(), "000100000500000000000000", 1))),
-        ("the second call written at the first call's sequence number", replaced(kinds["second"][0], good[kinds["second"][0]].replace("250afc", "2509fc", 1))),
-        ("the second call written with the first call's id", replaced(kinds["second"][0], good[kinds["second"][0]].replace("fc0700", "fc0100", 1))),
+        ("a refused reply that left a sequence number", replaced(kinds["closed"][1], good[kinds["closed"][1]].replace("sequence=none", "sequence=41", 1))),
+        ("an oversized reply that left a sequence number", replaced(kinds["closed"][2], good[kinds["closed"][2]].replace("sequence=none", "sequence=1", 1))),
+        ("a reply to no call that left a sequence number", replaced(kinds["closed"][0], good[kinds["closed"][0]].replace("sequence=none", "sequence=1", 1))),
+        ("the second call derived from another run", replaced(second_derived, good[second_derived].replace(f"from={data.RUNS[0][0]}", f"from={data.RUNS[1][0]}", 1))),
+        ("the second call derived with the first call's numbers", replaced(second_derived, good[second_derived].replace(f"id={SECOND_ID} sequence={SECOND_SEQUENCE}", "id=1 sequence=1", 1))),
+        ("a reply taken with no notice drained before it", replaced(kinds["notices"][0], good[kinds["notices"][0]].replace(f"drained-before-reply={DRAINED_BEFORE_REPLY}", "drained-before-reply=0", 1))),
+        ("a reply taken after more notices than the handshake", replaced(kinds["notices"][1], good[kinds["notices"][1]].replace(f"drained-before-reply={DRAINED_BEFORE_REPLY}", "drained-before-reply=2", 1))),
+        ("a payload left over after the second call", replaced(second_cleared, good[second_cleared].replace("reply=none", "reply=held", 1))),
+        ("a sequence number left over after the second call", replaced(second_cleared, good[second_cleared].replace("sequence=none", "sequence=1", 1))),
+        ("the second reply reported with the first call's id", replaced(second_reply_line, good[second_reply_line].replace(f"id={SECOND_ID}", "id=1", 1))),
+        ("the second reply reported with the first call's sequence number", replaced(second_reply_line, good[second_reply_line].replace(f"sequence={SECOND_SEQUENCE}", "sequence=1", 1))),
+        ("the second reply reported with the first reply's payload", replaced(second_reply_line, good[second_reply_line].replace(SECOND_PAYLOAD.hex(), "000100000500000000000000", 1))),
+        ("the second call written at the first call's sequence number", replaced(second_sent, good[second_sent].replace("250afc", "2509fc", 1))),
+        ("the second call written with the first call's id", replaced(second_sent, good[second_sent].replace("fc0700", "fc0100", 1))),
         ("a link that raised a notice for the reply", replaced(kinds["notices"][0], good[kinds["notices"][0]].replace("after-reply=0", "after-reply=1", 1))),
         ("a link that raised a notice only in bytewise mode", replaced(kinds["notices"][1], good[kinds["notices"][1]].replace("after-reply=0", "after-reply=1", 1))),
         ("a call that stayed outstanding after its reply", replaced(kinds["finished"][0], good[kinds["finished"][0]].replace("request=none", "request=1", 1))),
@@ -323,9 +338,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 55
+PINNED_CASES = 56
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 143
+PINNED_CONTROLS = 152
 
 
 def item_pins() -> tuple[int, int]:

@@ -26,28 +26,28 @@ item :: s.Item = (h.task "01a2843f-1d96-7390-8bf0-69b115402cc3" "zenoh-rmw-link-
         "A client-role link queues, in order, the token of the node, the token of its service client, then the call, each at the next sequence number after the OPEN_SYN. The call is a REQUEST under the service key with the target `AllComplete`, the owner's body and an attachment built from the owner's sequence number, timestamp and GID. The bytes equal what the session writes for the same values, behind a stream length, and equal the call the stock server accepted in each of the three captured runs and in both feeding modes."
         { "zenoh_rmw_link_caller_check"; };
       h.req "link-caller-holds-the-reply"
-        "After the router's reply is fed and the link pumped, the session holds the reply's request id, sequence number and whole payload, and the call has finished. The three runs are id 1, id 1 and id 7, with sequence numbers 1, 1 and 41, so a link that reports a constant, or swaps the id for the sequence number, fails the third. The link has raised no notice: the owner drains the notices before the reply and counts none after it."
+        "After the router's reply is fed and the link pumped, the session holds the reply's request id, sequence number and whole payload, and the call has finished. The three runs are id 1, id 1 and id 7, with sequence numbers 1, 1 and 41, so a link that reports a constant, or swaps the id for the sequence number, fails the third. The link has raised no notice: the owner drains the notices before the reply, which the transcript prints as the one notice the handshake raised, and counts none after it."
         { "zenoh_rmw_link_caller_check"; };
       h.req "link-caller-clears-between-calls"
-        "A second call in the same session clears the payload and the sequence number the first reply left, so the owner reads nothing between the second call and its reply, and then reads the second reply. No capture holds two calls in one session, so the second call and its reply are derived from the first run under id 7, sequence number 41 and a sum of 6, and the transcript names them so."
+        "A second call in the same session clears the payload and the sequence number the first reply left, so the owner reads nothing between the second call and its reply, and then reads the second reply. No capture holds two calls in one session, so the second call and its reply are derived from the first run under id 7, sequence number 41 and a sum of 6, and the transcript names them so on a line of its own."
         { "zenoh_rmw_link_caller_check"; };
       h.req "link-caller-refuses-what-must-stay-refused"
         "A link with no client role refuses the call as `invalid-config`. A client-role link refuses a call before the session is open as `not-open`, a second call while one is outstanding as `request-limit`, a call while the send slot holds a batch as `send-busy`, and a call beyond the peer's batch as `encode`. Each wrote no byte of its own to the stream, even after the stream was free to take one: after the busy refusal the stream took the one batch already waiting and no byte more. The same call is queued once the cause is gone, so a refusal left no call outstanding."
         { "zenoh_rmw_link_caller_check"; };
       h.req "link-caller-refuses-a-reply-it-did-not-ask-for"
-        "A reply with no call outstanding, a reply that repeats another sequence number, and a reply whose payload is over the 32 bytes the session keeps are each refused by name, as `unexpected-message`, `unexpected-message` and `over-bound`. Each ends the link, and the owner is handed no payload and no sequence number. The three batches are fed bytes the exam builds, and the Rust test prints those bytes, so the judge compares the input and not only the label."
+        "A reply with no call outstanding, a reply that repeats another sequence number, and a reply whose payload is over the 32 bytes the session keeps are each refused by name, as `unexpected-message`, `unexpected-message` and `over-bound`. Each ends the link, and the owner is handed no payload and no sequence number: the transcript prints both as `none` after each refusal. A refusal of a received batch ends the link, and closing the session clears its query state, so these lines state the claim and do not show the journal reverting a refused frame. The three batches are fed bytes the exam builds, and the Rust test prints those bytes, so the judge compares the input and not only the label."
         { "zenoh_rmw_link_caller_check"; };
       h.req "defaults-unchanged"
         "A session and a link built as before behave exactly as before. The links, the session, the queries and the stock exams, the client role, the client Put, the token, the entity, the nodes, the topics and the graph-client exams, the service exam, the caller exam and the service link exam are reproduced unchanged, and the link and service limits hold."
         { "zenoh_links_check"; "zenoh_session_check"; "zenoh_queries_check"; "zenoh_stock_check"; "zenoh_rmw_client_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_token_check"; "zenoh_rmw_entity_check"; "zenoh_rmw_nodes_check"; "zenoh_rmw_topics_check"; "zenoh_rmw_graph_client_check"; "zenoh_rmw_service_check"; "zenoh_rmw_caller_check"; "zenoh_rmw_service_link_check"; "zenoh_link_limits_v3_check"; "zenoh_service_limits_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 143 corrupted records before it judges the real run: 127 mutated transcripts and 16 corrupted captures. No two of them are the same record."
+        "The judge refuses 152 corrupted records before it judges the real run: 136 mutated transcripts and 16 corrupted captures. No two of them are the same record."
         { "zenoh_rmw_link_caller_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_link_caller_check" {
-        h.count "casesObserved" 55;
-        h.count "negativeControlsRefused" 143;
+        h.count "casesObserved" 56;
+        h.count "negativeControlsRefused" 152;
       };
       h.observed "zenoh_links_check";
       h.observed "zenoh_session_check";
