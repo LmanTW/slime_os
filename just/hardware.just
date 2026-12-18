@@ -217,6 +217,17 @@ zenoh_rmw_service_link_check:
 zenoh_rmw_link_caller_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-link-caller
 
+# Judges a Profile 0 session with the client role that answers a late subscriber's history query. A ROS publisher with
+# transient_local durability keeps its last samples, and rmw_zenoh_cpp serves them as a Zenoh query on <topic>/@adv/**: the
+# REQUEST carries the target 1, a timeout of the largest 64-bit value and the parameters _max=3;_anyke, and the publisher
+# answers with one RESPONSE for each cached sample, then a RESPONSE_FINAL. The Rust test drives the session with the capture
+# in scripts/lib/zenoh_rmw_durability_data.py, taken while a stock subscriber started after a stock publisher. A session
+# with no client role still refuses the query. The expectation is scripts/lib/zenoh_rmw_durability_exam.py. Nothing here
+# needs a registry or a ROS install. The recipe fails until the session answers the query.
+[group('hardware')]
+zenoh_rmw_durability_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-durability
+
 # Judges the Put path of a Profile 0 link with the client role. A router declares no subscription to a client, and a link
 # with no role refuses a Put on a key its peer did not declare. A link with the role writes a Put on a valid key with no
 # such declaration. The Rust tests drive the link through the handshakes of two runs of rmw_zenohd, captured by
