@@ -57,6 +57,14 @@ UNTOUCHED = (
 )
 # The refusals after which the same call is queued once the cause is gone.
 RETRIED = ("call-before-the-session-is-open", "call-while-the-send-slot-is-busy", "call-beyond-the-peer-batch")
+# Where each retry lands, and what it carries: (sequence number of the frame, whether the body is the call's own). The first two
+# retry the same call the refusal turned away. The third cannot: a peer's batch is fixed at the handshake, so the cause never goes,
+# and the retry is a call whose body is empty, which fits.
+RETRY_AT = {
+    "call-before-the-session-is-open": (7, True),
+    "call-while-the-send-slot-is-busy": (8, True),
+    "call-beyond-the-peer-batch": (7, False),
+}
 # The refusals made on a reply the router sent: the session refuses it, and a refusal of a received batch closes the link.
 CLOSES = ("reply-to-no-call", "reply-with-another-sequence", "reply-over-the-payload-bound")
 # The payload bound the session keeps, and a payload one byte over it.
@@ -117,6 +125,15 @@ def other_sequence_reply() -> bytes:
     return caller.build_reply(fields["sn"], fields["id"], fields["key"], fields["responder"], other, fields["payload"])
 
 
+def retry_bytes(label: str) -> bytes:
+    """The frame the retry writes, behind its stream length: the first run's call at the sequence number the retry lands on, with
+    its own body or with none."""
+    first = caller.parse_call(bytes.fromhex(data.RUNS[0][4]))
+    at, same = RETRY_AT[label]
+    body = first["body"] if same else b""
+    return framed(caller.build_call(at, first["id"], data.SERVICE_KEY, first["sequence"], first["timestamp"], first["gid"], body))
+
+
 def second_call_bytes() -> bytes:
     """The second call the link writes, behind its stream length: the first run's call under another id and sequence number, at
     the sequence number after the first call's."""
@@ -168,7 +185,7 @@ def good_lines() -> list[str]:
         if refused == BUSY:
             lines.append(f"{KIND} untouched {refused} wrote={hexed(busy_filler())}")
         if refused in RETRIED:
-            lines.append(f"{KIND} retried {refused} retry=queued")
+            lines.append(f"{KIND} retried {refused} retry=queued wrote={hexed(retry_bytes(refused))}")
         if refused in CLOSES:
             lines.append(f"{KIND} closed {refused} link=closed reply=none sequence=none")
     return lines
@@ -251,6 +268,11 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     second_sent = next(i for i in kinds["second"] if good[i].startswith(f"{KIND} second sent "))
     second_cleared = next(i for i in kinds["second"] if good[i].startswith(f"{KIND} second cleared "))
     second_reply_line = next(i for i in kinds["second"] if good[i].startswith(f"{KIND} second reply "))
+    retry_before_open = next(i for i in kinds["retried"] if " call-before-the-session-is-open " in good[i])
+    retry_busy = next(i for i in kinds["retried"] if f" {BUSY} " in good[i])
+    retry_small = next(i for i in kinds["retried"] if " call-beyond-the-peer-batch " in good[i])
+    first_call_fields = caller.parse_call(bytes.fromhex(data.RUNS[0][4]))
+    own_body_retry = framed(caller.build_call(7, first_call_fields["id"], data.SERVICE_KEY, first_call_fields["sequence"], first_call_fields["timestamp"], first_call_fields["gid"], first_call_fields["body"]))
     first_ack, first_call = data.RUNS[0][2], data.RUNS[0][4]
     sent = hexed(written_bytes(first_ack, first_call))
     sent_line = kinds["sent"][0]
@@ -297,6 +319,12 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("the last refusal that wrote bytes", replaced(none_lines[-1], good[none_lines[-1]].replace("wrote=none", "wrote=d4", 1))),
         ("a busy call that left a byte behind the held batch", replaced(busy_line, good[busy_line] + "d4")),
         ("a busy call that took the held batch away", replaced(busy_line, good[busy_line].rsplit("=", 1)[0] + "=-")),
+        ("a retry before the session opened that wrote another sequence number", replaced(retry_before_open, good[retry_before_open].replace("2507", "2508", 1))),
+        ("a retry before the session opened that lost its attachment", replaced(retry_before_open, good[retry_before_open].rsplit("4521", 1)[0])),
+        ("a busy retry that wrote another sequence number", replaced(retry_busy, good[retry_busy].replace("2508", "2507", 1))),
+        ("a busy retry that lost its attachment", replaced(retry_busy, good[retry_busy].rsplit("4521", 1)[0])),
+        ("a retry beyond the peer batch that wrote the call's own body", replaced(retry_small, good[retry_small].rsplit("wrote=", 1)[0] + "wrote=" + own_body_retry.hex())),
+        ("a retry beyond the peer batch that wrote nothing", replaced(retry_small, good[retry_small].rsplit("wrote=", 1)[0] + "wrote=-")),
         ("a call refused before the session opened that kept the request", replaced(kinds["retried"][0], good[kinds["retried"][0]].replace("retry=queued", "retry=request-limit", 1))),
         ("a busy call that kept the request", replaced(kinds["retried"][1], good[kinds["retried"][1]].replace("retry=queued", "retry=request-limit", 1))),
         ("a call beyond the peer batch that kept the request", replaced(kinds["retried"][2], good[kinds["retried"][2]].replace("retry=queued", "retry=request-limit", 1))),
@@ -340,7 +368,7 @@ def all_controls() -> int:
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
 PINNED_CASES = 56
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 152
+PINNED_CONTROLS = 158
 
 
 def item_pins() -> tuple[int, int]:

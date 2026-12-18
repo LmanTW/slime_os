@@ -32,7 +32,7 @@ item :: s.Item = (h.task "01a2843f-1d96-7390-8bf0-69b115402cc3" "zenoh-rmw-link-
         "A second call in the same session clears the payload and the sequence number the first reply left, so the owner reads nothing between the second call and its reply, and then reads the second reply. No capture holds two calls in one session, so the second call and its reply are derived from the first run under id 7, sequence number 41 and a sum of 6, and the transcript names them so on a line of its own."
         { "zenoh_rmw_link_caller_check"; };
       h.req "link-caller-refuses-what-must-stay-refused"
-        "A link with no client role refuses the call as `invalid-config`. A client-role link refuses a call before the session is open as `not-open`, a second call while one is outstanding as `request-limit`, a call while the send slot holds a batch as `send-busy`, and a call beyond the peer's batch as `encode`. Each wrote no byte of its own to the stream, even after the stream was free to take one: after the busy refusal the stream took the one batch already waiting and no byte more. The same call is queued once the cause is gone, so a refusal left no call outstanding."
+        "A link with no client role refuses the call as `invalid-config`. A client-role link refuses a call before the session is open as `not-open`, a second call while one is outstanding as `request-limit`, a call while the send slot holds a batch as `send-busy`, and a call beyond the peer's batch as `encode`. Each wrote no byte of its own to the stream, even after the stream was free to take one: after the busy refusal the stream took the one batch already waiting and no byte more. Once the cause is gone the call is queued again, and the transcript prints the bytes the retry wrote, built by the exam. A call refused before the session opened, and a call refused while the send slot was busy, are retried as the same call, at the sequence numbers 7 and 8. A call beyond the peer's batch cannot be retried as the same call, because a peer's batch is fixed at the handshake and the cause never goes, so it is retried with an empty body, which fits. In each case the retry shows the refusal left no call outstanding and changed nothing the retry writes."
         { "zenoh_rmw_link_caller_check"; };
       h.req "link-caller-refuses-a-reply-it-did-not-ask-for"
         "A reply with no call outstanding, a reply that repeats another sequence number, and a reply whose payload is over the 32 bytes the session keeps are each refused by name, as `unexpected-message`, `unexpected-message` and `over-bound`. Each ends the link, and the owner is handed no payload and no sequence number: the transcript prints both as `none` after each refusal. A refusal of a received batch ends the link, and closing the session clears its query state, so these lines state the claim and do not show the journal reverting a refused frame. The three batches are fed bytes the exam builds, and the Rust test prints those bytes, so the judge compares the input and not only the label."
@@ -41,13 +41,13 @@ item :: s.Item = (h.task "01a2843f-1d96-7390-8bf0-69b115402cc3" "zenoh-rmw-link-
         "A session and a link built as before behave exactly as before. The links, the session, the queries and the stock exams, the client role, the client Put, the token, the entity, the nodes, the topics and the graph-client exams, the service exam, the caller exam and the service link exam are reproduced unchanged, and the link and service limits hold."
         { "zenoh_links_check"; "zenoh_session_check"; "zenoh_queries_check"; "zenoh_stock_check"; "zenoh_rmw_client_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_token_check"; "zenoh_rmw_entity_check"; "zenoh_rmw_nodes_check"; "zenoh_rmw_topics_check"; "zenoh_rmw_graph_client_check"; "zenoh_rmw_service_check"; "zenoh_rmw_caller_check"; "zenoh_rmw_service_link_check"; "zenoh_link_limits_v3_check"; "zenoh_service_limits_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 152 corrupted records before it judges the real run: 136 mutated transcripts and 16 corrupted captures. No two of them are the same record."
+        "The judge refuses 158 corrupted records before it judges the real run: 142 mutated transcripts and 16 corrupted captures. No two of the 142 transcript mutations are the same record, which the control builder checks. The 16 capture corruptions come from the caller exam, which counts them and compares no two, and they differ today."
         { "zenoh_rmw_link_caller_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_link_caller_check" {
         h.count "casesObserved" 56;
-        h.count "negativeControlsRefused" 152;
+        h.count "negativeControlsRefused" 158;
       };
       h.observed "zenoh_links_check";
       h.observed "zenoh_session_check";
