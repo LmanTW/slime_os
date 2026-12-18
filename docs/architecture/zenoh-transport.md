@@ -1343,7 +1343,7 @@ What the exam does not show:
   request is derived and not captured.
 - The exam judges the link over a scripted byte stream, not a socket and not a component. No component serves a ROS service,
   no QEMU gate runs the link, and no live ROS run is checked in.
-- A link that makes a call is described in the next subsection, and no component serves a ROS service.
+- A link that makes a call is described in the next subsection.
 
 ### Calling a service over a link
 
