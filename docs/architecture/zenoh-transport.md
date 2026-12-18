@@ -1197,7 +1197,7 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   a session with negotiated lanes. That session applies such a frame as it applies a reliable one.
 - **No service.** The plain link raises no notice for a query, and the Zenoh service answers no query. A session with the
   client role serves a ROS service call, which carries a target and a consolidation of none (see A ROS service call), and
-  calls one (see Calling a ROS service). A link with the client role serves a call (see Serving a call over a link).
+  calls one (see Calling a ROS service). A link with the client role serves a call (see Serving a call over a link) and makes one (see Calling a service over a link).
 
 ### A ROS service call
 
@@ -1244,8 +1244,8 @@ What the capture does not show:
 - A router forwarded the request only to a queryable declared with `21 01`, and only while the node held a service-server
   token. Without either, the caller printed `service not available`. The exam pins `21 01` and does not explain its value.
   The first byte of the 21-byte body is carried and not explained.
-- A link with the client role serves a call, as the subsection after the next says, and no link makes one. A session
-  calls a service, as the next subsection says, and no component serves or calls one.
+- A link with the client role serves a call, as the subsection after the next says, and makes one, as the subsection
+  after that says. A session calls a service, as the next subsection says, and no component serves or calls one.
 
 ### Calling a ROS service
 
@@ -1262,14 +1262,16 @@ The owner states the call in a `CallRequest`: the request id, the key, the timeo
 accepts a reply only when two things match. The reply's request id is the call's, and its attachment repeats the call's
 sequence number. A refused reply leaves the call outstanding and holds no sequence number.
 
-`reply_sequence()` returns the sequence number of the last accepted reply. `ReplyDelivered` has no field for it, because
-adding one breaks the matches on `Event` in the exams. The `RESPONSE` and the `RESPONSE_FINAL` arrive in one `FRAME`, so the
-number outlives the call. The next call clears it.
+`reply_sequence()` returns the sequence number of the last accepted reply, and `reply_payload()` returns its payload. The
+session keeps at most `MAX_REPLY_BYTES`, 32 bytes, of a payload and refuses a longer reply as `over-bound`, so the payload
+an owner reads is whole or absent. `ReplyDelivered` has no field for either, because adding one breaks the matches on
+`Event` in the exams. The `RESPONSE` and the `RESPONSE_FINAL` arrive in one `FRAME`, so both outlive the call. The next call
+clears them.
 
 - **Refused by name.** A session with no client role refuses a reply with an attachment as `unsupported-message`. A
   client-role session refuses a reply with an attachment shorter than 33 bytes as `malformed-message`.
 - **A reply that does not match.** A reply with no call outstanding, to another request id, with another sequence number,
-  or with no attachment is `unexpected-message`.
+  or with no attachment is `unexpected-message`. A reply whose payload is over `MAX_REPLY_BYTES` is `over-bound`.
 - **The call.** A session with no client role gets `invalid-config`. A second call while one is outstanding is
   `request-limit`. A call that does not fit the peer's batch is `encode`, and it spends no sequence number and leaves
   nothing outstanding. A body over `MAX_CALL_BODY_BYTES`, 32 bytes, is refused at the encoder.
@@ -1297,8 +1299,9 @@ What the capture does not show:
   does not claim it needs them. The capture does not show whether `ros2 service list` or `ros2 node list` lists a caller
   without them.
 - The first byte of the 21-byte body is carried and not explained.
-- No link makes a call, and no component calls a ROS service. A link that makes one needs a notice for the reply payload,
-  because only the `ReplyDelivered` event holds it.
+- No component calls a ROS service. A link makes a call, as the subsection after the next says, and the session holds the
+  reply payload for it, because only the `ReplyDelivered` event carried it and a notice for it would break the matches
+  on `Notice`.
 
 ### Serving a call over a link
 
@@ -1340,7 +1343,53 @@ What the exam does not show:
   request is derived and not captured.
 - The exam judges the link over a scripted byte stream, not a socket and not a component. No component serves a ROS service,
   no QEMU gate runs the link, and no live ROS run is checked in.
-- A link that makes a call is a later item.
+- A link that makes a call is described in the next subsection, and no component serves a ROS service.
+
+### Calling a service over a link
+
+A link with the client role calls a ROS service. A link with no client role refuses the call as `invalid-config`, as the
+session does.
+
+| Call | What the link queues |
+| --- | --- |
+| `call_service(handle, &CallRequest)` | One `FRAME` with the call, as `send_service_call` writes it: a `REQUEST` under the service key with the target `AllComplete`, the owner's body and a 33-byte attachment built from the owner's sequence number, timestamp and GID. |
+
+The owner states the call in a `CallRequest`, and the link writes the values and checks nothing about them. The link raises no
+notice for the reply, so `Notice` has no variant for one. After a pump the owner reads the reply from the session:
+`session().reply_sequence()` and `session().reply_payload()`, and `session().own_request()` is `None` once the call has
+finished. The owner drains the notices of the handshake before the reply, and the reply raises none.
+
+The call checks the handle, then the send slot, then asks the session, and queues what the session wrote. A refusal writes no
+byte of its own.
+
+- **Refused by name.** A call with no client role is `invalid-config`. A call before the session is open is `not-open`. A
+  second call while one is outstanding is `request-limit`. A call while the send slot holds a batch is `send-busy`. A call
+  that does not fit the peer's batch is `encode`.
+- **A refusal leaves no call outstanding.** After a call refused before the session opened, or while the send slot was busy,
+  the same call is queued, at the next sequence number. A call beyond the peer's batch cannot be queued again as the same
+  call, because a peer's batch is fixed at the handshake, so a call with an empty body, which fits, shows that the refusal left
+  no call outstanding. A busy refusal leaves the batch already waiting in the slot and no byte more.
+- **A reply the session refuses ends the link.** A reply with no call outstanding or with another sequence number is
+  `unexpected-message`, and a reply whose payload is over 32 bytes is `over-bound`. The link then holds neither a payload
+  nor a sequence number, because closing the session clears its query state.
+- **One at a time.** The link holds one call, as the session does.
+
+`just zenoh_rmw_link_caller_check` judges this. It drives a link through the handshake of the three runs of
+`scripts/lib/zenoh_rmw_service_client_data.py`, over a scripted byte stream, fed whole and one byte at a time. The link
+declares the tokens of the node and of its service client, calls the service, and takes the reply the router forwarded. The
+exam builds the bytes from the caller exam's builders and requires the link to write them. It judges 48 cases and 8 refusals,
+and it refuses 158 corrupted records. A second call in the same session, derived from the first run, shows that a call clears
+the payload and the sequence number the first reply left.
+
+What the exam does not show:
+
+- A host script was the caller in all three captured runs, so no capture shows a link of ours calling. The second call and its
+  reply are derived and not captured.
+- The `sequence=none` the transcript prints after a refused reply states the claim and does not show the journal reverting a refused frame.
+  A refused reply ends the link, and closing the session clears its query state, so a leak after a refusal is not reachable
+  through the link.
+- The exam judges the link over a scripted byte stream, not a socket and not a component. No component calls a ROS service, no
+  QEMU gate runs the link, and no live ROS run is checked in.
 
 ## Peer tokens
 
