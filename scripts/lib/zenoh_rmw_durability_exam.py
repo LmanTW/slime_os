@@ -1,27 +1,27 @@
 """Judge a client-role Profile 0 session that answers a late subscriber's history query, from what the Rust test prints.
 
 A ROS 2 publisher with `transient_local` durability keeps its last samples, and `rmw_zenoh_cpp` serves them to a late
-subscriber as a Zenoh query. The publisher declares a queryable on `<topic>/@adv/pub/<zid>/<entity>/_`. The subscriber asks
-`<topic>/@adv/**` and then that queryable. Each request has the target extension 1 and a timeout of the largest 64-bit
-value. Its query body has consolidation `None` and the parameters `_max=3;_anyke`. The publisher answers each request with one RESPONSE for
-each cached sample, then a RESPONSE_FINAL. The plain session refuses that REQUEST at its timeout, its target and its query
-body. This exam judges the opt-in that changes that, behind the client role, and the refusals that stay.
+subscriber as a Zenoh query. The publisher declares the topic key as an alias and a queryable on
+`<topic>/@adv/pub/<zid>/<entity>/_` as another. The subscriber asks twice. The first query is the alias of the topic key
+with the suffix `/@adv/**`. The second is the alias of the queryable. Each request has the target extension 1 and a timeout
+of the largest 64-bit value. Its query body has consolidation `None` and the parameters `_max=3;_anyke`. The publisher
+answers each request with one RESPONSE for each cached sample, then a RESPONSE_FINAL. The plain decoder refuses both
+requests. This exam judges the opt-in that changes that, behind the client role, and the refusals that stay.
 
 The Rust test `zenoh_rmw_durability::the_durability_exam` drives a client-role connector against the capture in
 `zenoh_rmw_durability_data`. In that capture `rmw_zenohd` forwarded the queries to a stock publisher while a stock
-`ros2 topic echo` started late.
-It prints one `[zenoh-exam] durability ...` line for each thing it did. This module builds the whole transcript from the
-captured bytes and `zenoh_wire`. The Rust must print that transcript, line for line:
+`ros2 topic echo` started late. It prints one `[zenoh-exam] durability ...` line for each thing it did. This module builds
+the whole transcript from the captured bytes and `zenoh_wire`. The Rust must print that transcript, line for line:
 
-* the three batches the session wrote before the requests: the client INIT_SYN, the OPEN_SYN that echoes the router's
-  cookie, and the declaration of the history queryable;
+* the four batches the session wrote before the requests: the client INIT_SYN and the OPEN_SYN that echoes the router's
+  cookie. Then come the declaration of the topic alias, and the declaration of the history alias and its queryable;
 * what the session reported of each captured REQUEST: its id, its key, its parameters and that its timeout has no bound;
 * the FRAMEs the session wrote in answer: one RESPONSE for each cached sample, then one RESPONSE_FINAL;
-* five refusals, each with the class it is refused as.
+* eight refusals, each with the class it is refused as.
 
-The router's bytes are the INIT_ACK, the OPEN_ACK and the two REQUEST FRAMEs. The publisher's RESPONSE messages are rebuilt here from named
-values and required to equal the captured messages. The declaration is the session's own and no capture checks it against a
-stock subscriber. Like the other judges, this one is trusted only after it refuses a mutation of an honest transcript.
+The router's bytes are the OPEN_ACK and the two REQUEST FRAMEs. The INIT_ACK is borrowed from the service capture. The
+exam builds the declarations and the RESPONSE messages from named values and requires each to equal the message the stock
+publisher wrote. Like the other judges, this one is trusted only after it refuses a mutation of an honest transcript.
 """
 
 from __future__ import annotations
@@ -46,24 +46,35 @@ EXT_SOURCE_INFO = 0xC1
 EXT_ATTACHMENT = 0x43
 TARGET_ALL = 1
 PARAMETERS = b"_max=3;_anyke"
+TOPIC_ALIAS = 15
 ALIAS = 16
 QUERYABLE_ID = 16
 INITIAL_SN = 7
-STEPS = ("init-syn", "open-syn", "declare-history-queryable")
-ANSWER_SN = INITIAL_SN + 1
+STEPS = ("init-syn", "open-syn", "declare-topic-alias", "declare-history-queryable")
+ANSWER_SN = INITIAL_SN + 2
 WIDE_TIMEOUT = bytes([0xFF]) * 9
+PARAMETER_BOUND = 64
+# The ZID of the stock publisher in the text of its history key: the 16 bytes in reverse order, with the leading zero dropped.
+ZID_TEXT = "7eae5762969384bdc910b6e9a52ae51"
+FORWARD_TEXT = "51ae529a6e0b91dc4b38692976e5ea0"
+EXT_INFO = bytes([0x21, 0x01])
+ID_DECLARE = zenoh_wire.ID_DECLARE
 
-# (label, class). The first four are refused by the decoder or by the session on a batch the exam builds
+# (label, class). The first six are refused by the decoder or by the session on a batch the exam builds
 # (`refused_batches`), and the Rust test prints its bytes, so the judge compares the input and not only the label. The last
-# is refused by a call and has no batch.
+# two are refused by a call and have no batch. A label that starts with `client-session` is read by a session with the
+# client role, and any other by the plain decoder.
 REFUSALS = (
-    ("default-session-refuses-the-history-query", "unsupported-extension"),
+    ("default-decoder-refuses-the-history-key", "wildcard-keyexpr"),
+    ("default-decoder-refuses-the-direct-query", "unsupported-extension"),
     ("client-session-refuses-parameters-on-a-service-call", "unsupported-message"),
     ("client-session-refuses-a-long-parameter-string", "over-bound"),
-    ("client-session-refuses-a-reply-with-no-request", "unexpected-message"),
-    ("reply-with-no-client-role", "invalid-config"),
+    ("client-session-refuses-another-wide-timeout", "leb128-overflow"),
+    ("client-session-refuses-an-undeclared-topic-alias", "invalid-keyexpr"),
+    ("answer-with-no-client-role", "invalid-config"),
+    ("answer-with-no-request", "unexpected-message"),
 )
-WIRE_REFUSALS = len(REFUSALS) - 1
+WIRE_REFUSALS = len(REFUSALS) - 2
 
 
 class DurabilityExamError(Exception):
@@ -258,22 +269,77 @@ def split_replies() -> tuple[list[dict], list[bytes]]:
     return responses, messages
 
 
+def declared(batch: bytes) -> dict:
+    """The messages of a stock publisher's declaration FRAME that the exam compares: the key aliases, the queryable and
+    the token. A stock FRAME carries one extension of two bytes after its sequence number, and a message after the last
+    one the exam names, an INTEREST, is not read."""
+    _need(batch[0] == zenoh_wire.ID_FRAME | zenoh_wire.FLAG_R | zenoh_wire.FLAG_Z, "a declaration batch that is not a reliable FRAME with an extension")
+    _sn, at = _leb(batch, 1)
+    at += 2
+    out: dict = {}
+    while at < len(batch) and batch[at] == ID_DECLARE | zenoh_wire.FLAG_Z:
+        start = at
+        _need(batch[at + 1 : at + 3] == zenoh_wire.QOS_DECLARE, "a declaration with no QoS extension")
+        kind = batch[at + 3]
+        ident, at = _leb(batch, at + 4)
+        scope, at = _leb(batch, at)
+        if kind == zenoh_wire.FLAG_N:
+            length, at = _leb(batch, at)
+            out["alias", ident] = (batch[start : at + length], batch[at : at + length].decode())
+            at += length
+        elif kind == 0x04 | zenoh_wire.FLAG_M:
+            out["queryable", ident] = (batch[start:at], scope)
+        else:
+            break
+    return out
+
+
+def topic_alias_message() -> bytes:
+    return bytes([ID_DECLARE | zenoh_wire.FLAG_Z]) + zenoh_wire.QOS_DECLARE + bytes([zenoh_wire.FLAG_N, TOPIC_ALIAS, 0]) + zenoh_wire.prefixed(data.TOPIC_KEY.encode())
+
+
+def history_alias_message() -> bytes:
+    return bytes([ID_DECLARE | zenoh_wire.FLAG_Z]) + zenoh_wire.QOS_DECLARE + bytes([zenoh_wire.FLAG_N, ALIAS, 0]) + zenoh_wire.prefixed(queryable_key().encode())
+
+
+def queryable_message() -> bytes:
+    """The queryable in the form a client-role session writes it, with the info extension a router needs to forward to it."""
+    return bytes([ID_DECLARE | zenoh_wire.FLAG_Z]) + zenoh_wire.QOS_DECLARE + bytes([0x04 | zenoh_wire.FLAG_M | zenoh_wire.FLAG_Z, QUERYABLE_ID, ALIAS]) + EXT_INFO
+
+
+def queryable_key() -> str:
+    """The key the stock publisher declared its history queryable on, read from its own declaration."""
+    return declared(bytes.fromhex(data.DECLARES[1]))["alias", ALIAS][1]
+
+
 def check_capture() -> None:
     """What the capture says, so the transcript is about the router and the stock publisher and not about the exam's bytes."""
-    _need(len(data.REQUESTS) == 2 and len(data.REPLIES) == 3, "the capture is not two requests and three reply FRAMEs")
+    _need(len(data.REQUESTS) == 2 and len(data.REPLIES) == 3 and len(data.DECLARES) == 2, "the capture is not two requests, three reply FRAMEs and two declaration FRAMEs")
     ack, open_ack = bytes.fromhex(data.INIT_ACK), bytes.fromhex(data.OPEN_ACK)
     _need(ack[2] & 3 == 0, "the router did not announce whatami 0")
     _need(open_ack[0] & 0x1F == 0x02 and open_ack[0] & 0x20 != 0, "the last handshake batch is not an OPEN_ACK")
     asked = [parse_request(bytes.fromhex(raw)) for raw in data.REQUESTS]
+    _need(_leb(open_ack, 2)[0] == asked[0]["sn"], "the OPEN_ACK's sequence number is not the first request's")
+    _need(asked[1]["sn"] == asked[0]["sn"] + 1, "the requests are not in consecutive FRAMEs")
     for request in asked:
         _need(request["target"] == TARGET_ALL, "a request whose target is not 1")
         _need(request["timeout"] == WIDE_TIMEOUT, "a request whose timeout is not the largest 64-bit value")
         _need(request["consolidation"] == 1, "a request whose consolidation is not None")
         _need(request["parameters"] == PARAMETERS, "a request whose parameters are not _max=3;_anyke")
         _need(request["id"] in (1, 2), "a request id that is not 1 or 2")
-    _need(asked[0]["named"] and asked[0]["suffix"] == b"/@adv/**", "the first request is not on the history key")
+    _need(asked[0]["named"] and asked[0]["scope"] == TOPIC_ALIAS and asked[0]["suffix"] == b"/@adv/**", "the first request is not the topic alias with the history suffix")
     _need(not asked[1]["named"] and asked[1]["scope"] == ALIAS, "the second request is not on the queryable's alias")
+    first, second = declared(bytes.fromhex(data.DECLARES[0])), declared(bytes.fromhex(data.DECLARES[1]))
+    _need(first.get(("alias", TOPIC_ALIAS), (b"", ""))[1] == data.TOPIC_KEY, "the stock publisher's first declaration is not the topic alias")
+    _need(("alias", ALIAS) in second and ("queryable", QUERYABLE_ID) in second, "the stock publisher's second declaration holds no alias and queryable")
+    _need(second["queryable", QUERYABLE_ID][1] == ALIAS, "the stock publisher's queryable is not on its history alias")
+    _need(first["alias", TOPIC_ALIAS][0] == topic_alias_message(), "the topic alias the exam builds is not the stock publisher's")
+    _need(second["alias", ALIAS][0] == history_alias_message(), "the history alias the exam builds is not the stock publisher's")
+    mine = queryable_message()
+    _need(mine[6:] == EXT_INFO and mine[:3] + bytes([mine[3] & 0x7F]) + mine[4:6] == second["queryable", QUERYABLE_ID][0], "the queryable the exam builds is not the stock publisher's with the info extension")
     responses, messages = split_replies()
+    own_zid = next(fields for fields in responses if "final" not in fields)["responder"][1:17]
+    _need(queryable_key() == f"{data.TOPIC_KEY}/@adv/pub/{own_zid[::-1].hex().lstrip('0')}/21/_", "the history key does not name the responder's ZID, reversed, and entity 21")
     finals = [fields["final"] for fields in responses if "final" in fields]
     samples = [fields for fields in responses if "final" not in fields]
     _need(finals == [1, 2], f"the RESPONSE_FINALs end requests {finals}, the capture needs 1 and 2")
@@ -294,51 +360,48 @@ def check_capture() -> None:
 # ---------------------------------------------------------------------------------------- the bytes it writes
 
 
-def declare_frame() -> bytes:
-    alias = bytes([zenoh_wire.ID_DECLARE | zenoh_wire.FLAG_Z]) + zenoh_wire.QOS_DECLARE + bytes([zenoh_wire.FLAG_N, ALIAS, 0]) + zenoh_wire.prefixed(queryable_key().encode())
-    queryable = bytes([zenoh_wire.ID_DECLARE | zenoh_wire.FLAG_Z]) + zenoh_wire.QOS_DECLARE + bytes([0x04 | zenoh_wire.FLAG_M, QUERYABLE_ID, ALIAS])
-    return zenoh_wire.frame(INITIAL_SN, alias, queryable)
-
-
-def queryable_key() -> str:
-    responses, _messages = split_replies()
-    own = next(fields for fields in responses if "final" not in fields)
-    return f"{data.TOPIC_KEY}/@adv/pub/{own['responder'][1:17].hex()}/{own['source'][17]}/_"
-
-
 def written(step: str, ack_hex: str) -> bytes:
     if step == "init-syn":
         return link.client_syn()
     if step == "open-syn":
         return link.open_syn(bytes.fromhex(ack_hex))
+    if step == "declare-topic-alias":
+        return zenoh_wire.frame(INITIAL_SN, topic_alias_message())
     if step == "declare-history-queryable":
-        return declare_frame()
+        return zenoh_wire.frame(INITIAL_SN + 1, history_alias_message(), queryable_message())
     raise DurabilityExamError(f"no step named {step}")
 
 
 def answer_frames() -> list[bytes]:
     """The FRAMEs the session writes for the two requests: one RESPONSE for each sample, then one RESPONSE_FINAL."""
     _responses, messages = split_replies()
-    first, second = messages[:4], messages[4:]
-    ordered = [*first, *second]
-    return [zenoh_wire.frame(ANSWER_SN + index, message) for index, message in enumerate(ordered)]
+    return [zenoh_wire.frame(ANSWER_SN + index, message) for index, message in enumerate(messages)]
+
+
+def asked_key(request: dict) -> str:
+    """The key a captured request names once its alias is resolved."""
+    if request["named"]:
+        return data.TOPIC_KEY + request["suffix"].decode()
+    return queryable_key()
 
 
 def refused_batches() -> tuple[tuple[str, str, bytes], ...]:
-    """(label, class, batch) for the four refusals the decoder makes. Each batch keeps every part the check it names needs
-    and breaks only that part, so no other check can refuse it first."""
-    first = parse_request(bytes.fromhex(data.REQUESTS[0]))
-    args = (first["sn"], first["id"], first["scope"], first["suffix"])
-    capped = (first["parameters"] * 40)[:300]
-    responses, messages = split_replies()
-    reply = zenoh_wire.frame(ANSWER_SN, messages[0])
+    """(label, class, batch) for the six refusals fed bytes. Each batch keeps every part the check it names needs and
+    breaks only that part, so no other check can refuse it first. The three that change a request build it on the direct
+    query, which names no suffix, so its key is not refused before the extension under judgment."""
+    direct = parse_request(bytes.fromhex(data.REQUESTS[1]))
+    args = (direct["sn"], direct["id"], direct["scope"], None)
+    long_parameters = bytes(PARAMETER_BOUND + 1)
+    other_timeout = bytes([0xFF]) * 8 + bytes([0x7F])
     return (
-        ("default-session-refuses-the-history-query", "unsupported-extension", bytes.fromhex(data.REQUESTS[0])),
-        # Target 2 is the service form, so the request takes the service path, which refuses the parameters flag. The timeout is
-        # one the service path reads, so no earlier check refuses it.
-        ("client-session-refuses-parameters-on-a-service-call", "unsupported-message", build_request(*args, 2, zenoh_wire.leb128(600_000), first["parameters"])),
-        ("client-session-refuses-a-long-parameter-string", "over-bound", build_request(*args, TARGET_ALL, first["timeout"], capped)),
-        ("client-session-refuses-a-reply-with-no-request", "unexpected-message", reply),
+        ("default-decoder-refuses-the-history-key", "wildcard-keyexpr", bytes.fromhex(data.REQUESTS[0])),
+        ("default-decoder-refuses-the-direct-query", "unsupported-extension", bytes.fromhex(data.REQUESTS[1])),
+        # Target 2 is the service form, so the request takes the service path, which refuses the parameters flag.
+        ("client-session-refuses-parameters-on-a-service-call", "unsupported-message", build_request(*args, 2, zenoh_wire.leb128(600_000), direct["parameters"])),
+        ("client-session-refuses-a-long-parameter-string", "over-bound", build_request(*args, TARGET_ALL, direct["timeout"], long_parameters)),
+        ("client-session-refuses-another-wide-timeout", "leb128-overflow", build_request(*args, TARGET_ALL, other_timeout, direct["parameters"])),
+        # The history key's request, fed to a session that declared its queryable and no topic alias.
+        ("client-session-refuses-an-undeclared-topic-alias", "invalid-keyexpr", bytes.fromhex(data.REQUESTS[0])),
     )
 
 
@@ -354,7 +417,7 @@ def good_lines() -> list[str]:
         lines.append(f"{KIND} sent {name} {step} {hexed(written(step, ack))}")
     for raw in data.REQUESTS:
         request = parse_request(bytes.fromhex(raw))
-        lines.append(f"{KIND} asked {name} id={request['id']} parameters={request['parameters'].decode()} timeout=unbounded")
+        lines.append(f"{KIND} asked {name} id={request['id']} key={asked_key(request)} parameters={request['parameters'].decode()} timeout=unbounded")
         responses, _messages = split_replies()
         for frame_index, frame in enumerate(answer_frames()):
             owner = [fields for fields in responses][frame_index]
@@ -388,10 +451,18 @@ def judge(lines: list[str]) -> tuple[int, int]:
 # ------------------------------------------------------------------------------------------------ the controls
 
 
+def nth_replaced(text: str, old: str, new: str, index: int) -> str:
+    """`text` with the `index`th occurrence of `old` replaced, counting from 0."""
+    at = -1
+    for _ in range(index + 1):
+        at = text.index(old, at + 1)
+    return text[:at] + new + text[at + len(old) :]
+
+
 def reference_controls() -> int:
     """The capture corrupted in turn: each corruption must be refused by `check_capture` for the reason named."""
     check_capture()
-    saved = (data.INIT_ACK, data.OPEN_ACK, data.REQUESTS, data.REPLIES, data.DEPTH, data.PAYLOAD)
+    saved = (data.INIT_ACK, data.OPEN_ACK, data.REQUESTS, data.REPLIES, data.DECLARES, data.DEPTH, data.PAYLOAD)
 
     def flip(raw: str, at: int, value: int) -> str:
         buf = bytes.fromhex(raw)
@@ -406,7 +477,12 @@ def reference_controls() -> int:
         ("a request whose timeout is bounded", {"REQUESTS": (flip(first, request_timeout, 0x7F), second)}, "largest 64-bit"),
         ("a request whose parameters ask for 4", {"REQUESTS": (first.replace("5f6d61783d33", "5f6d61783d34"), second)}, "_max=3"),
         ("a request that is not a REQUEST", {"REQUESTS": (flip(first, bytes.fromhex(first).index(bytes([0xBC])), 0x9D), second)}, "not a REQUEST"),
-        ("a second request that names the key in full", {"REQUESTS": (first, first)}, "queryable's alias|request id"),
+        ("a second request that repeats the first", {"REQUESTS": (first, first)}, "consecutive FRAMEs"),
+        ("an OPEN_ACK of another sequence number", {"OPEN_ACK": flip(data.OPEN_ACK, 2, bytes.fromhex(data.OPEN_ACK)[2] ^ 1)}, "first request's"),
+        ("a topic alias that is another number", {"DECLARES": (flip(data.DECLARES[0], bytes.fromhex(data.DECLARES[0]).index(bytes([0x20, 0x0F, 0x00])) + 1, 0x0E), data.DECLARES[1])}, "topic alias"),
+        ("a history key whose ZID ends in another digit", {"DECLARES": (data.DECLARES[0], data.DECLARES[1].replace(ZID_TEXT.encode().hex(), ZID_TEXT[:-1].encode().hex() + "38", 1))}, "history alias|history key"),
+        ("a history key with the ZID in forward order", {"DECLARES": (data.DECLARES[0], data.DECLARES[1].replace(ZID_TEXT.encode().hex(), FORWARD_TEXT.encode().hex(), 1))}, "history alias|history key"),
+        ("a queryable on another alias", {"DECLARES": (data.DECLARES[0], flip(data.DECLARES[1], bytes.fromhex(data.DECLARES[1]).index(bytes([0x44, 0x10, 0x10])) + 2, 0x11))}, "queryable"),
         ("one request only", {"REQUESTS": (first,)}, "two requests"),
         ("two reply FRAMEs only", {"REPLIES": replies[:2]}, "three reply FRAMEs"),
         ("the last FRAME dropped", {"REPLIES": (replies[0], replies[1], replies[1])}, "RESPONSE_FINALs"),
@@ -415,7 +491,7 @@ def reference_controls() -> int:
         ("a depth of 2", {"DEPTH": 2}, "depth"),
         ("a router that announced whatami 1", {"INIT_ACK": flip(data.INIT_ACK, 2, bytes.fromhex(data.INIT_ACK)[2] & ~3 | 1)}, "whatami 0"),
         ("a last handshake batch that is not an OPEN_ACK", {"OPEN_ACK": flip(data.OPEN_ACK, 0, 0x01)}, "OPEN_ACK"),
-        ("a reply stamped by another ZID", {"REPLIES": (replies[0].replace("51ae529a6e0b91dc4b38692976e5ea07", "51ae529a6e0b91dc4b38692976e5ea08", 1), *replies[1:])}, "another ZID|build is not"),
+        ("a reply stamped by another ZID", {"REPLIES": (nth_replaced(replies[0], "51ae529a6e0b91dc4b38692976e5ea07", "51ae529a6e0b91dc4b38692976e5ea08", 1), *replies[1:])}, "another ZID|build is not"),
         ("a request with no parameters flag", {"REQUESTS": (flip(first, bytes.fromhex(first).index(bytes([0x63, 1])), 0x23), second)}, "parameters"),
     ]
     refused = 0
@@ -430,10 +506,10 @@ def reference_controls() -> int:
                 refused += 1
                 continue
             finally:
-                data.INIT_ACK, data.OPEN_ACK, data.REQUESTS, data.REPLIES, data.DEPTH, data.PAYLOAD = saved
+                data.INIT_ACK, data.OPEN_ACK, data.REQUESTS, data.REPLIES, data.DECLARES, data.DEPTH, data.PAYLOAD = saved
             raise DurabilityExamError(f"control: the reference check accepted {label}")
     finally:
-        data.INIT_ACK, data.OPEN_ACK, data.REQUESTS, data.REPLIES, data.DEPTH, data.PAYLOAD = saved
+        data.INIT_ACK, data.OPEN_ACK, data.REQUESTS, data.REPLIES, data.DECLARES, data.DEPTH, data.PAYLOAD = saved
     return refused
 
 
@@ -489,8 +565,13 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     for index in kinds["refused"][:WIRE_REFUSALS]:
         fields = good[index].split(" ")
         out.append((f"the {fields[2]} refusal with no class and no input bytes", [*good[:index], " ".join([*fields[:3], "-"]), *good[index + 1 :]]))
-    other_reply = next(i for i in kinds["refused"] if " client-session-refuses-a-reply-with-no-request " in good[i])
-    out.append(("the no-request refusal with its bytes dropped", replaced(other_reply, good[other_reply].rsplit(" ", 1)[0] + " -")))
+    history_key = next(i for i in kinds["refused"] if " default-decoder-refuses-the-history-key " in good[i])
+    direct_query = next(i for i in kinds["refused"] if " default-decoder-refuses-the-direct-query " in good[i])
+    out.append(("the history-key refusal fed the direct query", replaced(history_key, good[history_key].rsplit(" ", 1)[0] + " " + good[direct_query].rsplit(" ", 1)[1])))
+    out.append(("the direct-query refusal fed the history key", replaced(direct_query, good[direct_query].rsplit(" ", 1)[0] + " " + good[history_key].rsplit(" ", 1)[1])))
+    for index in kinds["asked"]:
+        out.append((f"line {index} with the key of the other request", replaced(index, good[index].replace("key=", "key=x", 1))))
+    out.append(("the two asked lines with their keys swapped", [*good[: kinds["asked"][0]], good[kinds["asked"][0]].replace(good[kinds["asked"][0]].split(" ")[4], good[kinds["asked"][1]].split(" ")[4]), *good[kinds["asked"][0] + 1 :]]))
     return out
 
 
@@ -517,9 +598,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 22
+PINNED_CASES = 26
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 79
+PINNED_CONTROLS = 98
 
 
 def item_pins() -> tuple[int, int]:

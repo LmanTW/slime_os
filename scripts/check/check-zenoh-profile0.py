@@ -2899,7 +2899,7 @@ def exam_lines_durability(output: str) -> list[str]:
 
 def run_rmw_durability() -> list[str]:
     # The capture reaches the Rust test only through this variable, one run to a line: name, INIT_ACK, OPEN_ACK and the two
-    # REQUEST FRAMEs the router forwarded. The batches the four refusals that are fed bytes get follow, one to a line:
+    # REQUEST FRAMEs the router forwarded. The batches the six refusals that are fed bytes get follow, one to a line:
     # label, class, hex.
     exam = zenoh_rmw_durability_exam
     rows = " ".join(("durable-1", exam.data.INIT_ACK, exam.data.OPEN_ACK, *exam.data.REQUESTS))

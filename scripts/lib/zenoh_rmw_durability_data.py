@@ -10,11 +10,12 @@ Provenance: one x86_64 Linux host, one run.
   mode through the router. It printed `data: hello`.
 
 The stock publisher offered the QoS extension in its INIT_SYN. The router's INIT_ACK to it carried an extension after the
-cookie, which a Slime client never receives. The handshake batches below are the router's to a client that offers none.
-They are copied from the first run of `zenoh_rmw_service_data`. Their cookie and ZID are not the capture's.
+cookie, which a Slime client never receives. The INIT_ACK below is the router's to a client that offers none. It is copied
+from the first run of `zenoh_rmw_service_data`, and its cookie and ZID are not the capture's. The OPEN_ACK is the
+capture's, because its sequence number must be the one of the first REQUEST.
 
-The flows are the TCP streams of one `tcpdump` capture of the loopback interface. The router wrote the two REQUEST FRAMEs to the publisher, and the publisher wrote the two reply FRAMEs and the last FRAME in
-answer. The ZIDs, the cookie, the timestamps and the sequence numbers differ between runs.
+The flows are the TCP streams of one `tcpdump` capture of the loopback interface. The router wrote the OPEN_ACK and the two REQUEST FRAMEs to the publisher. The publisher wrote the declarations, the
+reply FRAMEs and the last FRAME in answer. The ZIDs, the cookie, the timestamps and the sequence numbers differ between runs.
 
 The first REQUEST is on the key `<topic>/@adv/**`, written as the topic's alias and a suffix. The second is on the
 publisher's own queryable, `<topic>/@adv/pub/<zid>/<entity>/_`, written as the alias the publisher declared for it. Each has
@@ -32,9 +33,17 @@ TOPIC_KEY = "0/durable/std_msgs::msg::dds_::String_/RIHS01_df668c740482bbd48fb39
 DEPTH = 3
 PAYLOAD = bytes.fromhex("000100000600000068656c6c6f00")
 
-# The router's INIT_ACK and OPEN_ACK to a client with no QoS offer, copied from the first run of `zenoh_rmw_service_data`.
+# The router's INIT_ACK to a client with no QoS offer, copied from the first run of `zenoh_rmw_service_data`, and the
+# router's OPEN_ACK to the publisher, whose sequence number is the one of the first REQUEST.
 INIT_ACK = "6109f02080c80258b474e95da74cba3e6c41d20a00023130ce5602b425fea38327cc5513c94ada13ef2807ec61360d1455bd95595df91cc85dd5275e9ad2c031b21a2cc59b1e599d"
-OPEN_ACK = "623cc783e63f"
+OPEN_ACK = "623cd8f8cb6e"
+
+# The two FRAMEs in which the publisher declared the topic key as alias 15, then the history key as alias 16 with its queryable
+# and a token on it. The exam compares the declarations it writes with these.
+DECLARES = (
+    "a5fcae943a31009e2108200f006e302f64757261626c652f7374645f6d7367733a3a6d73673a3a6464735f3a3a537472696e675f2f5249485330315f64663636386337343034383262626434386662333964373661373064666434626435396462313238383032313734333530333235396539343866366231613138f90f530f2108",
+    "a5fdae943a31009e21082010009c01302f64757261626c652f7374645f6d7367733a3a6d73673a3a6464735f3a3a537472696e675f2f5249485330315f646636363863373430343832626264343866623339643736613730646664346264353964623132383830323137343335303332353965393438663662316131382f406164762f7075622f376561653537363239363933383462646339313062366539613532616535312f32312f5f9e21084410109e2108461110",
+)
 
 # The two REQUEST FRAMEs the router forwarded to the publisher: on `<topic>/@adv/**`, then on the publisher's queryable key.
 REQUESTS = (
