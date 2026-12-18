@@ -1,0 +1,60 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a283f8-b3c1-717b-b504-d36a2dd1399c" "zenoh-serial-device-bind" "zenoh-transport"
+  "A Zenoh link reaches the second serial port through a device that speaks serial-device v2"
+  "The serial adapter `SerialLink` calls a `Device` trait with a write of at most 52 bytes and a read of at most 48 bytes. Its exam runs over a scripted device. The PL011 driver serves `serial-device` v2 over an endpoint with 64-byte requests and replies. Nothing implements `Device` over that call, so no component can run a link on the port. This item adds that implementation as a library module over a peer that answers one request with one reply, and judges it on the host.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_serial_device*";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A component, a composition or a boot that runs a link on the port. This item is a library module judged on the host. A booted run is a later item." h.agentDefault;
+      h.nonGoal "A change to `serial-device`, to the PL011 driver or to the adapter. The binding calls them as they are." h.agentDefault;
+      h.nonGoal "A receive ring, a stock peer or a baud rate. Later items own them." h.agentDefault;
+      h.nonGoal "Proof that the test's peer calls `pl011_serve::serve`. A scripted peer prints the same lines, so no line observes it. The implementation PR states which peer the test uses." h.agentDefault;
+      h.nonGoal "A wait or a retry inside the binding. A call that the driver answers with a timeout returns what it took, and the adapter resumes the rest." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-write-is-one-request"
+        "A write of 1 to 52 bytes sends one OP_WRITE request that carries those bytes and a zero fill. The call returns the count the driver took. A timeout reply is a prefix and not an error. A write of no byte sends no request."
+        { "zenoh_serial_device_check"; };
+      h.req "a-read-is-one-request"
+        "A read into a buffer of 1 to 64 bytes sends one OP_READ request whose length is the buffer, capped at 48. The call returns the bytes of the reply. A read into no byte sends no request."
+        { "zenoh_serial_device_check"; };
+      h.req "a-refusal-is-a-typed-error"
+        "A reply of no-device is a missing device. Every other refusal, and a read that times out, is a device fault. The binding never turns a refusal into a count."
+        { "zenoh_serial_device_check"; };
+      h.req "an-invalid-reply-is-a-bad-reply"
+        "A missing reply, a reply of another protocol, and a count that the request could not have moved are a bad reply. The call returns no byte for them."
+        { "zenoh_serial_device_check"; };
+      h.req "a-link-runs-over-the-binding"
+        "A connector link runs over the adapter and the binding. It writes the INIT_SYN of the `links` exam as one frame to the port. A frame the port holds reaches the link as one batch. A port with no device is reported as no-device for a write and for a read."
+        { "zenoh_serial_device_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 293 inputs. 292 corrupt an honest transcript and 1 removes the declaration of the module."
+        { "zenoh_serial_device_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_serial_device_check" {
+        h.count "casesObserved" 36;
+        h.count "negativeControlsRefused" 293;
+      };
+    };
+    decisions = {
+      h.decided "the-binding-takes-a-peer-that-answers-one-request"
+        "The binding is generic over a peer that takes a 64-byte request and returns a 64-byte reply, as the PL011 probe's `Peer` does."
+        "a component supplies the peer over its endpoint call. The host test supplies a peer, and the judge fixes the request bytes it must see"
+        h.agentDefault
+        { "a-write-is-one-request"; "a-read-is-one-request"; "a-link-runs-over-the-binding"; };
+      h.decided "the-judge-builds-requests-from-the-contract"
+        "The judge reads the magic, the version, the limits and the opcodes from the contract's source and builds each request from the layout."
+        "a binding that copied the same constants wrongly would then pass a judge that copied them from it"
+        h.agentDefault
+        { "a-write-is-one-request"; "a-read-is-one-request"; };
+    };
+  };
+
+item
