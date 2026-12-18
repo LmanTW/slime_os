@@ -71,6 +71,7 @@ REFUSALS = (
     ("client-session-refuses-a-long-parameter-string", "over-bound"),
     ("client-session-refuses-another-wide-timeout", "leb128-overflow"),
     ("client-session-refuses-an-undeclared-topic-alias", "invalid-keyexpr"),
+    ("client-session-refuses-a-query-that-misses-its-queryable", "undeclared-key"),
     ("answer-with-no-client-role", "invalid-config"),
     ("answer-with-no-request", "unexpected-message"),
 )
@@ -389,6 +390,7 @@ def refused_batches() -> tuple[tuple[str, str, bytes], ...]:
     """(label, class, batch) for the six refusals fed bytes. Each batch keeps every part the check it names needs and
     breaks only that part, so no other check can refuse it first. The three that change a request build it on the direct
     query, which names no suffix, so its key is not refused before the extension under judgment."""
+    first = parse_request(bytes.fromhex(data.REQUESTS[0]))
     direct = parse_request(bytes.fromhex(data.REQUESTS[1]))
     args = (direct["sn"], direct["id"], direct["scope"], None)
     long_parameters = bytes(PARAMETER_BOUND + 1)
@@ -402,6 +404,9 @@ def refused_batches() -> tuple[tuple[str, str, bytes], ...]:
         ("client-session-refuses-another-wide-timeout", "leb128-overflow", build_request(*args, TARGET_ALL, other_timeout, direct["parameters"])),
         # The history key's request, fed to a session that declared its queryable and no topic alias.
         ("client-session-refuses-an-undeclared-topic-alias", "invalid-keyexpr", bytes.fromhex(data.REQUESTS[0])),
+        # The first query with another suffix, fed to a session that declared the topic alias and its queryable. The planned
+        # decoder admits the wildcard form, so this reaches the session's comparison, which no captured query fails.
+        ("client-session-refuses-a-query-that-misses-its-queryable", "undeclared-key", build_request(first["sn"], first["id"], first["scope"], b"/@other/**", TARGET_ALL, first["timeout"], first["parameters"])),
     )
 
 
@@ -568,6 +573,9 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     history_key = next(i for i in kinds["refused"] if " default-decoder-refuses-the-history-key " in good[i])
     direct_query = next(i for i in kinds["refused"] if " default-decoder-refuses-the-direct-query " in good[i])
     out.append(("the history-key refusal fed the direct query", replaced(history_key, good[history_key].rsplit(" ", 1)[0] + " " + good[direct_query].rsplit(" ", 1)[1])))
+    misses = next(i for i in kinds["refused"] if " client-session-refuses-a-query-that-misses-its-queryable " in good[i])
+    out.append(("the missed-queryable refusal fed the history key itself", replaced(misses, good[misses].rsplit(" ", 1)[0] + " " + good[history_key].rsplit(" ", 1)[1])))
+    out.append(("the missed-queryable refusal fed a suffix that includes the queryable", replaced(misses, good[misses].replace(b"/@other/**".hex(), b"/@adv/**".hex().ljust(len(b"/@other/**".hex()), "0")))))
     out.append(("the direct-query refusal fed the history key", replaced(direct_query, good[direct_query].rsplit(" ", 1)[0] + " " + good[history_key].rsplit(" ", 1)[1])))
     for index in kinds["asked"]:
         out.append((f"line {index} with the key of the other request", replaced(index, good[index].replace("key=", "key=x", 1))))
@@ -598,9 +606,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 26
+PINNED_CASES = 27
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 98
+PINNED_CONTROLS = 103
 
 
 def item_pins() -> tuple[int, int]:

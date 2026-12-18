@@ -28,7 +28,7 @@ item :: s.Item = (h.task "01a287aa-8555-76ef-a69e-2c20fe732ff5" "zenoh-rmw-durab
         "A client-role session takes each of the two REQUEST FRAMEs the router forwarded in the capture. Each has the target 1, a timeout of nine bytes of `0xff`, and a query body with consolidation `None` and the parameters `_max=3;_anyke`. The first names the topic's alias with the suffix `/@adv/**`, and the second names the alias of the queryable. The session raises `QueryReceived` for each and holds the parameter string for the owner."
         { "zenoh_rmw_durability_check"; };
       h.req "durability-matches-the-key"
-        "The session answers a query whose key includes the key of its queryable. It resolves the alias of the topic and the suffix to a wildcard key and compares that key with the queryable's. The direct query and the wildcard query both pass."
+        "The session answers a query whose key includes the key of its queryable. It resolves the alias of the topic and the suffix to a wildcard key and compares that key with the queryable's. The direct query and the wildcard query both pass. A wildcard query that misses the queryable's key is refused as `undeclared-key`."
         { "zenoh_rmw_durability_check"; };
       h.req "durability-writes-the-answer"
         "A client-role session writes the messages the stock publisher wrote. Each cached sample gets one RESPONSE under the topic key in full. Its put carries a timestamp, the source-info extension and a 33-byte attachment. A RESPONSE_FINAL follows the samples. The two requests of the capture get the same three samples."
@@ -37,19 +37,19 @@ item :: s.Item = (h.task "01a287aa-8555-76ef-a69e-2c20fe732ff5" "zenoh-rmw-durab
         "A client-role session declares the alias of the topic key, then the alias of `<topic>/@adv/pub/<zid>/<entity>/_` and a queryable on it. Each declaration equals the stock publisher's, apart from the info extension the queryable carries."
         { "zenoh_rmw_durability_check"; };
       h.req "durability-refuses-what-must-stay-refused"
-        "The default decoder refuses the wildcard key of the first query and the direct query, as it does today. A client-role session refuses four more inputs: a parameter string on a service call, a parameter string over the bound, another wide timeout, and a topic alias it never declared. It refuses an answer with no client role and an answer with no request outstanding."
+        "The default decoder refuses the wildcard key of the first query and the direct query, as it does today. A client-role session refuses five more inputs. They are a parameter string on a service call and a parameter string over the bound. They also include another wide timeout, a topic alias it never declared, and a wildcard query that misses its queryable. It refuses an answer with no client role and an answer with no request outstanding."
         { "zenoh_rmw_durability_check"; };
       h.req "defaults-unchanged"
         "A session and a link built as before decode and encode exactly as before. The queries exam, the stock-peer exam, the client role, the token declaration, the graph client, the service server and the service caller are reproduced unchanged."
         { "zenoh_queries_check"; "zenoh_session_check"; "zenoh_stock_check"; "zenoh_rmw_client_check"; "zenoh_rmw_token_check"; "zenoh_rmw_graph_client_check"; "zenoh_rmw_service_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 98 corrupted records before it judges the real run: 78 mutated transcripts and 20 corrupted captures."
+        "The judge refuses 103 corrupted records before it judges the real run: 83 mutated transcripts and 20 corrupted captures."
         { "zenoh_rmw_durability_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_durability_check" {
-        h.count "casesObserved" 26;
-        h.count "negativeControlsRefused" 98;
+        h.count "casesObserved" 27;
+        h.count "negativeControlsRefused" 103;
       };
       h.observed "zenoh_queries_check";
       h.observed "zenoh_session_check";
