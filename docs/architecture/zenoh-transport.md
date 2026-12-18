@@ -1494,8 +1494,9 @@ call. No component does so yet, so no booted link runs over the port.
 - `just zenoh_tokens_check` — six token frames built from named values and decoded to those values, three scenarios of
   the session's token table by id, and eight variants refused by name and class. Two frames carry bytes the
   eclipse-zenoh 1.0.0 encoder wrote. The judge `scripts/lib/zenoh_tokens_exam.py` refuses 43 corrupted records;
-- `just zenoh_serial_device_check` — 35 lines a Rust test prints from the device binding: 16 writes, 15 reads and 4 end lines. Two
-  of the writes and reads send no byte. The end lines run a link over `pl011_serve::serve` and a fake port. The judge builds each request from the
+- `just zenoh_serial_device_check` — 35 lines a Rust test prints from the device binding: 16 writes, 15 reads and 4 end lines. One
+  write and one read send no byte. The first end line runs a connector link, and the second runs the adapter, both over
+  `pl011_serve::serve` and a fake port. The last two call the binding over `serve` with no port. The judge builds each request from the
   layout of `contracts/serial-device/v2` and refuses 293 corrupted records;
 - `just zenoh_serial_link_check` — 49 lines a Rust test prints from the adapter over a scripted device: 21 sends, 16 receives,
   a partial write, 2 bad length prefixes, and the first batch of a connector link. It also prints 8 device lines: 6 failures,
