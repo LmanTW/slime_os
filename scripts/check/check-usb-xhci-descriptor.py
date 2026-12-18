@@ -47,12 +47,14 @@ the test-run inventory and the devloop closure digest both resolve those names.
 from __future__ import annotations
 
 import argparse
+import io
 import json
 import os
 import re
 import struct
 import subprocess
 import sys
+import tarfile
 import tempfile
 from dataclasses import dataclass, replace
 from pathlib import Path
@@ -60,6 +62,7 @@ from typing import Callable, NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 import devloop_observations  # noqa: E402
+import exam_replay  # noqa: E402
 from closure_image import ClosureImageError, build as build_closure_image  # noqa: E402
 from harness import GENERATION_COMPOSITIONS, load_qemu_profile, sha256_file  # noqa: E402
 from qemu_monitor import MONITOR_BANNER, MonitorRead, PcieHost, dump_device_tree, monitor_input, parse_pcie_host, read_words, strip_echo  # noqa: E402
@@ -330,6 +333,8 @@ class CaptureRecord:
     length: int
     setup: bytes
     data: bytes
+    # QEMU's capture clock at the record, in microseconds.
+    time: int = 0
 
 
 def parse_capture(blob: bytes) -> list[CaptureRecord]:
@@ -344,7 +349,7 @@ def parse_capture(blob: bytes) -> list[CaptureRecord]:
     while offset < len(blob):
         if offset + PCAP_RECORD.size + USBMON.size > len(blob):
             refuse(f"the device capture ends inside a record at byte {offset}")
-        _sec, _usec, included, _original = PCAP_RECORD.unpack_from(blob, offset)
+        seconds, microseconds, included, _original = PCAP_RECORD.unpack_from(blob, offset)
         offset += PCAP_RECORD.size
         if included < USBMON.size or offset + included > len(blob):
             refuse(f"capture record at byte {offset} claims {included} bytes")
@@ -357,7 +362,7 @@ def parse_capture(blob: bytes) -> list[CaptureRecord]:
         if captured != included:
             refuse(f"capture record at byte {offset} disagrees on its own length")
         data = blob[offset + USBMON.size : offset + included]
-        records.append(CaptureRecord(kind, xfer_type, epnum, devnum, flag_setup, status, length, setup, data))
+        records.append(CaptureRecord(kind, xfer_type, epnum, devnum, flag_setup, status, length, setup, data, seconds * 1_000_000 + microseconds))
         offset += included
     return records
 
@@ -1190,16 +1195,809 @@ def manifest_controls(manifest: dict) -> int:
     return run_controls(tuple((label, lambda value=value: judge_manifest(value)) for label, value in cases))
 
 
+# --------------------------------------------------------------------------- hub arm
+#
+# `--hub` boots the `sel4-usb-hub` image twice. Each boot attaches a tree of
+# QEMU 11.0.1 `usb-hub` devices with HID devices on their ports. QEMU's hub is
+# a full-speed hub of eight ports, and every device behind it runs at full
+# speed. The judge reads the same three QEMU records as the descriptor stage,
+# with one capture per device: QEMU's trace names each slot's port path, so it
+# is the record of the route string the driver wrote, and each capture is the
+# record of every request that one device saw.
+
+HUB_TARGET = "usb_hub_enumeration_check"
+HUB_CLOSURE = "sel4-usb-hub"
+HUB_MANIFEST = GENERATION_COMPOSITIONS / "sel4-usb-hub.zti"
+HUB_TIMEOUT = 600
+HUB_PORTS = 8
+SPEED_FULL = 1
+# The fixed DMA pages every composition of the driver grants.
+FIXED_DMA_PAGES = 4
+# USB 2.0 hub class requests (USB 2.0 11.24.2) and port feature selectors.
+GET_HUB_DESCRIPTOR = bytes((0xA0, 0x06, 0x00, 0x29, 0x00, 0x00, 0x07, 0x00))
+PORT_RESET = 4
+PORT_POWER = 8
+C_PORT_CONNECTION = 16
+C_PORT_RESET = 20
+# wPortStatus then wPortChange, as QEMU's hub returns them (hw/usb/dev-hub.c).
+PORT_STATUS_EMPTY = bytes.fromhex("00010000")
+PORT_STATUS_CONNECTED = bytes.fromhex("01010100")
+PORT_STATUS_RESET = bytes.fromhex("03011300")
+
+
+def set_port_feature(feature: int, port: int) -> bytes:
+    return bytes((0x23, 0x03, feature, 0x00, port, 0x00, 0x00, 0x00))
+
+
+def clear_port_feature(feature: int, port: int) -> bytes:
+    return bytes((0x23, 0x01, feature, 0x00, port, 0x00, 0x00, 0x00))
+
+
+def get_port_status(port: int) -> bytes:
+    return bytes((0xA3, 0x00, 0x00, 0x00, port, 0x00, 0x04, 0x00))
+
+
+@dataclass(frozen=True)
+class Model:
+    name: str
+    device: str
+    descriptor: bytes
+    configuration: bytes
+
+
+# Descriptors of the QEMU 11.0.1 models at full speed, read from the captures
+# of a measured boot (hw/usb/dev-hub.c, hw/usb/dev-hid.c). The hub is USB 1.10,
+# class 9, vendor 0x0409 product 0x55aa; its configuration is one interface of
+# class 9 with interrupt endpoint 0x81; its hub descriptor states eight ports.
+HUB_MODEL = Model(
+    name="hub",
+    device="usb-hub,msos-desc=off",
+    descriptor=bytes.fromhex("12011001090000080904aa55010101020301"),
+    configuration=bytes.fromhex("09021900010100e000" "090400000109000000" "070581030200ff"),
+)
+HUB_DESCRIPTOR = bytes.fromhex("0a29080a000100")
+LEAF_MODELS = (
+    Model("keyboard", "usb-kbd,usb_version=1,msos-desc=off", KEYBOARD.descriptor, KEYBOARD.configuration),
+    Model(
+        "mouse",
+        "usb-mouse,usb_version=1,msos-desc=off",
+        bytes.fromhex("120100010000000827060100000001020901"),
+        bytes.fromhex("09022200010106a032" "090400000103010200" "092101000001223400" "0705810304000a"),
+    ),
+    Model(
+        "tablet",
+        "usb-tablet,usb_version=1,msos-desc=off",
+        bytes.fromhex("120100010000000827060100000001030a01"),
+        bytes.fromhex("09022200010107a032" "090400000103000000" "092101000001224a00" "0705810308000a"),
+    ),
+)
+
+
+@dataclass(frozen=True)
+class Node:
+    """One attached device: QEMU's port path (the bus port, then each hub port) and its model."""
+
+    path: str
+    model: Model
+
+    @property
+    def ports(self) -> tuple[int, ...]:
+        return tuple(int(port) for port in self.path.split("."))
+
+    @property
+    def xhci_port(self) -> int:
+        return self.ports[0] + USB3_PORTS
+
+    @property
+    def route(self) -> int:
+        return sum(port << (4 * tier) for tier, port in enumerate(self.ports[1:]))
+
+    @property
+    def parent(self) -> str | None:
+        return self.path.rpartition(".")[0] or None
+
+    @property
+    def hub(self) -> bool:
+        return self.model is HUB_MODEL
+
+
+@dataclass(frozen=True)
+class Topology:
+    """The devices of one boot, in the order the driver must address them."""
+
+    name: str
+    nodes: tuple[Node, ...]
+
+    @property
+    def hubs(self) -> tuple[Node, ...]:
+        return tuple(node for node in self.nodes if node.hub)
+
+    @property
+    def roots(self) -> tuple[Node, ...]:
+        return tuple(node for node in self.nodes if node.parent is None)
+
+    def children(self, hub: Node) -> dict[int, Node]:
+        return {node.ports[-1]: node for node in self.nodes if node.parent == hub.path}
+
+    def device_arguments(self, directory: Path) -> tuple[str, ...]:
+        arguments: list[str] = []
+        for node in self.nodes:
+            capture = directory / f"{node.path}.pcap"
+            arguments += ["-device", f"{node.model.device},bus=xhci.0,port={node.path},pcap={capture}"]
+        return tuple(arguments)
+
+
+def tree(name: str, layout: list[tuple[str, object]]) -> Topology:
+    """A topology from (path, layout) pairs: a list is a hub and its ports, None a leaf device.
+
+    Leaves take the three HID models in turn, in addressing order, so devices of
+    one model sit at different depths and no two neighbours share a model.
+    """
+    nodes: list[Node] = []
+
+    def walk(path: str, below: object) -> None:
+        if below is None:
+            nodes.append(Node(path, LEAF_MODELS[sum(1 for node in nodes if not node.hub) % len(LEAF_MODELS)]))
+            return
+        nodes.append(Node(path, HUB_MODEL))
+        for port, child in below:  # type: ignore[attr-defined]
+            walk(f"{path}.{port}", child)
+
+    for path, below in layout:
+        walk(path, below)
+    for index, node in enumerate(nodes):
+        if node.parent is not None and node.parent not in [earlier.path for earlier in nodes[:index]]:
+            fail(f"topology {name}: {node.path} precedes its hub")
+        if len(node.ports) > 6 or not all(1 <= port <= HUB_PORTS for port in node.ports[1:]):
+            fail(f"topology {name}: {node.path} is not a port path below five hub tiers")
+    return Topology(name, tuple(nodes))
+
+
+def full_hub(ports: range) -> list[tuple[int, object]]:
+    return [(port, None) for port in ports]
+
+
+# The wide boot: bus port 1 holds hub 1. Its ports 1 to 6 hold six hubs with
+# devices on ports 1 to 7; port 8 of hub 1.6 holds a third-tier hub with six
+# devices. Port 7 of hub 1 holds one device, its port 8 stays empty, and bus
+# port 3 holds one device without a hub: 8 hubs and 50 other devices.
+WIDE = tree(
+    "wide",
+    [
+        (
+            "1",
+            [
+                *[(hub, full_hub(range(1, 8))) for hub in range(1, 6)],
+                (6, [*full_hub(range(1, 8)), (8, full_hub(range(1, 7)))]),
+                (7, None),
+            ],
+        ),
+        ("3", None),
+    ],
+)
+# The narrow boot: bus port 2 holds one device without a hub, and bus port 4 a
+# hub with a second-tier hub on port 2 and devices on ports 5 and 8.
+NARROW = tree(
+    "narrow",
+    [
+        ("2", None),
+        ("4", [(2, [(1, None), (3, None), (5, None)]), (5, None), (8, None)]),
+    ],
+)
+TOPOLOGIES = (WIDE, NARROW)
+
+TREE_DEVICE = re.compile(
+    rf"^\[{DRIVER}\] device slot=(?P<slot>\d+) root=(?P<root>\d+) route=0x(?P<route>{HEX}{{6}}) speed=(?P<speed>\d+) "
+    r"address=(?P<address>\d+) parent=(?P<parent>\d+) port=(?P<port>\d+)$",
+    re.M,
+)
+TREE_DESCRIPTOR = re.compile(rf"^\[{DRIVER}\] descriptor slot=(?P<slot>\d+) bytes=(?P<bytes>{HEX}{{36}})$", re.M)
+TREE_CONFIGURATION = re.compile(rf"^\[{DRIVER}\] configuration slot=(?P<slot>\d+) bytes=(?P<bytes>(?:{HEX}{HEX})+)$", re.M)
+TREE_HUB = re.compile(rf"^\[{DRIVER}\] hub slot=(?P<slot>\d+) ports=(?P<ports>\d+)$", re.M)
+TREE = re.compile(rf"^\[{DRIVER}\] tree devices=(?P<devices>\d+) hubs=(?P<hubs>\d+)$", re.M)
+# Every driver line the hub arm accepts; any other driver line is refused.
+TREE_LINES = (RUNNING, TREE_DEVICE, TREE_DESCRIPTOR, TREE_CONFIGURATION, TREE_HUB, TREE, HALTED, COMPLETE)
+DRIVER_LINE = re.compile(rf"^\[{DRIVER}\] .*$", re.M)
+
+
+@dataclass(frozen=True)
+class HubBoot:
+    """One hub boot: serial and monitor text, trace text, and each device's capture by its port path."""
+
+    transcript: str
+    trace: str
+    captures: dict[str, bytes]
+
+
+def judge_hub_manifest(manifest: dict) -> tuple[int, Budget]:
+    """The descriptor stage's hardware rule, and a budget for the slot region: two mappings."""
+    tally = Tally()
+    cases, budget = judge_manifest(manifest)
+    instances = sorted((instance.get("name"), instance.get("executable")) for instance in manifest.get("instances", []))
+    tally.require(instances == [("init", "init"), (DRIVER, DRIVER)], f"the composition runs {instances}, expected init and {DRIVER} alone")
+    entries = manifest.get("ioResourceBudget", [])
+    tally.require(len(entries) == 1, f"the composition declares {len(entries)} I/O budgets, expected the driver's alone")
+    tally.require(entries[0].get("mmioMappings") == 1, f"the budget declares {entries[0].get('mmioMappings')} MMIO mappings, expected one BAR")
+    tally.require(budget.dma_pages > FIXED_DMA_PAGES, f"the budget declares {budget.dma_pages} DMA pages, no more than the fixed {FIXED_DMA_PAGES}")
+    tally.require(budget.dma_mappings >= 2, f"the budget declares {budget.dma_mappings} DMA mappings, fewer than the fixed pages and the slot region")
+    return cases + tally.cases, budget
+
+
+def judge_hub_boot(topology: Topology, boot: HubBoot, host: PcieHost, budget: Budget, version: str) -> int:
+    tally = Tally()
+    transcript = boot.transcript
+    reject_failures(transcript)
+    healthy = single(HEALTHY, transcript, "graph health")
+    guest = transcript[: healthy.end()]
+
+    bind = single(BIND, guest, "root binding")
+    tally.require(bind.group("command") == f"{PCI_COMMAND_MEMORY_MASTER:04x}", f"the root wrote command {bind.group('command')}")
+    tally.require(int(bind.group("size"), 16) == BAR_BYTES, f"BAR 0 size {bind.group('size')}")
+    tally.require(int(bind.group("address"), 16) == host.mem32_base, "BAR 0 is not at the window base")
+    running = single(RUNNING, guest, "controller running")
+    tally.require(running.start() > bind.end(), "the controller runs before the root binds the function")
+    tally.require(int(running.group("epoch")) == 1, f"the driver runs at epoch {running.group('epoch')}")
+    foreign = [line.group(0) for line in DRIVER_LINE.finditer(guest) if not any(pattern.fullmatch(line.group(0)) for pattern in TREE_LINES)]
+    tally.require(not foreign, f"the driver printed lines outside the tree report: {foreign[:3]}")
+
+    # The driver's report: one block per device, in the topology's order.
+    devices = list(TREE_DEVICE.finditer(guest))
+    tally.require(len(devices) == len(topology.nodes), f"the driver reports {len(devices)} devices, the {topology.name} boot attaches {len(topology.nodes)}")
+    tree_line = single(TREE, guest, "tree report")
+    halted = single(HALTED, guest, "controller halted")
+    complete = single(COMPLETE, guest, "driver completion")
+    tally.require(devices[0].start() > running.end() and devices[-1].end() < tree_line.start(), "a device is reported outside the run")
+    tally.require(tree_line.end() < halted.start() < complete.start(), "the tree, halt and completion lines are out of order")
+    for pattern, count, label in ((TREE_DESCRIPTOR, len(topology.nodes), "descriptor"), (TREE_CONFIGURATION, len(topology.nodes), "configuration"), (TREE_HUB, len(topology.hubs), "hub")):
+        found = list(pattern.finditer(guest))
+        tally.require(len(found) == count, f"the driver prints {len(found)} {label} lines, the {topology.name} boot needs {count}")
+    slots: dict[str, int] = {}
+    addresses: dict[str, int] = {}
+    for index, (line, node) in enumerate(zip(devices, topology.nodes, strict=True)):
+        end = devices[index + 1].start() if index + 1 < len(devices) else tree_line.start()
+        block = guest[line.end() : end]
+        slot, address = int(line.group("slot")), int(line.group("address"))
+        tally.require(slot > 0 and slot not in slots.values(), f"{node.path}: the driver names slot {slot} twice or slot 0")
+        tally.require(address > 0 and address not in addresses.values(), f"{node.path}: the driver names address {address} twice or address 0")
+        slots[node.path], addresses[node.path] = slot, address
+        tally.require(int(line.group("root")) == node.xhci_port, f"{node.path}: the driver reports root port {line.group('root')}, the device is below xHCI port {node.xhci_port}")
+        tally.require(int(line.group("route"), 16) == node.route, f"{node.path}: the driver reports route {line.group('route')}, the path holds {node.route:05x}")
+        tally.require(int(line.group("speed")) == SPEED_FULL, f"{node.path}: the driver reports speed {line.group('speed')}")
+        parent, port = int(line.group("parent")), int(line.group("port"))
+        if node.parent is None:
+            tally.require((parent, port) == (0, 0), f"{node.path}: a root device names hub slot {parent} port {port}")
+        else:
+            tally.require((parent, port) == (slots[node.parent], node.ports[-1]), f"{node.path}: the driver names hub slot {parent} port {port}")
+        described = [match for match in TREE_DESCRIPTOR.finditer(block)]
+        configured = [match for match in TREE_CONFIGURATION.finditer(block)]
+        hubs = [match for match in TREE_HUB.finditer(block)]
+        tally.require(len(described) == 1 and int(described[0].group("slot")) == slot, f"{node.path}: {len(described)} descriptor lines for slot {slot}")
+        tally.require(bytes.fromhex(described[0].group("bytes")) == node.model.descriptor, f"{node.path}: the driver reports descriptor {described[0].group('bytes')}, the {node.model.name} model holds {node.model.descriptor.hex()}")
+        tally.require(len(configured) == 1 and int(configured[0].group("slot")) == slot, f"{node.path}: {len(configured)} configuration lines for slot {slot}")
+        tally.require(described[0].end() < configured[0].start(), f"{node.path}: the configuration precedes the descriptor")
+        tally.require(bytes.fromhex(configured[0].group("bytes")) == node.model.configuration, f"{node.path}: the driver reports configuration {configured[0].group('bytes')}, the {node.model.name} model holds {node.model.configuration.hex()}")
+        if node.hub:
+            tally.require(len(hubs) == 1 and (int(hubs[0].group("slot")), int(hubs[0].group("ports"))) == (slot, HUB_PORTS), f"{node.path}: hub lines {[match.group(0) for match in hubs]}")
+            tally.require(configured[0].end() < hubs[0].start(), f"{node.path}: the hub line precedes the configuration")
+    tally.require(
+        (int(tree_line.group("devices")), int(tree_line.group("hubs"))) == (len(topology.nodes), len(topology.hubs)),
+        f"the tree line names {tree_line.group('devices')} devices and {tree_line.group('hubs')} hubs",
+    )
+    interrupts = int(halted.group("interrupts"))
+    tally.require(interrupts >= 1, "the driver received no interrupt")
+    tally.require(not FAULT.search(guest), "a component faulted")
+    reclaim = single(RECLAIM, guest, "driver reclaim")
+    tally.require(complete.end() <= reclaim.start(), "the reclaim precedes the driver's completion")
+    fields = reclaim_fields(reclaim)
+    tally.require(fields.get("pre_mmio_bytes") == BAR_BYTES and fields.get("pre_irq_sources") == 1, "the driver did not hold the BAR and the interrupt")
+    tally.require(FIXED_DMA_PAGES < fields.get("pre_dma_pages", 0) <= budget.dma_pages, f"the driver held {fields.get('pre_dma_pages')} DMA pages")
+    tally.require(fields.get("pre_dma_mappings") == 2 <= budget.dma_mappings, f"the driver held {fields.get('pre_dma_mappings')} DMA mappings, expected the fixed pages and the slot region")
+    for key in ("post_mmio_bytes", "post_mmio_mappings", "post_irq_sources", "post_dma_pages", "post_dma_mappings", "post_requests"):
+        tally.require(fields.get(key) == 0, f"the exit reclaim leaves {key}={fields.get(key)}")
+
+    # QEMU's registers after the guest finished.
+    reads = monitor_reads(host)
+    words = read_words(transcript, healthy.end(), reads, version, refuse)
+    tally.require(words["declared id"] == (XHCI_WORD,), "QEMU does not place qemu-xhci at the declared slot")
+    command = words["declared command"][0] & 0xFFFF
+    tally.require(command == PCI_COMMAND_MEMORY_MASTER, f"command register {command:#06x}: expected memory decoding and bus mastering only")
+    pin = (words["declared interrupt"][0] >> 8) & 0xFF
+    tally.require(pin == 1, f"the declared function reports interrupt pin {pin}, expected INTA")
+    route = host.irq(DECLARED_SLOT, pin, refuse)
+    tally.require(int(bind.group("irq")) == route, f"the root routed IRQ {bind.group('irq')}, the device tree routes {route}")
+    capability = words["capability"]
+    tally.require(capability[0] & 0xFF == CAP_LENGTH and capability[6] == RUNTIME_OFFSET, "the controller's register layout is not the pinned one")
+    max_slots, max_ports = capability[1] & 0xFF, capability[1] >> 24
+    tally.require(max_ports == PORTS == int(running.group("ports")), f"the driver reports {running.group('ports')} ports, HCSPARAMS1 holds {max_ports}")
+    slots_enabled = int(running.group("slots"))
+    operational = words["operational"]
+    usbcmd, usbsts, config = operational[0], operational[1], operational[14]
+    tally.require(len(topology.nodes) <= slots_enabled <= max_slots and config & 0xFF == slots_enabled, f"the driver enabled {slots_enabled} slots, CONFIG holds {config & 0xFF}")
+    tally.require(usbcmd & 0x1 == 0 and usbsts & 0x1 == 1, f"the controller still runs: USBCMD {usbcmd:#x} USBSTS {usbsts:#x}")
+    tally.require(usbcmd & 0x4 != 0, "USBCMD has interrupts disabled")
+    tally.require(usbsts & 0x1004 == 0, f"USBSTS reports a host system or controller error: {usbsts:#x}")
+    dcbaap = operational[12] | operational[13] << 32
+    tally.require(dcbaap != 0 and dcbaap & 0x3F == 0, f"DCBAAP {dcbaap:#x}")
+    ports = words["ports"]
+    used = {node.xhci_port for node in topology.roots}
+    for port in range(1, PORTS + 1):
+        portsc = ports[4 * (port - 1)]
+        if port in used:
+            tally.require(portsc & 0x3 == 0x3 and (portsc >> 5) & 0xF == 0, f"port {port} is not connected, enabled and in U0: {portsc:#x}")
+            tally.require((portsc >> 10) & 0xF == SPEED_FULL, f"port {port} runs at speed {(portsc >> 10) & 0xF}")
+        else:
+            tally.require(portsc & 0x3 == 0, f"empty port {port} reports connected or enabled: {portsc:#x}")
+    interrupter = words["interrupter"]
+    iman, erstsz = interrupter[0], interrupter[2]
+    erstba = interrupter[4] | interrupter[5] << 32
+    erdp = interrupter[6] | interrupter[7] << 32
+    tally.require(iman & 0x3 == 0x2, f"IMAN {iman:#x}: expected interrupts enabled and none pending")
+    tally.require(erstsz & 0xFFFF == 1 and erstba != 0 and erstba & 0x3F == 0, f"event ring segment table {erstba:#x} size {erstsz}")
+    tally.require(erdp & ~0xF != 0 and erdp & 0x8 == 0, f"ERDP {erdp:#x}: the driver left the event handler busy or never consumed")
+
+    # The controller's record: root port resets, slots, addresses, and Configure Endpoint, in order.
+    events = parse_trace(boot.trace)
+    resets = [event for event in events if event.event == "usb_xhci_reset"]
+    tally.require(len(resets) == 2, f"the controller reset {len(resets)} times, expected the machine's and the driver's")
+    runs = [event for event in events if event.event == "usb_xhci_run"]
+    stops = [event for event in events if event.event == "usb_xhci_stop"]
+    tally.require(len(runs) == 1 and runs[0].index > resets[1].index, "the controller did not run once after the driver's reset")
+    tally.require(len(stops) == 1 and stops[0].index > runs[0].index, "the controller did not stop once after it ran")
+    run, stop = runs[0].index, stops[0].index
+    for name in ("usb_xhci_port_reset", "usb_xhci_slot_enable", "usb_xhci_slot_address", "usb_xhci_ep_kick", "usb_xhci_xfer_success", "usb_xhci_slot_configure", "usb_xhci_ep_enable"):
+        tally.require(not [event for event in events if event.event == name and not run < event.index < stop], f"{name} outside the run")
+    tally.require(not [event for event in events if event.event == "usb_xhci_xfer_error"], "a transfer failed")
+    ordered = [event for event in events if run < event.index < stop and event.event in ("usb_xhci_port_reset", "usb_xhci_slot_enable", "usb_xhci_slot_address", "usb_xhci_slot_configure", "usb_xhci_ep_enable")]
+    expected: list[tuple[str, str]] = []
+    for node in topology.nodes:
+        slot = slots[node.path]
+        if node.parent is None:
+            expected.append(("usb_xhci_port_reset", f"port {node.xhci_port}, warm 0"))
+        expected += [
+            ("usb_xhci_slot_enable", f"slotid {slot}"),
+            ("usb_xhci_slot_address", f"slotid {slot}, port {node.path}"),
+            ("usb_xhci_ep_enable", f"slotid {slot}, epid {CONTROL_EPID}"),
+        ]
+        if node.hub:
+            expected.append(("usb_xhci_slot_configure", f"slotid {slot}"))
+    seen = [(event.event, event.arguments) for event in ordered]
+    tally.require(len(seen) == len(expected), f"the controller ran {len(seen)} port resets, slot and endpoint commands, expected {len(expected)}")
+    for position, (got, want) in enumerate(zip(seen, expected, strict=False)):
+        tally.require(got == want, f"controller step {position} is {got}, expected {want}")
+    kicks = [event for event in events if event.event == "usb_xhci_ep_kick"]
+    known = set(slots.values())
+    tally.require(all(re.fullmatch(rf"slotid (\d+), epid {CONTROL_EPID}, streamid 0", event.arguments) and int(event.arguments.split(",")[0].split()[1]) in known for event in kicks), "a doorbell names an endpoint other than a known slot's endpoint 0")
+
+    # The function's INTx line at the GIC: raised, taken by the CPU, lowered.
+    line: list[str] = []
+    for event in events:
+        if not run < event.index < stop:
+            continue
+        if event.event == "gic_set_irq":
+            level = GIC_LEVEL.match(event.arguments)
+            if level is None:
+                refuse(f"malformed GIC level event: {event.arguments!r}")
+            if int(level.group("irq")) == route:
+                line.append("raised" if level.group("level") == "1" else "lowered")
+        elif event.event == "gic_acknowledge_irq":
+            acknowledged = GIC_ACK.match(event.arguments)
+            if acknowledged is None:
+                refuse(f"malformed GIC acknowledgement: {event.arguments!r}")
+            if int(acknowledged.group("irq")) == route:
+                line.append("acknowledged")
+    tally.require("raised" in line, f"the controller never raised IRQ {route} while running")
+    first_raise = line.index("raised")
+    tally.require("acknowledged" in line[first_raise:], f"the CPU never acknowledged IRQ {route} after it was raised")
+    taken = first_raise + line[first_raise:].index("acknowledged")
+    tally.require("lowered" in line[taken:], f"IRQ {route} was never lowered after the CPU took it")
+
+    # Each device's own record of every request it saw, at the driver's address.
+    tally.require(set(boot.captures) == {node.path for node in topology.nodes}, f"captures {sorted(boot.captures)} differ from the attached devices")
+    zero = bytes(8)
+    transfers = 0
+    times: dict[str, list[CaptureRecord]] = {}
+    for node in topology.nodes:
+        records = parse_capture(boot.captures[node.path])
+        times[node.path] = records
+        total = len(node.model.configuration)
+        want = [
+            ("S", XFER_CONTROL, 0x80, 0, GET_DEVICE_DESCRIPTOR, 0, 0, b""),
+            ("C", XFER_CONTROL, 0x80, FLAG_NONE, zero, 0, 18, node.model.descriptor),
+            ("S", XFER_CONTROL, 0x80, 0, get_configuration(CONFIGURATION_HEADER), 0, 0, b""),
+            ("C", XFER_CONTROL, 0x80, FLAG_NONE, zero, 0, CONFIGURATION_HEADER, node.model.configuration[:CONFIGURATION_HEADER]),
+            ("S", XFER_CONTROL, 0x80, 0, get_configuration(total), 0, 0, b""),
+            ("C", XFER_CONTROL, 0x80, FLAG_NONE, zero, 0, total, node.model.configuration),
+        ]
+        if node.hub:
+            children = topology.children(node)
+            want += [
+                ("S", XFER_CONTROL, 0x80, 0, GET_HUB_DESCRIPTOR, 0, 0, b""),
+                ("C", XFER_CONTROL, 0x80, FLAG_NONE, zero, 0, len(HUB_DESCRIPTOR), HUB_DESCRIPTOR),
+                ("S", XFER_CONTROL, 0x00, 0, SET_CONFIGURATION, 0, 0, b""),
+                ("C", XFER_CONTROL, 0x00, FLAG_NONE, zero, 0, 0, b""),
+            ]
+            for port in range(1, HUB_PORTS + 1):
+                want += [("S", XFER_CONTROL, 0x00, 0, set_port_feature(PORT_POWER, port), 0, 0, b""), ("C", XFER_CONTROL, 0x00, FLAG_NONE, zero, 0, 0, b"")]
+            for port in range(1, HUB_PORTS + 1):
+                status = PORT_STATUS_CONNECTED if port in children else PORT_STATUS_EMPTY
+                want += [("S", XFER_CONTROL, 0x80, 0, get_port_status(port), 0, 0, b""), ("C", XFER_CONTROL, 0x80, FLAG_NONE, zero, 0, 4, status)]
+                if port in children:
+                    want += [
+                        ("S", XFER_CONTROL, 0x00, 0, set_port_feature(PORT_RESET, port), 0, 0, b""),
+                        ("C", XFER_CONTROL, 0x00, FLAG_NONE, zero, 0, 0, b""),
+                        ("S", XFER_CONTROL, 0x80, 0, get_port_status(port), 0, 0, b""),
+                        ("C", XFER_CONTROL, 0x80, FLAG_NONE, zero, 0, 4, PORT_STATUS_RESET),
+                        ("S", XFER_CONTROL, 0x00, 0, clear_port_feature(C_PORT_RESET, port), 0, 0, b""),
+                        ("C", XFER_CONTROL, 0x00, FLAG_NONE, zero, 0, 0, b""),
+                        ("S", XFER_CONTROL, 0x00, 0, clear_port_feature(C_PORT_CONNECTION, port), 0, 0, b""),
+                        ("C", XFER_CONTROL, 0x00, FLAG_NONE, zero, 0, 0, b""),
+                    ]
+
+        def seen_record(record: CaptureRecord) -> tuple[object, ...]:
+            return (record.kind, record.xfer_type, record.epnum, record.flag_setup, record.setup, record.status, record.length, record.data)
+
+        tally.require(len(records) == len(want), f"{node.path}: the {node.model.name} saw {len(records)} records, expected {len(want)}")
+        for index, (record, wanted) in enumerate(zip(records, want, strict=False)):
+            tally.require(
+                record.devnum == addresses[node.path] and seen_record(record) == wanted,
+                f"{node.path}: capture record {index} is {seen_record(record)} at address {record.devnum}, expected {wanted} at {addresses[node.path]}",
+            )
+        transfers += len(want) // 2
+    successes = [event for event in events if event.event == "usb_xhci_xfer_success" and run < event.index < stop]
+    tally.require(len(successes) == transfers, f"the controller completed {len(successes)} transfers, the devices saw {transfers}")
+
+    # Across captures, by QEMU's capture clock: each device's first request
+    # follows its hub port's reset and clears, and the hub's next port status
+    # read follows the last request of that device's whole subtree.
+    for hub in topology.hubs:
+        records = times[hub.path]
+        for port, child in topology.children(hub).items():
+            cleared = next(index for index, record in enumerate(records) if record.kind == "S" and record.setup == clear_port_feature(C_PORT_CONNECTION, port))
+            tally.require(times[child.path][0].time >= records[cleared + 1].time, f"{child.path}: the device saw a request before its hub port was reset and cleared")
+            subtree = [times[node.path][-1].time for node in topology.nodes if node.path == child.path or node.path.startswith(child.path + ".")]
+            later = [record for record in records[cleared + 2 :] if record.kind == "S"]
+            if later:
+                tally.require(max(subtree) <= later[0].time, f"{child.path}: the hub's next port was read before the device's subtree finished")
+    return tally.cases
+
+
+def hub_files(manifest: dict, dts: str, boots: list[tuple[Topology, HubBoot]]) -> dict[str, bytes]:
+    """Every input the hub judge reads, by its path in a replay bundle."""
+    files = {"manifest.json": json.dumps(manifest, sort_keys=True).encode(), "device-tree.dts": dts.encode()}
+    for topology, result in boots:
+        files[f"{topology.name}/transcript.txt"] = result.transcript.encode()
+        files[f"{topology.name}/trace.log"] = result.trace.encode()
+        files[f"{topology.name}/captures.tar"] = pack_captures(result.captures)
+    return files
+
+
+def pack_captures(captures: dict[str, bytes]) -> bytes:
+    """One boot's captures as a POSIX tar of `<path>.pcap` members, with fixed metadata.
+
+    The replay contract bounds a bundle's file count, and a boot holds up to 58
+    captures, so they travel as one externally specified archive.
+    """
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+        for path in sorted(captures):
+            member = tarfile.TarInfo(f"{path}.pcap")
+            member.size, member.mtime, member.mode = len(captures[path]), 0, 0o644
+            archive.addfile(member, io.BytesIO(captures[path]))
+    return buffer.getvalue()
+
+
+def unpack_captures(blob: bytes) -> dict[str, bytes]:
+    captures: dict[str, bytes] = {}
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:") as archive:
+        for member in archive.getmembers():
+            extracted = archive.extractfile(member) if member.isfile() else None
+            name = member.name.removesuffix(".pcap")
+            if extracted is None or name == member.name or "/" in name or name in captures:
+                fail(f"the captures archive holds {member.name!r}, not one regular capture per device")
+            captures[name] = extracted.read()
+    return captures
+
+
+def hub_inputs(files: dict[str, bytes]) -> tuple[dict, str, list[tuple[Topology, HubBoot]]]:
+    boots = []
+    for topology in TOPOLOGIES:
+        captures = unpack_captures(files[f"{topology.name}/captures.tar"])
+        boots.append((topology, HubBoot(files[f"{topology.name}/transcript.txt"].decode(), files[f"{topology.name}/trace.log"].decode(), captures)))
+    return json.loads(files["manifest.json"]), files["device-tree.dts"].decode(), boots
+
+
+def hub_boot(image: Path, topology: Topology, reads: tuple[MonitorRead, ...], version: str) -> HubBoot:
+    with tempfile.TemporaryDirectory(prefix=f"slime-xhci-hub-{topology.name}-") as directory:
+        trace_path = Path(directory) / "trace.log"
+        tracing: list[str] = []
+        for event in TRACE_EVENTS:
+            tracing += ["-trace", event]
+        terminal = re.compile(rf"^{re.escape(version)}$|" + "|".join(FAILURE_MARKERS))
+        transcript = run_plane(
+            image=image,
+            timeout=HUB_TIMEOUT,
+            terminal_condition=terminal,
+            fail=fail,
+            pins_path=PINS,
+            additional_arguments=(*CONTROLLER, *topology.device_arguments(Path(directory)), *tracing, "-D", str(trace_path)),
+            input_steps=(((HEALTHY,), monitor_input(tuple(read.command() for read in reads))),),
+        )
+        captures = {node.path: (Path(directory) / f"{node.path}.pcap") for node in topology.nodes}
+        if not trace_path.is_file() or not all(path.is_file() for path in captures.values()):
+            fail(f"the {topology.name} boot left no trace or a device without a capture")
+        return HubBoot(transcript, trace_path.read_text(), {path: capture.read_bytes() for path, capture in captures.items()})
+
+
+def judge_hub(manifest: dict, host: PcieHost, version: str, boots: list[tuple[Topology, HubBoot]]) -> tuple[int, int]:
+    try:
+        cases, budget = judge_hub_manifest(manifest)
+        for topology, result in boots:
+            cases += judge_hub_boot(topology, result, host, budget, version)
+    except Refusal as error:
+        fail(str(error))
+    refused = hub_manifest_controls(manifest)
+    for topology, result in boots:
+        refused += hub_boot_controls(topology, result, host, budget, version)
+    return cases, refused
+
+
+def hub_manifest_controls(manifest: dict) -> int:
+    def declared(copy: dict) -> dict:
+        return next(entry for entry in copy["ioResourceBudget"] if entry.get("pciFunction") is not None)
+
+    def mutated(change: Callable[[dict], None]) -> dict:
+        copy = json.loads(json.dumps(manifest))
+        change(copy)
+        return copy
+
+    cases: tuple[tuple[str, dict], ...] = (
+        ("budget declares the fixed DMA pages alone", mutated(lambda c: declared(c).update(dmaPages=FIXED_DMA_PAGES))),
+        ("budget declares one DMA mapping", mutated(lambda c: declared(c).update(dmaMappings=1))),
+        ("the composition runs no init", mutated(lambda c: c["instances"].remove(next(i for i in c["instances"] if i.get("name") == "init")))),
+        ("the composition runs a third instance", mutated(lambda c: c["instances"].append({**next(i for i in c["instances"] if i.get("name") == "init"), "name": "init-b"}))),
+        ("init holds a DMA budget", mutated(lambda c: c["ioResourceBudget"].append({"holder": "init", "dmaPages": 8, "dmaMappings": 1}))),
+        ("the budget maps two MMIO regions", mutated(lambda c: declared(c).update(mmioMappings=2))),
+    )
+    refused = run_controls(tuple((label, lambda value=value: judge_hub_manifest(value)) for label, value in cases))
+    return refused + manifest_controls(manifest)
+
+
+def hub_boot_controls(topology: Topology, boot: HubBoot, host: PcieHost, budget: Budget, version: str) -> int:
+    reads = {read.label: read for read in monitor_reads(host)}
+    transcript, trace, captures = boot.transcript, boot.trace, boot.captures
+    route = host.irq(DECLARED_SLOT, 1, refuse)
+    nodes = topology.nodes
+    hub = topology.hubs[0]
+    child = next(node for node in nodes if node.parent is not None)
+    child_index = nodes.index(child)
+    leaf = next(node for node in nodes if not node.hub)
+    leaf_index = nodes.index(leaf)
+    other_leaf = next(node for node in nodes if not node.hub and node.model is not leaf.model)
+    root = nodes[0]
+    root_port_index = 4 * (root.xhci_port - 1)
+    empty_port = next(port for port in range(1, PORTS + 1) if port not in {node.xhci_port for node in topology.roots})
+    empty_index = 4 * (empty_port - 1)
+    devices = list(TREE_DEVICE.finditer(transcript))
+    slot_of = {node.path: int(line.group("slot")) for node, line in zip(nodes, devices, strict=True)}
+    empty_hub_port = next(port for port in range(1, HUB_PORTS + 1) if port not in topology.children(hub))
+    connected_hub_port = min(topology.children(hub))
+
+    def text(mutated: str) -> HubBoot:
+        if mutated == transcript:
+            fail("a transcript control did not change the transcript")
+        return HubBoot(mutated, trace, captures)
+
+    def word(label: str, index: int, change: Callable[[int], int]) -> HubBoot:
+        return text(set_word(transcript, reads[label], index, change(get_word(transcript, reads[label], index))))
+
+    def traced(pattern: str, replacement: str, count: int = 1) -> HubBoot:
+        return HubBoot(transcript, trace_edit(trace, pattern, replacement, count), captures)
+
+    def captured(path: str, record: int, change: Callable[[bytearray, int], None]) -> HubBoot:
+        mutated = capture_edit(captures[path], record, change)
+        if mutated == captures[path]:
+            fail("a capture control did not change the capture")
+        return HubBoot(transcript, trace, {**captures, path: mutated})
+
+    def recaptured(path: str, blob: bytes) -> HubBoot:
+        if blob == captures[path]:
+            fail("a capture control did not change the capture")
+        return HubBoot(transcript, trace, {**captures, path: blob})
+
+    def device(index: int, group: str, value: str) -> HubBoot:
+        return text(edit(transcript, TREE_DEVICE, lambda m: replace_group(m, group, value), index))
+
+    def plus(value: str, step: int) -> str:
+        return str(int(value) + step)
+
+    def setup_byte(index: int, value: int) -> Callable[[bytearray, int], None]:
+        return lambda data, header: data.__setitem__(header + 40 + index, value)
+
+    def data_byte(index: int, value: int) -> Callable[[bytearray, int], None]:
+        return lambda data, header: data.__setitem__(header + USBMON.size + index, value)
+
+    def earlier(microseconds: int) -> Callable[[bytearray, int], None]:
+        def change(data: bytearray, header: int) -> None:
+            seconds, micro = struct.unpack_from("<II", data, header - PCAP_RECORD.size)
+            moment = seconds * 1_000_000 + micro - microseconds
+            struct.pack_into("<II", data, header - PCAP_RECORD.size, moment // 1_000_000, moment % 1_000_000)
+
+        return change
+
+    def record_index(path: str, setup: bytes) -> int:
+        for index, record in enumerate(parse_capture(captures[path])):
+            if record.kind == "S" and record.setup == setup:
+                return index
+        fail(f"control needs request {setup.hex()} in {path}")
+
+    def drop_pair(path: str, record: int) -> HubBoot:
+        blob = captures[path]
+        return recaptured(path, blob[: record_offset(blob, record)] + blob[record_offset(blob, record + 2) :])
+
+    def swap_paths(first: str, second: str) -> HubBoot:
+        swapped = trace.replace(f"port {first}\n", "port @\n").replace(f"port {second}\n", f"port {first}\n").replace("port @\n", f"port {second}\n")
+        if swapped == trace:
+            fail("control needs both paths in the trace")
+        return HubBoot(transcript, swapped, captures)
+
+    hub_slot, leaf_slot = slot_of[hub.path], slot_of[leaf.path]
+    first_child = topology.children(hub)[connected_hub_port]
+    reset_status = record_index(hub.path, set_port_feature(PORT_RESET, connected_hub_port)) + 3
+    clear = record_index(hub.path, clear_port_feature(C_PORT_CONNECTION, connected_hub_port))
+    descriptor_line = list(TREE_DESCRIPTOR.finditer(transcript))[leaf_index]
+    configuration_line = list(TREE_CONFIGURATION.finditer(transcript))[leaf_index]
+    if len(parse_capture(captures[hub.path])) <= clear + 2:
+        fail("control needs a hub request after its first connected port")
+    cases: tuple[tuple[str, HubBoot], ...] = (
+        ("binding without bus mastering", text(edit(transcript, BIND, lambda m: replace_group(m, "command", "0002")))),
+        ("binding with another BAR size", text(edit(transcript, BIND, lambda m: replace_group(m, "size", f"{BAR_BYTES * 2:x}")))),
+        ("binding off the window base", text(edit(transcript, BIND, lambda m: replace_group(m, "address", f"{host.mem32_base + 0x1000:x}")))),
+        ("binding names another interrupt", text(edit(transcript, BIND, lambda m: replace_group(m, "irq", plus(m.group("irq"), 1))))),
+        ("driver runs at another epoch", text(edit(transcript, RUNNING, lambda m: replace_group(m, "epoch", "2")))),
+        ("driver also prints a root port line", text(insert_before(transcript, TREE, f"[{DRIVER}] port={root.xhci_port} connected speed=1"))),
+        ("a device is missing", text(edit(transcript, TREE_DEVICE, lambda _m: "", len(nodes) - 1))),
+        ("a device is reported twice", text(insert_before(transcript, TREE, devices[-1].group(0)))),
+        ("a device is reported before the run", text(move_line_before(transcript, TREE_DEVICE, RUNNING))),
+        ("tree line missing", text(edit(transcript, TREE, lambda _m: ""))),
+        ("two devices share a slot", device(1, "slot", devices[0].group("slot"))),
+        ("a device in slot 0", device(0, "slot", "0")),
+        ("two devices share an address", device(1, "address", devices[0].group("address"))),
+        ("a device at address 0", device(0, "address", "0")),
+        ("device below the USB3 twin port", device(0, "root", str(root.ports[0]))),
+        ("device names another route", device(child_index, "route", f"{child.route ^ 0x1:06x}")),
+        ("device at high speed", device(leaf_index, "speed", "3")),
+        ("root device names a hub", device(0, "parent", "1")),
+        ("child names another hub slot", device(child_index, "parent", plus(devices[child_index].group("parent"), 1))),
+        ("child names another hub port", device(child_index, "port", plus(devices[child_index].group("port"), 1))),
+        ("descriptor line missing", text(edit(transcript, TREE_DESCRIPTOR, lambda _m: "", leaf_index))),
+        ("descriptor names another slot", text(edit(transcript, TREE_DESCRIPTOR, lambda m: replace_group(m, "slot", plus(m.group("slot"), 1)), leaf_index))),
+        ("descriptor of another model", text(edit(transcript, TREE_DESCRIPTOR, lambda m: replace_group(m, "bytes", other_leaf.model.descriptor.hex()), leaf_index))),
+        ("configuration line missing", text(edit(transcript, TREE_CONFIGURATION, lambda _m: "", leaf_index))),
+        ("configuration names another slot", text(edit(transcript, TREE_CONFIGURATION, lambda m: replace_group(m, "slot", plus(m.group("slot"), 1)), leaf_index))),
+        ("configuration of another model", text(edit(transcript, TREE_CONFIGURATION, lambda m: replace_group(m, "bytes", other_leaf.model.configuration.hex()), leaf_index))),
+        (
+            "configuration before the descriptor",
+            text(
+                transcript[: descriptor_line.start()]
+                + configuration_line.group(0)
+                + transcript[descriptor_line.end() : configuration_line.start()]
+                + descriptor_line.group(0)
+                + transcript[configuration_line.end() :]
+            ),
+        ),
+        ("hub line missing", text(edit(transcript, TREE_HUB, lambda _m: ""))),
+        ("hub line on a device that is not a hub", text(edit(transcript, TREE_CONFIGURATION, lambda m: m.group(0) + f"\n[{DRIVER}] hub slot={leaf_slot} ports={HUB_PORTS}", leaf_index))),
+        ("hub of four ports", text(edit(transcript, TREE_HUB, lambda m: replace_group(m, "ports", "4")))),
+        ("hub line before its configuration", text(move_line_before(transcript, TREE_HUB, TREE_CONFIGURATION))),
+        ("tree names another device count", text(edit(transcript, TREE, lambda m: replace_group(m, "devices", plus(m.group("devices"), 1))))),
+        ("tree names another hub count", text(edit(transcript, TREE, lambda m: replace_group(m, "hubs", plus(m.group("hubs"), -1))))),
+        ("driver never halted", text(edit(transcript, HALTED, lambda _m: ""))),
+        ("driver received no interrupt", text(edit(transcript, HALTED, lambda m: replace_group(m, "interrupts", "0")))),
+        ("completion reported after the reclaim", text(move_line_before(transcript, COMPLETE, HEALTHY))),
+        ("driver faulted", text(insert_before(transcript, RECLAIM, "SLIME_GRAPH component fault task=9 kind=VmFault address=Some(0)"))),
+        ("explicit driver failure", text(insert_before(transcript, HEALTHY, f"[{DRIVER}] fail: injected control"))),
+        ("driver held no interrupt", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "pre_irq_sources", 0)))),
+        ("driver held the fixed DMA pages alone", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "pre_dma_pages", FIXED_DMA_PAGES)))),
+        ("DMA held past the budget", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "pre_dma_pages", budget.dma_pages + 1)))),
+        ("driver held one DMA mapping", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "pre_dma_mappings", 1)))),
+        ("exit reclaim left DMA pages", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "post_dma_pages", 1)))),
+        ("exit reclaim left the interrupt", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "post_irq_sources", 1)))),
+        ("exit reclaim missing", text(edit(transcript, RECLAIM, lambda _m: ""))),
+        ("driver held no BAR", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "pre_mmio_bytes", 0)))),
+        ("exit reclaim left the BAR bytes", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "post_mmio_bytes", BAR_BYTES)))),
+        ("exit reclaim left the BAR mapping", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "post_mmio_mappings", 1)))),
+        ("exit reclaim left a DMA mapping", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "post_dma_mappings", 1)))),
+        ("exit reclaim left a request", text(edit(transcript, RECLAIM, lambda m: set_field(m.group(0), "post_requests", 1)))),
+        ("driver completion missing", text(edit(transcript, COMPLETE, lambda _m: ""))),
+        ("controller running line missing", text(edit(transcript, RUNNING, lambda _m: ""))),
+        ("root binding missing", text(edit(transcript, BIND, lambda _m: ""))),
+        ("completion between the tree and the halt", text(insert_before(transcript, HALTED, f"[{DRIVER}] xhci descriptor plane complete"))),
+        ("a second tree line before the run", text(insert_before(transcript, RUNNING, f"[{DRIVER}] tree devices=1 hubs=0"))),
+        ("a halt line right after the run starts", text(insert_before(transcript, TREE_DEVICE, f"[{DRIVER}] controller halted interrupts=0"))),
+        ("a hub line after the tree line", text(insert_before(transcript, HALTED, f"[{DRIVER}] hub slot=99 ports=8"))),
+        ("a descriptor line before the first device", text(insert_before(transcript, TREE_DEVICE, f"[{DRIVER}] descriptor slot=99 bytes={bytes(18).hex()}"))),
+        ("a configuration line after the tree line", text(insert_before(transcript, HALTED, f"[{DRIVER}] configuration slot=99 bytes=00"))),
+        ("QEMU holds another function at the slot", word("declared id", 0, lambda _value: 0x00051B36)),
+        ("function decodes memory only", word("declared command", 0, lambda value: value & ~0x4)),
+        ("declared function interrupts on INTB", word("declared interrupt", 0, lambda value: (value & ~0xFF00) | 0x0200)),
+        ("controller register layout differs", word("capability", 6, lambda value: value + 0x1000)),
+        ("driver reports another port count", text(edit(transcript, RUNNING, lambda m: replace_group(m, "ports", plus(m.group("ports"), -1))))),
+        ("driver enabled fewer slots than devices", text(edit(transcript, RUNNING, lambda m: replace_group(m, "slots", str(len(nodes) - 1))))),
+        ("CONFIG holds another slot count", word("operational", 14, lambda value: value - 1)),
+        ("controller still running", word("operational", 1, lambda value: value & ~0x1)),
+        ("controller interrupts disabled", word("operational", 0, lambda value: value & ~0x4)),
+        ("host system error", word("operational", 1, lambda value: value | 0x4)),
+        ("DCBAAP never programmed", text(set_word(set_word(transcript, reads["operational"], 12, 0), reads["operational"], 13, 0))),
+        ("root port not enabled", word("ports", root_port_index, lambda value: value & ~0x2)),
+        ("root port at another speed", word("ports", root_port_index, lambda value: value ^ (0x2 << 10))),
+        ("empty root port reports a device", word("ports", empty_index, lambda value: value | 0x1)),
+        ("interrupter disabled", word("interrupter", 0, lambda value: value & ~0x2)),
+        ("interrupt left pending", word("interrupter", 0, lambda value: value | 0x1)),
+        ("two event ring segments", word("interrupter", 2, lambda _value: 2)),
+        ("event handler left busy", word("interrupter", 6, lambda value: value | 0x8)),
+        ("event ring never consumed", text(set_word(set_word(transcript, reads["interrupter"], 6, 0), reads["interrupter"], 7, 0))),
+        ("guest output repeats a monitor command", text(spoof_reply(transcript, reads["declared command"]))),
+        ("driver never reset the controller", HubBoot(transcript, drop_event(trace, "usb_xhci_reset", 1), captures)),
+        ("controller never ran", traced(r"^usb_xhci_run.*\n", "")),
+        ("controller never stopped", traced(r"^usb_xhci_stop.*\n", "")),
+        ("another root port reset", traced(rf"^(usb_xhci_port_reset port ){root.xhci_port}\b", rf"\g<1>{root.ports[0]}")),
+        ("Enable Slot missing", HubBoot(transcript, drop_event(trace, "usb_xhci_slot_enable", child_index), captures)),
+        ("Address Device names another path", swap_paths(child.path, other_leaf.path) if child.path != other_leaf.path else swap_paths(child.path, leaf.path)),
+        ("Configure Endpoint on a device that is not a hub", traced(rf"^(usb_xhci_slot_address slotid {leaf_slot}, .*)$", rf"\1\nusb_xhci_slot_configure slotid {leaf_slot}")),
+        ("Configure Endpoint missing on a hub", traced(rf"^usb_xhci_slot_configure slotid {hub_slot}\n", "")),
+        ("hub configured after its first device", traced(rf"^(usb_xhci_slot_configure slotid {hub_slot})\n((?:.*\n)*?)(usb_xhci_slot_address slotid {slot_of[first_child.path]}, .*)$", r"\2\3\n\1")),
+        ("another endpoint enabled", traced(rf"^(usb_xhci_ep_enable slotid {leaf_slot}, epid )1$", r"\g<1>3")),
+        ("doorbell for another endpoint", traced(r"^(usb_xhci_ep_kick slotid \d+, epid )1", r"\g<1>2")),
+        ("doorbell for an unknown slot", traced(r"^(usb_xhci_ep_kick slotid )\d+", rf"\g<1>{len(nodes) + 7}")),
+        ("a transfer failed", traced(r"^(usb_xhci_xfer_success .*)$", r"\1\nusb_xhci_xfer_error 0x1: ret -3")),
+        ("a transfer the devices never saw", traced(r"^(usb_xhci_stop)", r"usb_xhci_xfer_success 0x1: len 0\n\1")),
+        ("one more endpoint enabled after the last device", traced(r"^(usb_xhci_stop)", rf"usb_xhci_ep_enable slotid {leaf_slot}, epid {CONTROL_EPID}\n\1")),
+        ("completion before the halt", text(move_line_before(transcript, COMPLETE, HALTED))),
+        ("controller running before the binding", text(move_line_before(transcript, RUNNING, BIND))),
+        ("controller stopped twice", traced(r"^(usb_xhci_stop.*)$", r"\1\n\1")),
+        ("doorbell after the stop", traced(r"^(usb_xhci_stop.*)$", rf"\1\nusb_xhci_ep_kick slotid {leaf_slot}, epid {CONTROL_EPID}, streamid 0")),
+        ("transfer after the stop", HubBoot(transcript, move_event(trace, "usb_xhci_xfer_success", "usb_xhci_stop", after=True), captures)),
+        ("trace holds a foreign line", traced(r"^(usb_xhci_run.*)$", r"\1\nusb_xhci_port_link port 6, pls 0")),
+        ("line never raised", traced(rf"^gic_set_irq irq {route} level 1 .*\n", "", 0)),
+        ("CPU never acknowledged the line", traced(rf"^gic_acknowledge_irq v?cpu \d+ acknowledged irq {route}\n", "", 0)),
+        ("line never lowered", traced(rf"^gic_set_irq irq {route} level 0 .*\n", "", 0)),
+        ("interrupt arrives on another line", traced(rf"^(gic_\w+ .*irq ){route}\b", rf"\g<1>{route + 1}", 0)),
+        ("a device left no capture", HubBoot(transcript, trace, {path: blob for path, blob in captures.items() if path != leaf.path})),
+        ("a capture of an absent device", HubBoot(transcript, trace, {**captures, f"{empty_port - USB3_PORTS}": captures[leaf.path]})),
+        ("device saw a second descriptor read", recaptured(leaf.path, captures[leaf.path] + captures[leaf.path][24 : record_offset(captures[leaf.path], 2)])),
+        ("device saw no configuration read", recaptured(leaf.path, captures[leaf.path][: record_offset(captures[leaf.path], 4)])),
+        ("request at another address", captured(leaf.path, 0, lambda data, header: data.__setitem__(header + 11, 0))),
+        ("device returned other descriptor bytes", captured(leaf.path, 1, lambda data, header: data.__setitem__(header + USBMON.size + 17, data[header + USBMON.size + 17] ^ 0x01))),
+        ("configuration header read for 18 bytes", captured(leaf.path, 2, setup_byte(6, 18))),
+        ("SET_CONFIGURATION on a device that is not a hub", recaptured(leaf.path, captures[leaf.path] + captures[hub.path][record_offset(captures[hub.path], 8) : record_offset(captures[hub.path], 10)])),
+        ("hub states four ports", captured(hub.path, 7, data_byte(2, 4))),
+        ("hub configuration 2 selected", captured(hub.path, 8, setup_byte(2, 2))),
+        ("a port never powered", drop_pair(hub.path, 10 + 2 * (empty_hub_port - 1))),
+        ("ports powered in another order", captured(hub.path, 10, setup_byte(4, 2))),
+        ("an empty port reports a device", captured(hub.path, record_index(hub.path, get_port_status(empty_hub_port)) + 1, data_byte(0, 0x01))),
+        ("a connected port reports no device", captured(hub.path, record_index(hub.path, get_port_status(connected_hub_port)) + 1, data_byte(0, 0x00))),
+        ("a port not enabled after reset", captured(hub.path, reset_status, data_byte(0, 0x01))),
+        ("the reset change never cleared", captured(hub.path, record_index(hub.path, clear_port_feature(C_PORT_RESET, connected_hub_port)), setup_byte(2, C_PORT_CONNECTION))),
+        ("an empty port reset", captured(hub.path, record_index(hub.path, set_port_feature(PORT_RESET, connected_hub_port)), setup_byte(4, empty_hub_port))),
+        ("a device addressed before its hub port was cleared", captured(first_child.path, 0, earlier(10_000_000))),
+        ("the hub's next port read before the subtree finished", captured(hub.path, clear + 2, earlier(10_000_000))),
+    )
+    mutations = [(label, lambda mutated=mutated: judge_hub_boot(topology, mutated, host, budget, version)) for label, mutated in cases]
+    rotated = replace(host, interrupt_map=tuple((device_, pin, (spi - 3 + 1) % 4 + 3) for device_, pin, spi in host.interrupt_map))
+    mutations.append(("judge model with another INTx route", lambda: judge_hub_boot(topology, boot, rotated, budget, version)))
+    return run_controls(tuple(mutations))
+
+
 # --------------------------------------------------------------------------- driver
 
 
-def read_manifest() -> dict:
-    if not MANIFEST.is_file():
-        fail(f"{MANIFEST.relative_to(ROOT)} does not exist; the {XHCI_CLOSURE} composition has not landed")
+def read_manifest(manifest: Path = MANIFEST, closure: str = XHCI_CLOSURE) -> dict:
+    if not manifest.is_file():
+        fail(f"{manifest.relative_to(ROOT)} does not exist; the {closure} composition has not landed")
     environment = dict(os.environ)
     environment["ZUTAI_STDLIB_ROOT"] = str(STDLIB)
     decoded = subprocess.run(
-        [str(binary()), "json", str(MANIFEST)],
+        [str(binary()), "json", str(manifest)],
         cwd=ROOT,
         env=environment,
         check=False,
@@ -1208,16 +2006,16 @@ def read_manifest() -> dict:
         stderr=subprocess.PIPE,
     )
     if decoded.returncode:
-        fail(f"cannot decode {MANIFEST.relative_to(ROOT)}: {decoded.stderr.strip()}")
+        fail(f"cannot decode {manifest.relative_to(ROOT)}: {decoded.stderr.strip()}")
     try:
         return json.loads(decoded.stdout)
     except json.JSONDecodeError as error:
-        fail(f"cannot parse decoded {MANIFEST.relative_to(ROOT)}: {error}")
+        fail(f"cannot parse decoded {manifest.relative_to(ROOT)}: {error}")
 
 
-def build_image() -> Path:
+def build_image(closure: str = XHCI_CLOSURE) -> Path:
     try:
-        built = build_closure_image(XHCI_CLOSURE)
+        built = build_closure_image(closure)
     except ClosureImageError as error:
         fail(str(error))
     if sha256_file(built.image, fail) != built.digest():
@@ -1260,12 +2058,55 @@ def boot(image: Path, arm: Arm, reads: tuple[MonitorRead, ...], version: str) ->
         return Boot(transcript, trace_path.read_text(), capture_path.read_bytes())
 
 
+def main_hub(arguments: argparse.Namespace) -> None:
+    profile = load_qemu_profile(fail, PINS)
+    version = str(profile["qemu_version"])
+    if arguments.replay is not None:
+        try:
+            files = exam_replay.load(arguments.replay, HUB_TARGET)
+        except exam_replay.ReplayError as error:
+            fail(str(error))
+        manifest, dts, boots = hub_inputs(files)
+        cases, refused = judge_hub(manifest, parse_pcie_host(dts, fail), version, boots)
+        print(f"seL4 xHCI hub check (replayed {arguments.replay}): cases={cases} controls-refused={refused}")
+        return
+    dts = dump_device_tree(profile, fail)
+    host = parse_pcie_host(dts, fail)
+    manifest = read_manifest(HUB_MANIFEST, HUB_CLOSURE)
+    image = build_image(HUB_CLOSURE)
+    reads = monitor_reads(host)
+    boots = [(topology, hub_boot(image, topology, reads, version)) for topology in TOPOLOGIES]
+    if arguments.save is not None:
+        try:
+            exam_replay.save(arguments.save, HUB_TARGET, hub_files(manifest, dts, boots))
+        except exam_replay.ReplayError as error:
+            fail(str(error))
+    cases, refused = judge_hub(manifest, host, version, boots)
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused)
+    print(
+        f"seL4 xHCI hub check: the driver addressed {len(WIDE.nodes)} and {len(NARROW.nodes)} devices behind full-speed hubs, "
+        "each at the port path QEMU traced, and read every device's descriptors, under interrupts and with DMA; "
+        f"cases={cases} controls-refused={refused}"
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Boot and check the seL4 xHCI descriptor and boot keyboard plane")
-    parser.parse_args()
+    parser.add_argument("--hub", action="store_true", help="judge the driver's enumeration of devices behind hubs")
+    parser.add_argument("--save", type=Path, help="with --hub: save every input the judge reads into this new directory")
+    parser.add_argument("--replay", type=Path, help="with --hub: judge a saved bundle; builds and boots nothing")
+    arguments = parser.parse_args()
     if Path.cwd().resolve() != ROOT:
         fail(f"run from repository root: {ROOT}")
+    if (arguments.save or arguments.replay) and not arguments.hub:
+        fail("--save and --replay apply to --hub alone")
+    if arguments.save and arguments.replay:
+        fail("--save and --replay exclude each other")
+    if arguments.hub:
+        main_hub(arguments)
+        return
     profile = load_qemu_profile(fail, PINS)
+
     version = str(profile["qemu_version"])
     host = parse_pcie_host(dump_device_tree(profile, fail), fail)
     manifest = read_manifest()

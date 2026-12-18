@@ -1,0 +1,151 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a28347-959e-710f-8e25-e66b1f6fee9d" "usb-hub-enumeration" "planes-mechanism"
+  "The xHCI driver addresses 58 USB devices behind full-speed hubs on qemu-arm-virt"
+  "The xHCI driver addresses the device on one root port and fails when a second root port reports a device. It sends no hub request, so no device behind a hub is reachable. H3 of the Framework plan needs root-hub and bounded hub enumeration.")
+  with {
+    intent = #planned;
+    depends = { "01a258b1-8303-7f74-a517-573282848e42"; };
+    owns = {
+      "components/services/xhci-driver/**";
+      "contracts/system-spec/v1/systems/sel4-usb-hub.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-usb-hub.zti";
+      "contracts/system-image-closure/v3/closures/sel4-usb-hub.zti";
+      "contracts/composition-inventory/v1/inventory.zti";
+    };
+    nonGoals = {
+      h.nonGoal "SET_CONFIGURATION, an endpoint, a boot keyboard or a block service for a device behind a hub. The driver reads such a device's descriptors and configures nothing." (h.fromHuman "只讀 descriptor (Recommended)" "Claude Code session 3b1394e6-2191-4c4e-bb0f-d7e5bd8a2e13, 2026-12-17, choosing to read each device's descriptors over also running the keyboard and storage paths behind a hub");
+      h.nonGoal "A change to the sel4-usb-xhci and sel4-usb-storage compositions and their promises." (h.fromHuman "新的 sel4-usb-hub (Recommended)" "Claude Code session 3b1394e6-2191-4c4e-bb0f-d7e5bd8a2e13, 2026-12-17, choosing a new composition over a larger DMA budget for sel4-usb-xhci");
+      h.nonGoal "High-speed and SuperSpeed hubs. QEMU 11.0.1's usb-hub is a full-speed hub of eight ports, so every device behind it runs at full speed. The driver writes the transaction translator fields of a device behind a high-speed hub, and no exam observes them." h.agentDefault;
+      h.nonGoal "An observation of the slot context that Configure Endpoint carries for a hub: its Hub flag and its port count. QEMU's trace records the command and its slot, not the context." h.agentDefault;
+      h.nonGoal "The hub's status change endpoint, hotplug, disconnect, and a port reset that does not finish at once. The driver reads a port's status after a reset, and QEMU finishes the reset before the first read." h.agentDefault;
+      h.nonGoal "Reading bMaxPacketSize0 before the full device descriptor. The driver addresses a full-speed device with an 8-byte endpoint 0 packet, which every attached QEMU model declares." h.agentDefault;
+      h.nonGoal "Disable Slot. Every addressed device keeps its slot until the driver halts the controller." h.agentDefault;
+      h.nonGoal "Command and transfer timeouts, a controller restart, MSI and MSI-X, and hubs on x86 q35, riscv-virt or the Framework." h.agentDefault;
+      h.nonGoal "The update of docs/architecture/io-substrate.md and docs/reference/just-targets.md. The devloop judge gives docs/ the process class, so a documentation PR after the implementation carries them." h.agentDefault;
+    };
+    invariants = {
+      h.invariant "usb-semantics-stay-in-userspace"
+        "The root parses no xHCI register, ring, context, USB descriptor or hub request. Every such structure lives in the driver."
+        h.agentDefault;
+      h.invariant "driver-holds-only-its-own-bus-addresses"
+        "The driver writes into the controller only device addresses its own DMA mappings returned."
+        h.agentDefault;
+      h.invariant "one-device-keeps-its-path"
+        "With a device on one root port alone and no hub, the driver keeps the descriptor, boot keyboard, mass storage and block paths of the landed USB items."
+        h.agentDefault;
+    };
+    requirements = {
+      h.req "only-the-driver-holds-hardware"
+        "The derived sel4-usb-hub manifest runs init and xhci-driver and no other instance. All four hardware grants and the one I/O budget belong to the driver. The budget declares function 00:03.0, 1b36:000d, and one 16 KiB BAR in one mapping. It also declares one interrupt, more than four DMA pages and at least two DMA mappings."
+        { "usb_hub_enumeration_check"; };
+      h.req "root-binds-the-function"
+        "Before the driver runs, the root binds function 00:03.0 with memory decoding and bus mastering only, BAR 0 at the window base, and the device tree's IRQ. The driver runs at epoch 1."
+        { "usb_hub_enumeration_check"; };
+      h.req "every-device-is-addressed"
+        "In each of two boots, QEMU's trace records one Enable Slot and one Address Device per attached device, at that device's port path, and no other. The wide boot attaches 8 hubs and 50 other devices in three hub tiers."
+        { "usb_hub_enumeration_check"; };
+      h.req "depth-first-order"
+        "The driver resets each connected root port, in port order, just before it enables the slot of that port's device. Behind a hub it takes the ports in port order. It finishes the devices behind one port before it reads the next port."
+        { "usb_hub_enumeration_check"; };
+      h.req "reports-each-device"
+        "For each device, in addressing order, the driver reports its slot, root port, route string, full speed, address, hub slot and hub port. Each equals QEMU's trace, the device's capture or the topology. The driver prints no line that this item does not name."
+        { "usb_hub_enumeration_check"; };
+      h.req "descriptors-match"
+        "For each device, the driver reports its 18-byte device descriptor, then its configuration. Each equals the device's capture and the pinned QEMU model."
+        { "usb_hub_enumeration_check"; };
+      h.req "other-devices-configure-nothing"
+        "Each device first sees three requests: its device descriptor, its configuration header and its configuration. A hub sees its hub requests after them. A device that is not a hub sees no other request, and the controller runs no Configure Endpoint for its slot."
+        { "usb_hub_enumeration_check"; };
+      h.req "hubs-are-configured"
+        "Each hub sees, in this order, a read of the first 7 bytes of its hub descriptor, SET_CONFIGURATION(1), and PORT_POWER on ports 1 to 8 in port order. Then it sees one status read per port. The controller runs Configure Endpoint for the hub's slot next after the hub's endpoint 0, before any other port reset or slot command. After the hub's configuration, the driver reports the hub's slot and its 8 ports."
+        { "usb_hub_enumeration_check"; };
+      h.req "connected-ports-are-reset"
+        "On each hub port that holds a device, and on no other, the driver sets PORT_RESET, reads the enabled status, then clears C_PORT_RESET and then C_PORT_CONNECTION. It does so before that device sees a request."
+        { "usb_hub_enumeration_check"; };
+      h.req "tree-is-counted"
+        "After the last device, the driver reports the number of devices and hubs it addressed. Both equal the boot's topology."
+        { "usb_hub_enumeration_check"; };
+      h.req "events-arrive-by-interrupt"
+        "While the controller runs, QEMU's GIC trace shows the function's INTA line raised, taken by the CPU, then lowered. The driver reports at least one interrupt."
+        { "usb_hub_enumeration_check"; };
+      h.req "halts-and-is-reclaimed"
+        "QEMU's trace records two controller resets, the machine's and the driver's, then one run and one stop. It records no failed transfer, and its transfer count equals the captures. The driver reports the controller halted, then its completion. The root's reclaim shows the driver held its BAR, its interrupt, more than four DMA pages and two DMA mappings, and leaves no charge. No component faults."
+        { "usb_hub_enumeration_check"; };
+      h.req "registers-after-halt"
+        "After the guest finishes, QEMU's registers show qemu-xhci at the declared slot, with memory decoding and bus mastering only, interrupt pin INTA, and the pinned register layout. They show the controller halted with interrupts enabled, no host or controller error, a set DCBAAP, and the driver's slot count in CONFIG. The driver reports the port count that HCSPARAMS1 holds. Each used root port is enabled at full speed in U0. Each empty port reports neither connected nor enabled. The interrupter is enabled with none pending and has one event ring segment. Its dequeue pointer is nonzero, with the handler-busy bit clear."
+        { "usb_hub_enumeration_check"; };
+      h.req "controls-are-refused"
+        "usb_hub_enumeration_check refuses 262 inputs: 14 corrupted manifests and, in each of the two boots, 124 corrupted serial transcripts, traces, device captures and judge models. It judges 2545 cases."
+        { "usb_hub_enumeration_check"; };
+      h.req "descriptor-exam-unchanged"
+        "usb_hid_keyboard_check passes with 331 cases and 336 refused controls on the sel4-usb-xhci composition."
+        { "usb_hid_keyboard_check"; };
+      h.req "mass-storage-exam-unchanged"
+        "usb_mass_storage_check passes with 248 cases and 302 refused controls on the sel4-usb-xhci composition."
+        { "usb_mass_storage_check"; };
+      h.req "block-exam-unchanged"
+        "usb_storage_block_check passes on the sel4-usb-storage composition."
+        { "usb_storage_block_check"; };
+    };
+    acceptance = {
+      h.observedWhere "usb_hub_enumeration_check" {
+        h.count "casesObserved" 2545;
+        h.count "negativeControlsRefused" 262;
+      };
+      h.observedWhere "usb_hid_keyboard_check" {
+        h.count "casesObserved" 331;
+        h.count "negativeControlsRefused" 336;
+      };
+      h.observedWhere "usb_mass_storage_check" {
+        h.count "casesObserved" 248;
+        h.count "negativeControlsRefused" 302;
+      };
+      h.observed "usb_storage_block_check";
+    };
+    decisions = {
+      h.decided "fifty-devices"
+        "The wide boot attaches 50 devices that are not hubs, behind 8 hubs. With the controller's 64 slots, 58 slots stay addressed at once."
+        "the count answers whether the driver can hold dozens of devices, and it stays under the slot count qemu-xhci reported in a measured boot"
+        (h.fromHuman "50 個裝置加 8 個 hub (Recommended)" "Claude Code session 3b1394e6-2191-4c4e-bb0f-d7e5bd8a2e13, 2026-12-17, choosing 50 devices behind 8 hubs over 50 slots in all and over 64 slots")
+        { "every-device-is-addressed"; "tree-is-counted"; };
+      h.decided "two-topologies"
+        "The wide boot puts hub 1 on bus port 1, six hubs on its ports 1 to 6, a third-tier hub on port 8 of hub 1.6, and one device on bus port 3. The narrow boot puts one device on bus port 2 and two hub tiers on bus port 4."
+        "a driver that prints a constant tree fails one boot, and the narrow boot starts with a device that is not a hub"
+        h.agentDefault
+        { "every-device-is-addressed"; "depth-first-order"; "reports-each-device"; };
+      h.decided "descriptors-only-behind-hubs"
+        "The driver reads each device's device descriptor and configuration. It configures a hub, because no device behind the hub is reachable otherwise, and it configures no other device."
+        "the item proves enumeration, and a configured function behind a hub is a later item"
+        (h.fromHuman "只讀 descriptor (Recommended)" "Claude Code session 3b1394e6-2191-4c4e-bb0f-d7e5bd8a2e13, 2026-12-17, choosing to read each device's descriptors over also running the keyboard and storage paths behind a hub")
+        { "other-devices-configure-nothing"; "hubs-are-configured"; };
+      h.decided "new-composition"
+        "A new composition, sel4-usb-hub, runs init and the driver with a DMA budget for the slot region. sel4-usb-xhci and sel4-usb-storage stay unchanged."
+        "the descriptor, keyboard, mass storage and block exams keep their composition, so their counts do not move"
+        (h.fromHuman "新的 sel4-usb-hub (Recommended)" "Claude Code session 3b1394e6-2191-4c4e-bb0f-d7e5bd8a2e13, 2026-12-17, choosing a new composition over a larger DMA budget for sel4-usb-xhci")
+        { "only-the-driver-holds-hardware"; "descriptor-exam-unchanged"; "mass-storage-exam-unchanged"; "block-exam-unchanged"; };
+      h.decided "slot-region"
+        "The first device addressed takes the fixed output context and endpoint 0 ring. When the driver addresses a second device, it maps one slot region from its DMA account, sized for the controller's slot count."
+        "a device alone on a root port maps nothing new, so the single-device compositions keep one DMA mapping"
+        h.agentDefault
+        { "halts-and-is-reclaimed"; "descriptor-exam-unchanged"; };
+      h.decided "extend-the-descriptor-checker"
+        "scripts/check/check-usb-xhci-descriptor.py gains a hub arm behind --hub, bound by the new target usb_hub_enumeration_check. It saves and replays its inputs with --save and --replay, and each boot's captures travel as one tar file."
+        "the hub arm reuses the descriptor stage's trace, capture and register readers, and the replay contract bounds a bundle at 64 files"
+        h.agentDefault
+        { "controls-are-refused"; "descriptor-exam-unchanged"; };
+      h.decided "pins-from-a-measured-boot"
+        "The judge pins the device descriptors and configurations of QEMU 11.0.1's usb-hub, usb-mouse and usb-tablet at full speed, and the hub descriptor, from the captures of one measured boot."
+        "the captures are QEMU's own record of the bytes its models return"
+        h.agentDefault
+        { "descriptors-match"; "hubs-are-configured"; };
+      h.decided "exam-outside-the-plane-inventory"
+        "The checker names the closure through HUB_CLOSURE, not a top-level CLOSURE constant."
+        "a CLOSURE constant joins the devloop closure digest, as the xHCI exams found"
+        h.agentDefault
+        { "controls-are-refused"; };
+    };
+  };
+
+item
