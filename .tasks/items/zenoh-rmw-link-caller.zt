@@ -1,0 +1,106 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2843f-1d96-7390-8bf0-69b115402cc3" "zenoh-rmw-link-caller" "zenoh-transport"
+  "A client-role Profile 0 link calls a ROS service"
+  "A client-role session calls a ROS service (`zenoh-rmw-caller`) and a link serves one (`zenoh-rmw-service-link`), and no link makes a call. The reply payload lives only in the `ReplyDelivered` event, which `LinkOf::absorb` drops, so an owner of a link cannot read the answer to a call it made. A `Notice` variant for the reply would break the exhaustive matches on `Notice` in `zenoh_node.rs`, `zenoh-peer` and `lidar-publisher`, which a probe confirmed. The session already holds the reply's sequence number for the owner, so this item has it hold the payload too. A client-role link gains one method, `call_service`, which queues the call. The owner reads the reply from the session after a pump, through `reply_sequence()` and the new `reply_payload()`, as it reads a call it serves. The link raises no notice, and `Notice` gains no variant. The human chose this route: the link's calling direction first, then a composition that boots a router node, a serving component and a calling component.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_link.rs";
+      "components/lib/src/zenoh_link/**";
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_profile0/session.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A `Notice` variant for the reply. It would break the matches on `Notice` in `zenoh_node.rs`, `zenoh-peer` and `lidar-publisher`, which this item does not own, and the session already holds everything an owner needs." h.agentDefault;
+      h.nonGoal "A reply payload over 32 bytes. The session keeps 32 bytes of a reply, as it keeps 32 bytes of a call body, and refuses a longer reply as `over-bound`, so the payload an owner reads is whole or absent. The CDR of an `AddTwoInts` reply is 12 bytes." h.agentDefault;
+      h.nonGoal "More than one call in flight, a call that times out, an error reply and a cancelled call. The session holds one request at a time." h.agentDefault;
+      h.nonGoal "The graph link and the graph session. They read no query message." h.agentDefault;
+      h.nonGoal "A link with no client role. It refuses the call as `invalid-config`, as the session does." h.agentDefault;
+      h.nonGoal "A component, a composition, a system spec or a QEMU gate that calls a ROS service, and a live ROS run. This item judges the link on the host over a scripted byte stream and the captured bytes. A later item plans the composition." h.agentDefault;
+      h.nonGoal "A change to the decoder, the encoder or the wire form of a call or a reply. `zenoh-rmw-caller` landed them." h.agentDefault;
+    };
+    requirements = {
+      h.req "link-caller-queues-the-call"
+        "A client-role link queues, in order, the token of the node, the token of its service client, then the call, each at the next sequence number after the OPEN_SYN. The call is a REQUEST under the service key with the target `AllComplete`, the owner's body and an attachment built from the owner's sequence number, timestamp and GID. The bytes equal what the session writes for the same values, behind a stream length, and equal the call the stock server accepted in each of the three captured runs and in both feeding modes."
+        { "zenoh_rmw_link_caller_check"; };
+      h.req "link-caller-holds-the-reply"
+        "After the router's reply is fed and the link pumped, the session holds the reply's request id, sequence number and whole payload, and the call has finished. The three runs are id 1, id 1 and id 7, with sequence numbers 1, 1 and 41, so a link that reports a constant, or swaps the id for the sequence number, fails the third. The link has raised no notice: the owner drains the notices before the reply, which the transcript prints as the one notice the handshake raised, and counts none after it."
+        { "zenoh_rmw_link_caller_check"; };
+      h.req "link-caller-clears-between-calls"
+        "A second call in the same session clears the payload and the sequence number the first reply left, so the owner reads nothing between the second call and its reply, and then reads the second reply. No capture holds two calls in one session, so the second call and its reply are derived from the first run under id 7, sequence number 41 and a sum of 6, and the transcript names them so on a line of its own."
+        { "zenoh_rmw_link_caller_check"; };
+      h.req "link-caller-refuses-what-must-stay-refused"
+        "A link with no client role refuses the call as `invalid-config`. A client-role link refuses a call before the session is open as `not-open`, a second call while one is outstanding as `request-limit`, a call while the send slot holds a batch as `send-busy`, and a call beyond the peer's batch as `encode`. Each wrote no byte of its own to the stream, even after the stream was free to take one: after the busy refusal the stream took the one batch already waiting and no byte more. Once the cause is gone the call is queued again, and the transcript prints the bytes the retry wrote, built by the exam. A call refused before the session opened, and a call refused while the send slot was busy, are retried as the same call, at the sequence numbers 7 and 8. A call beyond the peer's batch cannot be retried as the same call, because a peer's batch is fixed at the handshake and the cause never goes, so it is retried with an empty body, which fits. In each case the retry shows the refusal left no call outstanding and changed nothing the retry writes."
+        { "zenoh_rmw_link_caller_check"; };
+      h.req "link-caller-refuses-a-reply-it-did-not-ask-for"
+        "A reply with no call outstanding, a reply that repeats another sequence number, and a reply whose payload is over the 32 bytes the session keeps are each refused by name, as `unexpected-message`, `unexpected-message` and `over-bound`. Each ends the link, and the owner is handed no payload and no sequence number: the transcript prints both as `none` after each refusal. A refusal of a received batch ends the link, and closing the session clears its query state, so these lines state the claim and do not show the journal reverting a refused frame. The three batches are fed bytes the exam builds, and the Rust test prints those bytes, so the judge compares the input and not only the label."
+        { "zenoh_rmw_link_caller_check"; };
+      h.req "defaults-unchanged"
+        "A session and a link built as before behave exactly as before. The links, the session, the queries and the stock exams, the client role, the client Put, the token, the entity, the nodes, the topics and the graph-client exams, the service exam, the caller exam and the service link exam are reproduced unchanged, and the link and service limits hold."
+        { "zenoh_links_check"; "zenoh_session_check"; "zenoh_queries_check"; "zenoh_stock_check"; "zenoh_rmw_client_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_token_check"; "zenoh_rmw_entity_check"; "zenoh_rmw_nodes_check"; "zenoh_rmw_topics_check"; "zenoh_rmw_graph_client_check"; "zenoh_rmw_service_check"; "zenoh_rmw_caller_check"; "zenoh_rmw_service_link_check"; "zenoh_link_limits_v3_check"; "zenoh_service_limits_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 158 corrupted records before it judges the real run: 142 mutated transcripts and 16 corrupted captures. No two of the 142 transcript mutations are the same record, which the control builder checks. The 16 capture corruptions come from the caller exam, which counts them and compares no two, and they differ today."
+        { "zenoh_rmw_link_caller_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_link_caller_check" {
+        h.count "casesObserved" 56;
+        h.count "negativeControlsRefused" 158;
+      };
+      h.observed "zenoh_links_check";
+      h.observed "zenoh_session_check";
+      h.observed "zenoh_queries_check";
+      h.observed "zenoh_stock_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_client_put_check";
+      h.observed "zenoh_rmw_token_check";
+      h.observed "zenoh_rmw_entity_check";
+      h.observed "zenoh_rmw_nodes_check";
+      h.observed "zenoh_rmw_topics_check";
+      h.observed "zenoh_rmw_graph_client_check";
+      h.observed "zenoh_rmw_service_check";
+      h.observed "zenoh_rmw_caller_check";
+      h.observed "zenoh_rmw_service_link_check";
+      h.observed "zenoh_link_limits_v3_check";
+      h.observed "zenoh_service_limits_check";
+    };
+    decisions = {
+      h.decided "the-session-holds-the-reply"
+        "The session keeps the payload of the last accepted ROS service reply, up to 32 bytes, and the link raises no notice for it. The owner reads it through `reply_payload()` after a pump."
+        "a `Notice` variant breaks the matches on `Notice` in three files outside this item's owns, `reply_sequence()` already works this way, and the server item took the same route with `peer_call` and `peer_attachment`. The alternative is a `Notice::ServiceReplied` that widens `owns` to those three files and `zenoh_node.rs`."
+        h.agentDefault
+        { "link-caller-holds-the-reply"; };
+      h.decided "the-reply-is-whole-or-absent"
+        "A reply payload over 32 bytes is refused as `over-bound`, and the session never keeps a cut payload."
+        "a getter that returned the first 32 bytes of a longer reply would hand the owner a wrong answer with no sign of it, and the call it answers has a 12-byte reply"
+        h.agentDefault
+        { "link-caller-refuses-a-reply-it-did-not-ask-for"; };
+      h.decided "the-link-calls-and-the-owner-numbers"
+        "The owner passes the request id, the sequence number, the timestamp, the GID and the body, and the link writes them and checks nothing about them."
+        "the session holds one request at a time and parses no message, so the owner is the one place that knows what a call is, as `zenoh-rmw-caller` decided"
+        h.agentDefault
+        { "link-caller-queues-the-call"; };
+      h.decided "the-route-is-the-humans"
+        "The link's calling direction comes first, then a composition of a router node, a serving component and a calling component."
+        "the human was asked how a booted service should be judged with no caller yet, and a client-role link opens only against a router, so a booted exchange needs a component that calls"
+        (h.fromHuman "Link caller first, then boot all three" "Claude Code board question \"How should a booted service be judged, with no caller yet?\", answered 2026-12-17, choosing the link's calling direction first over a host caller, over file facts only and over stopping")
+        { "link-caller-queues-the-call"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the host exam and this item land in a planning pull request, and the implementation pull request changes only the paths in owns"
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "link-caller-queues-the-call"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_rmw_link_caller_check"
+        "The calls and replies are the three runs of `zenoh_rmw_service_client_data`, whose caller was a host script and whose server was a stock `add_two_ints_server`, so no capture shows a link of ours calling. The second call and its reply are derived from the first run and not captured. The exam judges the link over a scripted byte stream, not a socket and not a component."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_link_caller_check"
+        "No component calls a ROS service, no QEMU gate runs the link, and no live ROS run is checked in."
+        h.agentDefault;
+    };
+  };
+
+item
