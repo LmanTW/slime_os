@@ -21,6 +21,9 @@ Delivery chronology and historical verification results do not belong in a plan.
 - [System-image closures as derivations](system-image-closure-derivations.md) — closures that
   commit sources instead of in-tree digests, and attestations of outputs in git notes.
 
+- [Zenoh service configuration](zenoh-service-configuration.md) — the values the Zenoh service
+  fixes in code, who should own each, and the order that moves them.
+
 ## Qualification designs
 
 - [Console record qualification](console-record-qualification.md) — deterministic
