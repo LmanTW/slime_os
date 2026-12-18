@@ -551,3 +551,37 @@ fn stream_framer_reads_back_what_the_encoder_wrote() {
     assert_eq!(framer.push(&wire[..total]), total);
     assert_eq!(framer.peek_batch(), Ok(Some(&batch[..length])));
 }
+
+fn history_sample(entity: u8, source_entity: u8) -> HistorySample<'static> {
+    HistorySample {
+        key: "0/topic",
+        zid: &[0x51, 0xae, 0x52, 0x9a],
+        entity,
+        stamp: 7,
+        stamp_zid: &[0x51, 0xae, 0x52, 0x9a],
+        source_entity,
+        source_sequence: 6,
+        sequence: 7,
+        timestamp: 8,
+        gid: &[1; 16],
+        payload: &[0, 1, 0, 0],
+    }
+}
+
+#[test]
+fn history_response_refuses_an_entity_id_that_needs_more_than_one_byte() {
+    let mut out = [0u8; MAX_BATCH_BYTES];
+    for (entity, source) in [(200, 21), (22, 200), (0x80, 0x80)] {
+        let mut frame = FrameEncoder::new(&mut out, 1).expect("a frame");
+        assert!(
+            frame
+                .history_response(1, &history_sample(entity, source))
+                .is_err(),
+            "entity {entity} and source {source} are not one-byte LEB128 integers"
+        );
+    }
+    let mut frame = FrameEncoder::new(&mut out, 1).expect("a frame");
+    frame
+        .history_response(1, &history_sample(0x7F, 0x7F))
+        .expect("the largest one-byte entity id");
+}

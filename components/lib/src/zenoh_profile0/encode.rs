@@ -68,6 +68,8 @@ pub enum EncodeError {
     /// An attachment whose GID is not 16 bytes, or whose GID length byte is not 16.
     AttachmentGid,
     PayloadTooLong,
+    /// An entity id over `0x7F`, which a one-byte field cannot hold as a LEB128 integer.
+    EntityId,
     /// A FRAME with no network message.
     EmptyFrame,
     /// A stream length of zero or over `MAX_BATCH_BYTES`.
@@ -115,6 +117,24 @@ impl<'a> Writer<'a> {
     fn leb(&mut self, value: u32) -> Result<(), EncodeError> {
         let mut rest = value;
         let mut bytes = [0u8; 5];
+        let mut count = 0;
+        for slot in &mut bytes {
+            let low = (rest & 0x7F) as u8;
+            rest >>= 7;
+            count += 1;
+            if rest == 0 {
+                *slot = low;
+                break;
+            }
+            *slot = low | 0x80;
+        }
+        self.put(bytes.get(..count).ok_or(EncodeError::BatchTooLarge)?)
+    }
+
+    /// A canonical LEB128 unsigned integer of up to 64 bits, which a Put's timestamp carries.
+    fn leb64(&mut self, value: u64) -> Result<(), EncodeError> {
+        let mut rest = value;
+        let mut bytes = [0u8; 10];
         let mut count = 0;
         for slot in &mut bytes {
             let low = (rest & 0x7F) as u8;
@@ -466,6 +486,10 @@ const QOS_DECLARE: u8 = 8;
 const QOS_QUERY: u8 = 0x0D;
 /// The entity id a responder extension names after the zenoh id.
 const RESPONDER_ENTITY: u8 = 2;
+/// The largest entity id the one-byte field of a responder or a source holds as a LEB128 integer.
+const MAX_ONE_BYTE_ENTITY: u8 = 0x7F;
+/// The source-info extension of a put: id 1, a ZBuf that holds the source's zenoh id, entity id and sequence number.
+const EXT_SOURCE_INFO: u8 = 0xC1;
 /// The info extension of a queryable declared complete: id 1, a Z64 value of 1.
 const QUERYABLE_COMPLETE: [u8; 2] = [0x21, 0x01];
 /// The `DeclareKeyExpr` sub-message id.
@@ -673,6 +697,85 @@ fn response_with_attachment(
     writer.byte(EXT_ATTACHMENT)?;
     writer.prefixed(attachment)?;
     writer.prefixed(payload)
+}
+
+/// One cached sample a publisher answers a history query with, as its owner states it. The session writes every field.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HistorySample<'a> {
+    /// The topic key, in full.
+    pub key: &'a str,
+    /// The responder's zenoh id and its entity id.
+    pub zid: &'a [u8],
+    pub entity: u8,
+    /// The put's timestamp: its time, and the zenoh id that stamped it.
+    pub stamp: u64,
+    pub stamp_zid: &'a [u8],
+    /// The put's source: its entity id and its sequence number, under the responder's zenoh id.
+    pub source_entity: u8,
+    pub source_sequence: u32,
+    /// The three parts of the attachment.
+    pub sequence: i64,
+    pub timestamp: i64,
+    pub gid: &'a [u8],
+    pub payload: &'a [u8],
+}
+
+/// The length of the LEB128 form of `value`.
+const fn leb_len(value: u32) -> u32 {
+    match value {
+        0..=0x7F => 1,
+        0x80..=0x3FFF => 2,
+        0x4000..=0x1F_FFFF => 3,
+        0x20_0000..=0x0FFF_FFFF => 4,
+        _ => 5,
+    }
+}
+
+/// A RESPONSE to a history query: the reply of `response_with_attachment`, whose put also carries the timestamp and the
+/// source-info extension a stock publisher writes.
+fn history_response(
+    writer: &mut Writer<'_>,
+    id: u32,
+    sample: &HistorySample<'_>,
+    bounds: Bounds,
+) -> Result<(), EncodeError> {
+    let key = check_key(sample.key, bounds.key)?;
+    let zid_code = check_zid(sample.zid)?;
+    check_zid(sample.stamp_zid)?;
+    if sample.entity > MAX_ONE_BYTE_ENTITY || sample.source_entity > MAX_ONE_BYTE_ENTITY {
+        return Err(EncodeError::EntityId);
+    }
+    if sample.payload.len() > bounds.payload {
+        return Err(EncodeError::PayloadTooLong);
+    }
+    let attachment = attachment(sample.sequence, sample.timestamp, sample.gid)?;
+    let zid_bytes = u32::try_from(sample.zid.len()).map_err(|_| EncodeError::ZidLength)?;
+    let stamp_bytes = u32::try_from(sample.stamp_zid.len()).map_err(|_| EncodeError::ZidLength)?;
+    writer.byte(ID_RESPONSE | FLAG_BIT5 | FLAG_BIT6 | FLAG_Z)?;
+    writer.leb(id)?;
+    writer.leb(GLOBAL_SCOPE)?;
+    writer.prefixed(key)?;
+    writer.byte(EXT_QOS_NETWORK | 0x80)?;
+    writer.byte(QOS_QUERY)?;
+    writer.byte(EXT_RESPONDER)?;
+    writer.leb(zid_bytes + 2)?;
+    writer.byte(zid_code << 4)?;
+    writer.put(sample.zid)?;
+    writer.byte(sample.entity)?;
+    writer.byte(ID_REPLY)?;
+    writer.byte(ID_PUT | FLAG_BIT5 | FLAG_Z)?;
+    writer.leb64(sample.stamp)?;
+    writer.leb(stamp_bytes)?;
+    writer.put(sample.stamp_zid)?;
+    writer.byte(EXT_SOURCE_INFO)?;
+    writer.leb(zid_bytes + 2 + leb_len(sample.source_sequence))?;
+    writer.byte(zid_code << 4)?;
+    writer.put(sample.zid)?;
+    writer.byte(sample.source_entity)?;
+    writer.leb(sample.source_sequence)?;
+    writer.byte(EXT_ATTACHMENT)?;
+    writer.prefixed(&attachment)?;
+    writer.prefixed(sample.payload)
 }
 
 fn response_final(writer: &mut Writer<'_>, id: u32) -> Result<(), EncodeError> {
@@ -935,6 +1038,16 @@ impl<'a> FrameEncoder<'a> {
         self.message(|writer| {
             response_with_attachment(writer, id, key, zid, attachment, payload, bounds)
         })
+    }
+
+    /// A RESPONSE to the history query `id`: one cached sample, with the timestamp and source info its put carries.
+    pub fn history_response(
+        &mut self,
+        id: u32,
+        sample: &HistorySample<'_>,
+    ) -> Result<(), EncodeError> {
+        let bounds = self.bounds;
+        self.message(|writer| history_response(writer, id, sample, bounds))
     }
 
     /// The end of the replies to the request `id`.

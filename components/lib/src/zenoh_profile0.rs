@@ -85,6 +85,11 @@ const EXT_QUERY_ATTACHMENT: u8 = 0x45;
 pub const MAX_CALL_BODY_BYTES: usize = 32;
 /// The largest reply payload the session keeps for a ROS service call: the CDR of a service response.
 pub const MAX_REPLY_BYTES: usize = 32;
+/// The largest parameter string the session keeps of a history query: `_max=3;_anyke` is 13 bytes. It is held in the buffer
+/// a service call's body uses, because the session holds one request at a time.
+pub const MAX_QUERY_PARAMETER_BYTES: usize = MAX_CALL_BODY_BYTES;
+/// The target of a history query: `All`.
+const TARGET_ALL: u32 = 1;
 /// The "more extensions follow" bit of an extension header.
 const EXT_MORE: u8 = 0x80;
 /// A responder extension holds a zenoh id of 1 to 16 bytes, its length byte, and an entity id of up to 5.
@@ -356,6 +361,8 @@ pub enum Network<'a> {
         key: QueryKey<'a>,
         timeout_ms: u32,
         call: Option<ServiceCall<'a>>,
+        /// The parameter string of a history query, which only a session with the client role reads.
+        parameters: Option<&'a [u8]>,
     },
     /// One reply to a request, a Put with no timestamp or encoding. `attachment` is the 33 bytes a ROS service reply
     /// carries, which only a session with the client role reads.
@@ -402,6 +409,9 @@ pub struct ServiceCall<'a> {
 pub enum QueryKey<'a> {
     Full(&'a str),
     Alias(u32),
+    /// The alias of a key this side declared and a wildcard suffix after it, as a history query names its key. Only a
+    /// session with the client role reads it, and only in a request whose target is 1.
+    AliasSuffix(u32, &'a str),
 }
 
 /// A validated reliable FRAME. Its network messages parse without failing.
@@ -543,6 +553,62 @@ impl<'a> Reader<'a> {
         // The QoS value is one byte for every value the extension carries (at most five bits).
         rest.get(2)
             .is_some_and(|&next| next & !EXT_MORE == EXT_TARGET)
+    }
+
+    /// Whether the extensions that follow are those of a history query and its query body has the history form: the
+    /// network QoS, the target `All`, a timeout and a query header with consolidation and a parameter string. The
+    /// timeout is skipped without being judged, so a history query with a timeout the decoder refuses is still read as
+    /// one, and draws that refusal. Nothing is consumed.
+    fn peek_history_request(&self) -> bool {
+        if !self.peek_service_target() {
+            return false;
+        }
+        let Some(rest) = self.data.get(self.at..) else {
+            return false;
+        };
+        let target_is_all = rest
+            .get(3)
+            .is_some_and(|&value| u32::from(value) == TARGET_ALL);
+        if !target_is_all || rest.get(4) != Some(&EXT_TIMEOUT) {
+            return false;
+        }
+        // A timeout is eight bytes with a continuation bit, then a ninth that holds eight bits.
+        let mut end = 5;
+        let mut continued = 0;
+        while continued < 8 && rest.get(end).is_some_and(|&byte| byte & 0x80 != 0) {
+            end += 1;
+            continued += 1;
+        }
+        end += 1;
+        rest.get(end) == Some(&(ID_QUERY | FLAG_BIT5 | FLAG_BIT6))
+    }
+
+    /// A timeout of up to nine bytes, as Zenoh writes an integer of 64 bits: eight bytes of seven bits each, and a ninth
+    /// that holds eight. The largest value means no timeout and is reported as `u32::MAX`. Any other value over 32 bits
+    /// is refused.
+    fn timeout_wide(&mut self) -> Result<u32, Refusal> {
+        let mut value: u64 = 0;
+        for count in 0..9u32 {
+            let byte = self.u8()?;
+            if count == 8 {
+                if byte == 0 {
+                    return Err(Refusal::Leb128Noncanonical);
+                }
+                value |= u64::from(byte) << 56;
+                break;
+            }
+            value |= u64::from(byte & 0x7F) << (7 * count);
+            if byte & 0x80 == 0 {
+                if count > 0 && byte == 0 {
+                    return Err(Refusal::Leb128Noncanonical);
+                }
+                break;
+            }
+        }
+        if value == u64::MAX {
+            return Ok(u32::MAX);
+        }
+        u32::try_from(value).map_err(|_| Refusal::Leb128Overflow)
     }
 
     /// A canonical LEB128 unsigned integer of up to 64 bits, which a Put's timestamp carries.
@@ -1188,6 +1254,80 @@ fn query_body(reader: &mut Reader<'_>) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The wildcard suffix of a history query: a `/`, then chunks that are exact, `*` or `**`. A chunk that mixes a wildcard
+/// with other characters, and any character a key expression refuses, is refused.
+fn history_suffix(bytes: &[u8]) -> Result<&str, Refusal> {
+    let suffix = core::str::from_utf8(bytes).map_err(|_| Refusal::InvalidKeyexpr)?;
+    if suffix.bytes().any(|byte| byte == b'$') {
+        return Err(Refusal::WildcardKeyexpr);
+    }
+    if suffix.bytes().any(|byte| byte == b'?' || byte == b'#')
+        || !suffix.starts_with('/')
+        || suffix.ends_with('/')
+        || suffix.contains("//")
+    {
+        return Err(Refusal::InvalidKeyexpr);
+    }
+    if suffix
+        .split('/')
+        .any(|chunk| chunk.contains('*') && chunk != "*" && chunk != "**")
+    {
+        return Err(Refusal::WildcardKeyexpr);
+    }
+    Ok(suffix)
+}
+
+/// The key of a history query: a named wildcard suffix after the alias of a key. `None` when the key is any other form,
+/// which the caller reads as it always did, so every refusal keeps its class.
+fn history_key<'a>(reader: &mut Reader<'a>, named: bool, bounds: &Bounds) -> Option<QueryKey<'a>> {
+    if !named {
+        return None;
+    }
+    let mut probe = *reader;
+    let scope = probe.leb(p::LEB128_SHORT_BITS).ok()?;
+    let length = probe.leb(p::LEB128_SHORT_BITS).ok()? as usize;
+    if scope == 0 || length == 0 || length > bounds.key {
+        return None;
+    }
+    let suffix = history_suffix(probe.take(length).ok()?).ok()?;
+    *reader = probe;
+    Some(QueryKey::AliasSuffix(scope, suffix))
+}
+
+/// The extensions of a history query: the network QoS value, the target `All`, and the timeout, in that order. Returns
+/// the timeout in milliseconds, `u32::MAX` for none.
+fn history_request_extensions(reader: &mut Reader<'_>) -> Result<u32, Refusal> {
+    if reader.u8()? != EXT_QOS_NETWORK | EXT_MORE {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    qos_value(reader)?;
+    if reader.u8()? != EXT_TARGET | EXT_MORE {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    if reader.leb(p::LEB128_MAX_BITS)? != TARGET_ALL {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    if reader.u8()? != EXT_TIMEOUT {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    reader.timeout_wide()
+}
+
+/// The query of a history request: consolidation `None` and a parameter string, with no extension. Returns the string.
+fn history_query<'a>(reader: &mut Reader<'a>) -> Result<&'a [u8], Refusal> {
+    if reader.u8()? != ID_QUERY | FLAG_BIT5 | FLAG_BIT6 {
+        return Err(Refusal::UnsupportedMessage);
+    }
+    if reader.u8()? != CONSOLIDATION_NONE {
+        return Err(Refusal::UnsupportedMessage);
+    }
+    let length = reader.leb(p::LEB128_MAX_BITS)? as usize;
+    if length > MAX_QUERY_PARAMETER_BYTES {
+        return Err(Refusal::OverBound);
+    }
+    reader.take(length)
+}
+
 fn request<'a>(
     reader: &mut Reader<'a>,
     header: u8,
@@ -1196,7 +1336,35 @@ fn request<'a>(
 ) -> Result<Network<'a>, Refusal> {
     let id = reader.leb(p::LEB128_MAX_BITS)?;
     let mapping = Mapping::from_flag(header & FLAG_BIT6 != 0);
-    let key = query_key(reader, header & FLAG_BIT5 != 0, bounds)?;
+    let named = header & FLAG_BIT5 != 0;
+    // A session with the client role reads a REQUEST whose target is 1 as a history query, and only then reads the alias
+    // and suffix key form. The key is read ahead, so any other request keeps the refusal it always drew.
+    let mut ahead = *reader;
+    let history = if client && header & FLAG_Z != 0 {
+        history_key(&mut ahead, named, bounds).filter(|_| ahead.peek_history_request())
+    } else {
+        None
+    };
+    let history_named = history.is_some();
+    let key = match history {
+        Some(key) => {
+            *reader = ahead;
+            key
+        }
+        None => query_key(reader, named, bounds)?,
+    };
+    if client && header & FLAG_Z != 0 && (history_named || reader.peek_history_request()) {
+        let timeout_ms = history_request_extensions(reader)?;
+        let parameters = history_query(reader)?;
+        return Ok(Network::Request {
+            id,
+            mapping,
+            key,
+            timeout_ms,
+            call: None,
+            parameters: Some(parameters),
+        });
+    }
     // A session with the client role reads a REQUEST that carries the mandatory target of a ROS service call as that
     // call. Any other REQUEST, and every REQUEST a session with no client role reads, is read as it always was.
     if client && header & FLAG_Z != 0 && reader.peek_service_target() {
@@ -1208,6 +1376,7 @@ fn request<'a>(
             key,
             timeout_ms,
             call: Some(call),
+            parameters: None,
         });
     }
     let timeout_ms = if header & FLAG_Z != 0 {
@@ -1222,6 +1391,7 @@ fn request<'a>(
         key,
         timeout_ms,
         call: None,
+        parameters: None,
     })
 }
 
