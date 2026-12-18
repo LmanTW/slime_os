@@ -83,6 +83,8 @@ const EXT_QUERY_BODY: u8 = 0xC3;
 const EXT_QUERY_ATTACHMENT: u8 = 0x45;
 /// The largest request body the session keeps: the CDR of a service request.
 pub const MAX_CALL_BODY_BYTES: usize = 32;
+/// The largest reply payload the session keeps for a ROS service call: the CDR of a service response.
+pub const MAX_REPLY_BYTES: usize = 32;
 /// The "more extensions follow" bit of an extension header.
 const EXT_MORE: u8 = 0x80;
 /// A responder extension holds a zenoh id of 1 to 16 bytes, its length byte, and an entity id of up to 5.

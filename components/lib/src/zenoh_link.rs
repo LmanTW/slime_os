@@ -46,6 +46,10 @@ mod token_tests;
 mod service_tests;
 
 #[cfg(test)]
+#[path = "zenoh_link/caller_tests.rs"]
+mod caller_tests;
+
+#[cfg(test)]
 #[path = "zenoh_link/entity_tests.rs"]
 mod entity_tests;
 
@@ -736,6 +740,25 @@ impl<
         let outcome = self
             .session
             .send_declare_queryable(id, alias, key, &mut body)?;
+        let batch = outcome.batch(&body);
+        self.queue(batch)
+    }
+
+    /// Queues a call of a ROS service: a REQUEST under the service key with the target `AllComplete`, the owner's body and
+    /// an attachment built from the owner's sequence number, timestamp and GID. Only a link with the client role calls a
+    /// service, and one call is outstanding at a time. The owner reads the reply from the session after a pump, through
+    /// `reply_sequence()` and `reply_payload()`, as it reads a call it serves, and the link raises no notice for it.
+    pub fn call_service(
+        &mut self,
+        handle: LinkHandle,
+        call: &crate::zenoh_profile0::session::CallRequest<'_>,
+    ) -> Result<(), Error> {
+        self.check(handle)?;
+        if self.full() {
+            return Err(Error::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self.session.send_service_call(call, &mut body)?;
         let batch = outcome.batch(&body);
         self.queue(batch)
     }
