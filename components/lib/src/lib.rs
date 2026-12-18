@@ -66,6 +66,8 @@ mod zenoh_rmw_caller;
 mod zenoh_rmw_data;
 #[cfg(test)]
 mod zenoh_rmw_data_link;
+#[cfg(test)]
+mod zenoh_rmw_durability;
 pub mod zenoh_rmw_graph;
 pub mod zenoh_rmw_link;
 #[cfg(test)]

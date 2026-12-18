@@ -494,7 +494,8 @@ struct Queries {
     peer_request: Option<u32>,
     /// The attachment of the ROS service request in `peer_request`, which its reply repeats. `None` for a stock request.
     peer_attachment: Option<[u8; MAX_ATTACHMENT_BYTES]>,
-    /// The CDR body of that request, and its length.
+    /// The CDR body of that request, and its length. For a history query it holds the parameter string instead, and
+    /// `peer_attachment` is `None`, which a service call never has.
     peer_call: Option<([u8; MAX_CALL_BODY_BYTES], usize)>,
     own_request: Option<u32>,
     /// The sequence number in the attachment of the ROS service call in `own_request`, which its reply must repeat.
@@ -1766,13 +1767,25 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     key,
                     timeout_ms,
                     call,
+                    parameters,
                 } => {
                     room(used)?;
                     if self.queries.own_queryable.is_none() {
                         return Err(SessionError::UndeclaredKey);
                     }
-                    let named = self.query_key(key, mapping)?;
-                    if !self.answers(named) {
+                    let mut joined = [0u8; B];
+                    let answered = match key {
+                        QueryKey::AliasSuffix(alias, suffix) => {
+                            let expression =
+                                self.history_expression(alias, mapping, suffix, &mut joined)?;
+                            self.answers_wildcard(expression)
+                        }
+                        _ => {
+                            let named = self.query_key(key, mapping)?;
+                            self.answers(named)
+                        }
+                    };
+                    if !answered {
                         return Err(SessionError::UndeclaredKey);
                     }
                     if self.queries.peer_request.is_some() {
@@ -1783,9 +1796,10 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     self.queries.peer_attachment = call.and_then(|call| {
                         <[u8; MAX_ATTACHMENT_BYTES]>::try_from(call.attachment).ok()
                     });
-                    self.queries.peer_call = call.map(|call| {
+                    let held = call.map(|call| call.body).or(parameters);
+                    self.queries.peer_call = held.map(|body| {
                         let mut kept = [0u8; MAX_CALL_BODY_BYTES];
-                        let body = call.body.get(..MAX_CALL_BODY_BYTES).unwrap_or(call.body);
+                        let body = body.get(..MAX_CALL_BODY_BYTES).unwrap_or(body);
                         if let Some(slot) = kept.get_mut(..body.len()) {
                             slot.copy_from_slice(body);
                         }
@@ -2184,6 +2198,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
     ) -> Result<&'k [u8], SessionError> {
         match key {
             QueryKey::Full(key) => Ok(key.as_bytes()),
+            QueryKey::AliasSuffix(..) => Err(SessionError::Decode(Refusal::InvalidKeyexpr)),
             QueryKey::Alias(alias) => match mapping {
                 Mapping::Sender => resolve(&self.aliases, alias, mapping),
                 Mapping::Receiver => self
@@ -2201,6 +2216,98 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                 .aliases
                 .key_of(LOCAL | u64::from(self.queries.own_alias))
                 .is_some_and(|held| held == key)
+    }
+
+    /// Whether the keys `expression` names include the key this side's queryable answers.
+    fn answers_wildcard(&self, expression: &[u8]) -> bool {
+        self.queries.own_queryable.is_some()
+            && self
+                .aliases
+                .key_of(LOCAL | u64::from(self.queries.own_alias))
+                .is_some_and(|held| super::keyexpr::includes(expression, held))
+    }
+
+    /// The key expression a history query names: the key this side declared under `alias`, then `suffix`. It is
+    /// written into `joined`. An alias this side never declared, or one in the sender's mapping, is refused.
+    fn history_expression<'j>(
+        &self,
+        alias: u32,
+        mapping: Mapping,
+        suffix: &str,
+        joined: &'j mut [u8; B],
+    ) -> Result<&'j [u8], SessionError> {
+        if mapping != Mapping::Receiver {
+            return Err(SessionError::Decode(Refusal::InvalidKeyexpr));
+        }
+        let base = self
+            .aliases
+            .key_of(LOCAL | u64::from(alias))
+            .ok_or(SessionError::Decode(Refusal::InvalidKeyexpr))?;
+        let total = base.len() + suffix.len();
+        let (head, tail) = joined
+            .get_mut(..total)
+            .ok_or(SessionError::Decode(Refusal::OverBound))?
+            .split_at_mut(base.len());
+        head.copy_from_slice(base);
+        tail.copy_from_slice(suffix.as_bytes());
+        Ok(&joined[..total])
+    }
+
+    /// Writes a FRAME declaring an alias for the key of a topic, which a history query names by it. The alias takes a
+    /// slot of the alias table.
+    pub fn send_declare_topic_alias<'a>(
+        &mut self,
+        alias: u32,
+        key: &str,
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        if !self.client {
+            return Err(SessionError::InvalidConfig);
+        }
+        if alias == 0 || alias > u32::from(u16::MAX) {
+            return Err(SessionError::Decode(Refusal::InvalidKeyexpr));
+        }
+        let at = self
+            .aliases
+            .insert(LOCAL | u64::from(alias), key.as_bytes())
+            .map_err(|error| table_error(error, SessionError::Decode(Refusal::OverBound)))?;
+        match self.send_frame(out, |frame| frame.declare_keyexpr(alias, key)) {
+            Ok(outcome) => Ok(outcome),
+            Err(error) => {
+                self.aliases.remove(at);
+                Err(error)
+            }
+        }
+    }
+
+    /// The parameter string of the history query being served, or `None` when the request is another kind.
+    pub fn peer_parameters(&self) -> Option<&[u8]> {
+        if self.queries.peer_attachment.is_some() {
+            return None;
+        }
+        let (kept, length) = self.queries.peer_call.as_ref()?;
+        kept.get(..*length)
+    }
+
+    /// Writes a FRAME with one cached sample as a RESPONSE to the history query being served. The request stays open
+    /// until [`Self::send_response_final`], so the owner calls this once for each sample. Only a session with the client
+    /// role answers a history query.
+    pub fn send_history_sample<'a>(
+        &mut self,
+        sample: &encode::HistorySample<'_>,
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        if !self.client {
+            return Err(SessionError::InvalidConfig);
+        }
+        let id = self
+            .queries
+            .peer_request
+            .ok_or(SessionError::UnexpectedMessage)?;
+        if self.peer_parameters().is_none() {
+            return Err(SessionError::UnexpectedMessage);
+        }
+        self.send_frame(out, |frame| frame.history_response(id, sample))
     }
 
     /// Writes a FRAME declaring an alias for `key` and this side's queryable on it, as a stock peer does. One
@@ -2276,6 +2383,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
     /// The CDR body of the ROS service request being served, or `None` while the request is a stock query or there is
     /// none. Only a session with the client role reads a service request.
     pub fn peer_call(&self) -> Option<&[u8]> {
+        self.queries.peer_attachment.as_ref()?;
         let (body, length) = self.queries.peer_call.as_ref()?;
         body.get(..*length)
     }

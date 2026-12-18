@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a287aa-8555-76ef-a69e-2c20fe732ff5" "zenoh-rmw-durab
   "A client-role Profile 0 session answers a late subscriber's history query"
   "A ROS 2 publisher with `transient_local` durability keeps its last samples, and `rmw_zenoh_cpp` serves them to a late subscriber as two Zenoh queries. The first names the topic's alias with the suffix `/@adv/**`. The second names the alias of the publisher's own queryable. A Profile 0 session refuses both. Its decoder refuses the wildcard suffix on an alias. It refuses a timeout that needs 64 bits, a target of 1, and a query body with a parameter string. A host probe used a stock publisher of depth 3 and a stock `ros2 topic echo` started late. The router forwarded both queries unchanged, and the publisher answered each with the three cached samples. The subscriber printed `data: hello`. The probe covers one run and depth 3 only. It shows no depth 1, no keep-all history and no cache shorter than `_max`.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";
