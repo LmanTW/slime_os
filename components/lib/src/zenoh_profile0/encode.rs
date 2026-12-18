@@ -68,6 +68,8 @@ pub enum EncodeError {
     /// An attachment whose GID is not 16 bytes, or whose GID length byte is not 16.
     AttachmentGid,
     PayloadTooLong,
+    /// An entity id over `0x7F`, which a one-byte field cannot hold as a LEB128 integer.
+    EntityId,
     /// A FRAME with no network message.
     EmptyFrame,
     /// A stream length of zero or over `MAX_BATCH_BYTES`.
@@ -484,6 +486,8 @@ const QOS_DECLARE: u8 = 8;
 const QOS_QUERY: u8 = 0x0D;
 /// The entity id a responder extension names after the zenoh id.
 const RESPONDER_ENTITY: u8 = 2;
+/// The largest entity id the one-byte field of a responder or a source holds as a LEB128 integer.
+const MAX_ONE_BYTE_ENTITY: u8 = 0x7F;
 /// The source-info extension of a put: id 1, a ZBuf that holds the source's zenoh id, entity id and sequence number.
 const EXT_SOURCE_INFO: u8 = 0xC1;
 /// The info extension of a queryable declared complete: id 1, a Z64 value of 1.
@@ -738,6 +742,9 @@ fn history_response(
     let key = check_key(sample.key, bounds.key)?;
     let zid_code = check_zid(sample.zid)?;
     check_zid(sample.stamp_zid)?;
+    if sample.entity > MAX_ONE_BYTE_ENTITY || sample.source_entity > MAX_ONE_BYTE_ENTITY {
+        return Err(EncodeError::EntityId);
+    }
     if sample.payload.len() > bounds.payload {
         return Err(EncodeError::PayloadTooLong);
     }
