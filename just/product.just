@@ -144,6 +144,13 @@ sel4_mavlink_graph_check: sel4_pin_check
 sel4_serial_graph_check: sel4_pin_check
     python3 scripts/check/check-sel4-component-graph.py --composition sel4-serial
 
+# The product graph plus a driver granted QEMU virt's second serial port and a connector link: the gate is the host end of that
+# port. It reads the INIT_SYN, the OPEN_SYN and the CLOSE that the link writes as z-serial frames, answers with an INIT_ACK and an
+# OPEN_ACK, and requires each frame to be the reference's byte for byte. The console still answers the shell.
+[group('product')]
+sel4_serial_link_graph_check: sel4_pin_check
+    python3 scripts/check/check-sel4-component-graph.py --composition sel4-serial-link
+
 # Use fresh QEMU boots for rollback and wrong-target negative controls.
 [group('product')]
 sel4_demo_check: sel4_pin_check

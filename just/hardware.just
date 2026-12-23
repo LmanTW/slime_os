@@ -752,6 +752,14 @@ zenoh_serial_link_check:
 zenoh_serial_device_check:
     python3 scripts/check/check-zenoh-profile0.py --slice serial-device
 
+# Judges the host end of the serial link plane. The acceptor reads the z-serial frames a connector writes on the second serial port,
+# requires its INIT_SYN, OPEN_SYN and CLOSE, and answers with an INIT_ACK and an OPEN_ACK. It runs on the host with no QEMU. The judge
+# runs an honest connector in 5 chunkings and refuses corrupted ones. The expectation is scripts/lib/zenoh_serial_acceptor.py.
+# The recipe is in no aggregate.
+[group('hardware')]
+zenoh_serial_acceptor_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice serial-acceptor
+
 # Judges the TLS dependency of the Zenoh transport before any link uses it. `slime-components` must build for
 # aarch64-unknown-none with and without its `tls` feature, `cargo deny check` must report no error under the policy of
 # `deny.toml` as it stood when the exam was written, and only the component library may declare the TLS crates, as

@@ -44,7 +44,9 @@ GATES: tuple[tuple[str, str, int], ...] = (
     ("sel4_io_network_plane", "check/check-sel4-io-network-plane.py", 304),
     # 109 for the product, pwm and mavlink arms, plus the serial arm's 40-marker
     # chain, its probe's 11-line chain and its 2 markers no other arm declares.
-    ("sel4_component_graph", "check/check-sel4-component-graph.py", 162),
+    # That is 162. The serial link arm adds its 13-marker chain and its 4 node
+    # lines, which gives 179. Its 3 unordered markers match ones already counted.
+    ("sel4_component_graph", "check/check-sel4-component-graph.py", 179),
     ("sel4_crossing_plane", "check/check-sel4-crossing-plane.py", 10),
     ("sel4_loan_plane", "check/check-sel4-loan-plane.py", 46),
     ("sel4_io_queue_plane", "check/check-sel4-io-queue-plane.py", 15),
@@ -590,6 +592,76 @@ def check_serial_evidence_controls() -> int:
     count = 2 + len(peer_mutations) + len(read_mutations)
     print(f"seL4 gate control check: serial port bytes rejected {count - 2} mutations")
     return count
+
+
+def check_serial_link_evidence_controls() -> int:
+    """The host acceptor of the serial link plane is judged on the bytes it read and answered, not on markers."""
+    gate = load_script("sel4_serial_link_evidence_controls", "check/check-sel4-component-graph.py")
+    accept = gate.zenoh_serial_acceptor
+
+    def peer_of(chunks: list[bytes]):
+        # The same loop as `SerialAcceptorPeer.serve`: a refused frame is kept as the error and stops the replies.
+        peer = object.__new__(gate.SerialAcceptorPeer)
+        peer.acceptor = accept.Acceptor()
+        peer.answered = bytearray()
+        peer.error = None
+        for chunk in chunks:
+            if peer.error is not None:
+                continue
+            try:
+                peer.answered.extend(peer.acceptor.feed(chunk))
+            except accept.AcceptorError as error:
+                peer.error = str(error)
+        return peer
+
+    honest = accept.honest_connector()
+    stream = b"".join(honest)
+    gate.check_serial_link_evidence(peer_of(honest), stream)
+    frames = [bytes(frame) for frame in honest]
+
+    def flipped(index: int, byte: int) -> list[bytes]:
+        changed = bytearray(frames[index])
+        changed[byte] ^= 0x01
+        return [*frames[:index], bytes(changed), *frames[index + 1 :]]
+
+    def refused(description: str, peer, received: bytes) -> None:
+        try:
+            gate.check_serial_link_evidence(peer, received)
+        except SystemExit:
+            return
+        fail(f"serial link evidence accepted {description}")
+
+    cases = 0
+    refused("nothing at all", peer_of([]), b"")
+    cases += 1
+    refused("only the INIT_SYN", peer_of(frames[:1]), frames[0])
+    cases += 1
+    refused("no CLOSE", peer_of(frames[:2]), b"".join(frames[:2]))
+    cases += 1
+    refused("a missing byte at the end", peer_of(frames), stream[:-1])
+    cases += 1
+    refused("an extra byte at the end", peer_of(frames), stream + b"\x00")
+    cases += 1
+    refused("the frames swapped", peer_of(frames[::-1]), b"".join(frames[::-1]))
+    cases += 1
+    for index in range(len(frames)):
+        changed = flipped(index, 0)
+        refused(f"a changed byte in frame {index}", peer_of(changed), b"".join(changed))
+        cases += 1
+    wrong = peer_of(frames)
+    wrong.answered = bytearray(accept.wire.encode(accept.init_ack()))
+    refused("an answer that holds only the INIT_ACK", wrong, stream)
+    cases += 1
+    wrong = peer_of(frames)
+    wrong.error = "the second frame is not the OPEN_SYN"
+    refused("an acceptor that refused a frame", wrong, stream)
+    cases += 1
+    wrong = peer_of(frames)
+    wrong.acceptor.dropped = 1
+    refused("a dropped frame", wrong, stream)
+    cases += 1
+    print(f"seL4 gate control check: serial link evidence rejected {cases} mutations")
+    return cases + 1
 
 
 def check_http_capture_controls() -> int:
@@ -3374,6 +3446,7 @@ def main() -> None:
     total += check_root_memory_runtime_control()
     total += check_http_evidence_controls()
     total += check_serial_evidence_controls()
+    total += check_serial_link_evidence_controls()
     total += check_http_capture_controls()
     total += check_layout_gate()
     total += check_private_memory_capacity_controls()

@@ -1,0 +1,87 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a35f-378d-75b9-b2c7-0935dd0fb004" "zenoh-serial-link-component" "zenoh-transport"
+  "A component runs a Zenoh connector link over the second serial port under QEMU"
+  "The serial adapter and the device binding are on `main` and judged on the host. No component holds the PL011 endpoint and runs a link, so no booted Zenoh session has crossed a serial port. This item adds the component `serial-link-node` and the composition `sel4-serial-link`. It adds a gate arm whose host end is a Zenoh acceptor. The arm pins the component's own lines and the bytes the acceptor read and answered. It pins no executable count, no grant count and no slot, because no boot had run when the arm was written.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/applications/serial-link-node/**";
+      "components/lib/src/zenoh_serial_node*";
+      "components/lib/src/lib.rs";
+      "contracts/component-spec/v1/components/serial-link-node.zti";
+      "contracts/system-spec/v1/systems/sel4-serial-link.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-serial-link.zti";
+      "contracts/system-image-closure/v3/closures/sel4-serial-link.zti";
+      "contracts/system-test-run/v2/runs/sel4-serial-link.zti";
+      "contracts/composition-inventory/v1/inventory.zti";
+      "scripts/generate/generate-system-test-runs.py";
+      "scripts/generate/generate-system-image-closures.py";
+      "components/system/init/src/main.rs";
+      "Cargo.toml";
+      "Cargo.lock";
+    };
+    nonGoals = {
+      h.nonGoal "A pin on the root's counts of executables, instances, grants and slots for the new composition. No boot had run when the arm was written, so the arm requires wildcard counts. A later item may pin them from an observed boot." h.agentDefault;
+      h.nonGoal "A stock Zenoh peer on the serial port. The host end is the acceptor of `scripts/lib/zenoh_serial_acceptor.py`, built from the z-serial and Zenoh references. A stock peer is a later item." h.agentDefault;
+      h.nonGoal "Publication, subscription or any message after the session opens. The component opens the session and closes it." h.agentDefault;
+      h.nonGoal "Proof that the link component is still running when the shell answers. The arm types into the shell after the component prints `session closed`, and it accepts a component that exits cleanly after that line." h.agentDefault;
+      h.nonGoal "A receive ring, an interrupt, or a baud rate. The driver polls, and QEMU's PL011 holds back host bytes." h.agentDefault;
+      h.nonGoal "A change to `serial-device`, to the PL011 driver, to the adapter or to the binding. The component calls them as they are." h.agentDefault;
+      h.nonGoal "Proof that the booted link and the host exam share one byte layout beyond the frames the acceptor requires. The Rust link is judged by `zenoh_serial_link_check`, and this item judges the booted run." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-acceptor-opens-and-closes-a-session"
+        "The host acceptor takes three frames, each as one z-serial frame. The first is the INIT_SYN of the `links` exam for a batch of 512 bytes. The second is the OPEN_SYN with the INIT_ACK's cookie. The third is a session CLOSE of reason 0. It answers an INIT_ACK and an OPEN_ACK. The stream may arrive whole or in chunks of 1, 3, 7 or 48 bytes."
+        { "zenoh_serial_acceptor_check"; };
+      h.req "the-acceptor-refuses-a-different-connector"
+        "The acceptor refuses a missing or repeated frame, a frame in another order, and a frame after the CLOSE. It refuses another batch, lease, first number or cookie, a length prefix left in, and a CLOSE of another reason. It refuses a flip of any byte of any of the three frames."
+        { "zenoh_serial_acceptor_check"; };
+      h.req "the-link-node-writes-the-reference-frames"
+        "The booted component writes three frames to the second serial port: the INIT_SYN, the OPEN_SYN and the CLOSE. The host end receives exactly those bytes and no others."
+        { "sel4_serial_link_graph_check"; };
+      h.req "the-link-node-opens-and-closes-its-session"
+        "The component prints its role as connector, then that its session is open, then that it is closing, then that it is closed. It prints no `fail:` line. The acceptor answers with the INIT_ACK and the OPEN_ACK, and the answer is those bytes and no others."
+        { "sel4_serial_link_graph_check"; };
+      h.req "the-shell-still-answers"
+        "The console answers `(+ 1 1)` with `=> 2` and launches `sysinfo` in the composition that holds the link component."
+        { "sel4_serial_link_graph_check"; };
+      h.req "controls-are-refused"
+        "The acceptor's judge refuses 79 inputs, and accepts the honest connector in 5 chunkings."
+        { "zenoh_serial_acceptor_check"; };
+      h.req "the-gate-judges-the-serial-link-evidence"
+        "The gate-control suite accepts the honest serial link evidence and refuses 12 corrupted records of it. The records change a byte, drop a frame, swap frames, truncate or extend the stream, or alter the answer."
+        { "sel4_gate_control_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_serial_acceptor_check" {
+        h.count "casesObserved" 5;
+        h.count "negativeControlsRefused" 79;
+      };
+      h.observedWhere "sel4_serial_link_graph_check" {
+        h.count "casesObserved" 3;
+        h.count "bytesObserved" 110;
+      };
+      h.observed "sel4_gate_control_check";
+    };
+    decisions = {
+      h.decided "a-new-composition-holds-the-link"
+        "The component runs in a new composition, `sel4-serial-link`, and the composition `sel4-serial` does not change."
+        "the port gate keeps its record and its markers, and a failure of the link plane cannot hide behind the port plane"
+        (h.fromHuman "New composition" "board question on the composition of the serial link component, 2026-12-18")
+        { "the-link-node-writes-the-reference-frames"; };
+      h.decided "the-arm-pins-link-lines-and-leaves-graph-counts-open"
+        "The gate arm requires the component's own ordered lines, the supervision line with wildcard counts, and the acceptor's evidence. It pins no executable, grant or slot count."
+        "those counts come from the generated composition, and the arm lands in this planning PR before any boot can print them. A guessed count would fail the first boot, and V3 forbids changing the arm in the implementation PR"
+        (h.fromHuman "Pin the link lines, leave graph counts open" "board question on how the sel4-serial-link arm pins boot markers, 2026-12-23")
+        { "the-link-node-opens-and-closes-its-session"; };
+      h.decided "the-host-end-is-an-acceptor-built-from-the-references"
+        "The gate's host end answers the connector with an acceptor that derives every byte from `zenoh_wire`, `zserial_wire` and the `links` exam."
+        "a fixed burst cannot answer an INIT_SYN, and a stock peer needs a source build that a later item owns"
+        h.agentDefault
+        { "the-acceptor-opens-and-closes-a-session"; "the-link-node-writes-the-reference-frames"; };
+    };
+  };
+
+item

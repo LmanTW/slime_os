@@ -211,6 +211,7 @@ import zenoh_lost_holder_exam
 import zenoh_tls_dependency_exam
 import zenoh_serial_frame_exam
 import zenoh_serial_link_exam
+import zenoh_serial_acceptor
 import zenoh_serial_device_exam
 import zserial_wire
 import zenoh_service_arm
@@ -5942,6 +5943,33 @@ def serial_device_main(controls_only: bool) -> int:
     return 0
 
 
+SERIAL_ACCEPTOR_CASES = 5
+SERIAL_ACCEPTOR_CONTROLS = 79
+
+
+def serial_acceptor_main(controls_only: bool) -> int:
+    """The host acceptor of the serial link plane answers a connector over z-serial frames. It runs on the host, so the controls and
+    the honest runs are the whole slice. The gate of the booted plane reads the same module."""
+    exam = zenoh_serial_acceptor
+    try:
+        held = zserial_wire.self_test()
+        refused_controls = exam.controls()
+        cases = exam.honest_cases()
+    except (exam.AcceptorError, zserial_wire.ZSerialError) as error:
+        fail(f"serial-acceptor: {error}")
+    if refused_controls != SERIAL_ACCEPTOR_CONTROLS:
+        fail(f"serial-acceptor: {refused_controls} controls, the checker pins {SERIAL_ACCEPTOR_CONTROLS}")
+    if cases != SERIAL_ACCEPTOR_CASES:
+        fail(f"serial-acceptor: the run judged {cases} cases, the checker pins {SERIAL_ACCEPTOR_CASES}")
+    if controls_only:
+        print(f"zenoh profile 0 serial-acceptor judge: reference holds {held} vectors, refused {refused_controls} corrupted inputs")
+        return 0
+    print(f"[zenoh-profile0] slice=serial-acceptor cases={cases} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 serial-acceptor check: the host acceptor opens and closes a session with a connector that writes z-serial frames")
+    return 0
+
+
 def tls_dependency_main(controls_only: bool) -> int:
     """The TLS stack builds for the bare-metal target, passes `cargo deny` under the policy as it stands, and reaches only the
     component library's optional feature. Every command runs once and the judge reads what it printed."""
@@ -6113,7 +6141,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -6272,6 +6300,8 @@ def main() -> int:
         return serial_frame_main(arguments.controls_only)
     if arguments.slice == "serial-link":
         return serial_link_main(arguments.controls_only)
+    if arguments.slice == "serial-acceptor":
+        return serial_acceptor_main(arguments.controls_only)
     if arguments.slice == "serial-device":
         return serial_device_main(arguments.controls_only)
     refused_controls = controls(arguments.slice)
