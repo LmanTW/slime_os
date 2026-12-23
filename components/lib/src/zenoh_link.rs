@@ -50,6 +50,10 @@ mod service_tests;
 mod caller_tests;
 
 #[cfg(test)]
+#[path = "zenoh_link/durability_tests.rs"]
+mod durability_tests;
+
+#[cfg(test)]
 #[path = "zenoh_link/entity_tests.rs"]
 mod entity_tests;
 
@@ -782,6 +786,57 @@ impl<
         let outcome = self
             .session
             .send_service_answer(key, zid, timestamp, gid, payload, &mut body)?;
+        let batch = outcome.batch(&body);
+        self.queue(batch)
+    }
+
+    /// Queues the declaration of `key` as the alias `alias`, which a history query names the topic by. Only a link with the
+    /// client role declares one. The owner reads the query a late subscriber then asks from the session, as it reads a token
+    /// set, and the link raises no notice for it.
+    pub fn declare_topic_alias(
+        &mut self,
+        handle: LinkHandle,
+        alias: u32,
+        key: &str,
+    ) -> Result<(), Error> {
+        self.check(handle)?;
+        if self.full() {
+            return Err(Error::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self
+            .session
+            .send_declare_topic_alias(alias, key, &mut body)?;
+        let batch = outcome.batch(&body);
+        self.queue(batch)
+    }
+
+    /// Queues one cached sample as a RESPONSE to the history query the session holds. The request stays open, so the owner
+    /// calls this once for each sample and then [`Self::end_history_query`]. A refused sample leaves the request held and
+    /// spends no sequence number. Only a link with the client role answers a history query.
+    pub fn send_history_sample(
+        &mut self,
+        handle: LinkHandle,
+        sample: &encode::HistorySample<'_>,
+    ) -> Result<(), Error> {
+        self.check(handle)?;
+        if self.full() {
+            return Err(Error::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self.session.send_history_sample(sample, &mut body)?;
+        let batch = outcome.batch(&body);
+        self.queue(batch)
+    }
+
+    /// Queues the end of the replies to the history query the session holds, after which the session holds no request.
+    pub fn end_history_query(&mut self, handle: LinkHandle) -> Result<(), Error> {
+        self.check(handle)?;
+        if self.full() {
+            return Err(Error::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self.session.send_response_final(&mut body)?;
         let batch = outcome.batch(&body);
         self.queue(batch)
     }
