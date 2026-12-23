@@ -1,0 +1,92 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a35d-0181-730e-ba44-310550d4c1f1" "zenoh-rmw-durability-link" "zenoh-transport"
+  "A client-role Profile 0 link answers a late subscriber's history query"
+  "A client-role session answers the two history queries of a late `transient_local` subscriber, and no link carries one. `LinkOf::absorb` drops the query events. The link has no method that declares the alias of a topic key, queues a cached sample or ends a request. So an owner of a link cannot serve a late subscriber. This item gives a link with the client role three methods. `declare_topic_alias` queues the alias of the topic key. `send_history_sample` queues one RESPONSE for a cached sample the owner passes. `end_history_query` queues the end of the request. The link raises no notice for a query. The owner reads the query and its parameter string from the session after a pump, as it reads a token set. So `Notice` gains no variant. The link serves one request at a time, as the session does. A host capture used a stock publisher and a stock late subscriber through `rmw_zenohd`. It shows the publisher ending the first request 0.24 ms before the second reached it. So the second request is fed after the first is ended.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_link.rs";
+      "components/lib/src/zenoh_link/**";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A second history request that arrives while the first is open. The session refuses it as `request-limit`, and the link closes on that refusal. The capture shows no such overlap, so no exam here judges it. A slow Slime publisher could meet it, and a later item would hold a second request." (h.fromHuman "Plan the link first" "Claude Code board questions \"Durability: the session refuses the stock subscriber's overlapping queries\" and \"Durability: overlap is not in the capture. Still fix the session?\", the second answered 2026-12-23, choosing to plan the link on one request at a time over fixing the session first and over stopping durability");
+      h.nonGoal "The cache. The owner holds the samples and passes each one, as the session item decided. A cache in the link would be a second place that decides what a sample is." h.agentDefault;
+      h.nonGoal "A notice for a query. The link raises none, and the owner reads the query from `session().peer_request()` and `peer_parameters()`." h.agentDefault;
+      h.nonGoal "The subscriber side, depth 1, keep-all history and a cache shorter than `_max`. The capture has a depth of 3 and a full cache." h.agentDefault;
+      h.nonGoal "The graph link. It reads no query message, and a second query path would repeat the first." h.agentDefault;
+      h.nonGoal "A link with no client role. It refuses the sample, and it declares nothing it did not declare before." h.agentDefault;
+      h.nonGoal "A change to the session, the decoder or the encoder. The link calls what `zenoh-rmw-durability` landed." h.agentDefault;
+      h.nonGoal "A component, a composition, a system spec or a QEMU gate that serves a late subscriber, and a live ROS run. This item judges the link on the host over a scripted byte stream and the captured bytes." h.agentDefault;
+    };
+    requirements = {
+      h.req "durability-link-declares-the-history"
+        "A client-role link queues two declarations, in order. The first is the topic alias. The second is the history alias and its queryable with the info extension. Each takes the next sequence number after the OPEN_SYN. The bytes equal what the session writes for the same calls, behind a stream length, in both feeding modes."
+        { "zenoh_rmw_durability_link_check"; };
+      h.req "durability-link-holds-the-query"
+        "After the router's REQUEST is fed and the link pumped, the session of the link holds the request's id and parameter string. The link has raised no notice for it. The owner drains the notices before the request and counts none after it. Both captured requests are judged, the wildcard query and the direct query."
+        { "zenoh_rmw_durability_link_check"; };
+      h.req "durability-link-answers-the-query"
+        "For each request the link queues one FRAME for each of the three cached samples, then one FRAME for the end. Each takes the next sequence number and the request's own id. The bytes equal the stock publisher's messages, as the session exam rebuilds them. The session then holds no request."
+        { "zenoh_rmw_durability_link_check"; };
+      h.req "durability-link-refuses-what-must-stay-refused"
+        "A link with no client role refuses a sample as `invalid-config`. A client-role link refuses six inputs, each by name. Two are a sample and an end with no request held. One is a topic alias before the session is open. One is a sample while the send slot holds a batch. One is a topic alias with a key over the bound. One is a sample whose entity id is over `0x7F`. Each refusal wrote no byte of its own to the stream. After a refusal that can be retried, the same call is queued. The retry of a refused sample writes the bytes the first try would have written, at the sequence number after the batch that filled the slot. After a refused sample the request is still held."
+        { "zenoh_rmw_durability_link_check"; };
+      h.req "defaults-unchanged"
+        "A link built as before behaves exactly as before. The exams of the links, the client role, the client Put, the token, the entity, the nodes and the topics are reproduced unchanged. So are the graph-client, service, caller, service link, link caller and durability exams."
+        { "zenoh_links_check"; "zenoh_rmw_client_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_token_check"; "zenoh_rmw_entity_check"; "zenoh_rmw_nodes_check"; "zenoh_rmw_topics_check"; "zenoh_rmw_graph_client_check"; "zenoh_rmw_service_check"; "zenoh_rmw_caller_check"; "zenoh_rmw_service_link_check"; "zenoh_rmw_link_caller_check"; "zenoh_rmw_durability_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 123 corrupted records before it judges the real run: 103 mutated transcripts and 20 corrupted captures. No two of them are the same record."
+        { "zenoh_rmw_durability_link_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_durability_link_check" {
+        h.count "casesObserved" 37;
+        h.count "negativeControlsRefused" 123;
+      };
+      h.observed "zenoh_links_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_client_put_check";
+      h.observed "zenoh_rmw_token_check";
+      h.observed "zenoh_rmw_entity_check";
+      h.observed "zenoh_rmw_nodes_check";
+      h.observed "zenoh_rmw_topics_check";
+      h.observed "zenoh_rmw_graph_client_check";
+      h.observed "zenoh_rmw_service_check";
+      h.observed "zenoh_rmw_caller_check";
+      h.observed "zenoh_rmw_service_link_check";
+      h.observed "zenoh_rmw_link_caller_check";
+      h.observed "zenoh_rmw_durability_check";
+    };
+    decisions = {
+      h.decided "no-notice-for-a-query"
+        "The link raises no notice for a query, and the owner reads the query from the session after a pump."
+        "a `Notice` variant breaks the matches on `Notice` in three files outside this item's owns, and the service link took the same route"
+        h.agentDefault
+        { "durability-link-holds-the-query"; };
+      h.decided "the-link-passes-the-sample-through"
+        "The owner passes each cached sample as a `HistorySample`, and the link writes it and keeps nothing."
+        "the session parses no message. The owner is the one place that knows what a sample is. A copy in the link would decide that for every owner"
+        h.agentDefault
+        { "durability-link-answers-the-query"; };
+      h.decided "one-request-at-a-time"
+        "The exam feeds the second request after the first is ended, and it does not judge an overlap."
+        "the capture shows the publisher ending the first request 0.24 ms before the second reached it. A scratch run showed the session refuses an overlapping request as `request-limit`. Judging an overlap would pin a refusal no stock run meets"
+        (h.fromHuman "Plan the link first" "Claude Code board questions \"Durability: the session refuses the stock subscriber's overlapping queries\" and \"Durability: overlap is not in the capture. Still fix the session?\", the second answered 2026-12-23, choosing to plan the link on one request at a time over fixing the session first and over stopping durability")
+        { "durability-link-answers-the-query"; };
+      h.decided "a-refusal-leaves-no-trace"
+        "A refused topic alias leaves the session without it, and a refused sample leaves the request held."
+        "a busy slot is a state the owner meets, so the owner retries. A link that kept half of a refused call would refuse the retry"
+        h.agentDefault
+        { "durability-link-refuses-what-must-stay-refused"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the host exam and this item land in a planning pull request. The implementation pull request changes only the paths in owns"
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "durability-link-declares-the-history"; };
+    };
+  };
+
+item
