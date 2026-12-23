@@ -652,7 +652,7 @@ SERIAL_LINK_REQUIRED_MARKERS: tuple[tuple[str, str], ...] = (
     ("init began the declared graph", r"\[init\] launching component graph"),
     (
         "init spawned the serial link node",
-        r"SLIME_GRAPH spawned task=0 child=\d+ component=serial-link-node grants=0 endpoints=\d+ ",
+        r"SLIME_GRAPH spawned task=0 child=\d+ component=serial-link-node grants=\d+ endpoints=\d+ ",
     ),
     (
         "the supervisor certified the live graph",

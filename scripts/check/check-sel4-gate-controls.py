@@ -44,6 +44,8 @@ GATES: tuple[tuple[str, str, int], ...] = (
     ("sel4_io_network_plane", "check/check-sel4-io-network-plane.py", 304),
     # 109 for the product, pwm and mavlink arms, plus the serial arm's 40-marker
     # chain, its probe's 11-line chain and its 2 markers no other arm declares.
+    # That is 162. The serial link arm adds its 13-marker chain and its 4 node
+    # lines, which gives 179. Its 3 unordered markers match ones already counted.
     ("sel4_component_graph", "check/check-sel4-component-graph.py", 179),
     ("sel4_crossing_plane", "check/check-sel4-crossing-plane.py", 10),
     ("sel4_loan_plane", "check/check-sel4-loan-plane.py", 46),
