@@ -61,8 +61,9 @@ UNTOUCHED = (
     "topic-alias-with-a-key-over-the-bound",
     "sample-with-an-entity-id-over-0x7f",
 )
-# The two after which the same declaration is queued, because the cause is gone or the refused key took no alias slot.
-RETRIED = ("topic-alias-before-the-session-is-open", "topic-alias-with-a-key-over-the-bound")
+# The three after which the same call is queued. A declaration is queued once the cause is gone or the refused key took no
+# alias slot. A sample is queued once the send slot is free, at the next sequence number and with every byte of the first try.
+RETRIED = ("topic-alias-before-the-session-is-open", "topic-alias-with-a-key-over-the-bound", BUSY_SAMPLE)
 # The two after which the request is still held.
 KEPT = (BUSY_SAMPLE, "sample-with-an-entity-id-over-0x7f")
 # The busy refusal leaves a token waiting in the send slot. It is the token declared after the topic alias and the queryable, so
@@ -105,6 +106,13 @@ def before_request(ack_hex: str) -> bytes:
     return b"".join(framed(dx.written(step, ack_hex)) for step in dx.STEPS)
 
 
+def first_sample_bytes() -> bytes:
+    """What the busy sample writes once the send slot is free: the first cached sample of the first request, behind its stream
+    length, at the sequence number the first request's answer would have given it. The refused try spent no sequence number, so
+    a retry writes the bytes the first try would have."""
+    return framed(dx.answer_frames()[0])
+
+
 def answer_bytes(request_id: int) -> bytes:
     """What the link wrote for the request `request_id`: one FRAME for each cached sample, then one for the end."""
     responses, _messages = dx.split_replies()
@@ -138,6 +146,8 @@ def good_lines() -> list[str]:
             lines.append(f"{KIND} untouched {refused} wrote={hexed(filler_bytes())}")
         if refused in RETRIED:
             lines.append(f"{KIND} retried {refused} retry=queued")
+        if refused == BUSY_SAMPLE:
+            lines.append(f"{KIND} resent {refused} wrote={hexed(first_sample_bytes())}")
         if refused in KEPT:
             lines.append(f"{KIND} kept {refused} request={requests[0]['id']}")
     return lines
@@ -183,7 +193,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
 
     kinds = {
         kind: [i for i, line in enumerate(good) if line.startswith(f"{KIND} {kind} ")]
-        for kind in ("fed", "sent", "request", "notices", "answered", "ok", "refused", "untouched", "retried", "kept")
+        for kind in ("fed", "sent", "request", "notices", "answered", "ok", "refused", "untouched", "retried", "kept", "resent")
     }
     out: list[tuple[str, list[str]]] = [
         ("an empty transcript", []),
@@ -235,6 +245,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     busy_untouched = next(i for i in kinds["untouched"] if f" {BUSY_SAMPLE} " in good[i])
     kept_busy = next(i for i in kinds["kept"] if f" {BUSY_SAMPLE} " in good[i])
     kept_entity = next(i for i in kinds["kept"] if " sample-with-an-entity-id-over-0x7f " in good[i])
+    retried = {label: next(i for i in kinds["retried"] if f" {label} " in good[i]) for label in RETRIED}
     out += [
         ("a queryable declared without the info extension", sent_with(lambda s: s.replace(queryable, queryable[:-4], 1))),
         ("a topic alias written after the queryable", sent_with(lambda s: s.replace(alias + queryable, queryable + alias, 1))),
@@ -264,8 +275,14 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a busy sample that dropped the request", replaced(kept_busy, good[kept_busy].replace("request=1", "request=none", 1))),
         ("a busy sample that kept another request", replaced(kept_busy, good[kept_busy].replace("request=1", "request=2", 1))),
         ("a refused entity id that dropped the request", replaced(kept_entity, good[kept_entity].replace("request=1", "request=none", 1))),
-        ("a topic alias kept after it was refused before the session opened", replaced(kinds["retried"][0], good[kinds["retried"][0]].replace("retry=queued", "retry=request-limit", 1))),
-        ("an alias kept after a key over the bound", replaced(kinds["retried"][1], good[kinds["retried"][1]].replace("retry=queued", "retry=over-bound", 1))),
+        ("a topic alias kept after it was refused before the session opened", replaced(retried["topic-alias-before-the-session-is-open"], good[retried["topic-alias-before-the-session-is-open"]].replace("retry=queued", "retry=request-limit", 1))),
+        ("an alias kept after a key over the bound", replaced(retried["topic-alias-with-a-key-over-the-bound"], good[retried["topic-alias-with-a-key-over-the-bound"]].replace("retry=queued", "retry=over-bound", 1))),
+        ("a busy sample whose retry was refused", replaced(retried[BUSY_SAMPLE], good[retried[BUSY_SAMPLE]].replace("retry=queued", "retry=send-busy", 1))),
+        ("a busy sample whose retry was never tried", replaced(retried[BUSY_SAMPLE], good[retried[BUSY_SAMPLE]].replace("retry=queued", "retry=-", 1))),
+        ("a busy sample whose retry wrote nothing", replaced(kinds["resent"][0], good[kinds["resent"][0]].rsplit("=", 1)[0] + "=-")),
+        ("a busy sample whose retry took the sequence number of the refused try", replaced(kinds["resent"][0], good[kinds["resent"][0]].replace(f"25{dx.ANSWER_SN:02x}fb01", f"25{dx.ANSWER_SN + 1:02x}fb01", 1))),
+        ("a busy sample whose retry wrote the end of the request", replaced(kinds["resent"][0], good[kinds["resent"][0]].replace(f"25{dx.ANSWER_SN:02x}fb01", f"25{dx.ANSWER_SN:02x}9a01", 1))),
+        ("a busy sample whose retry wrote the second sample", replaced(kinds["resent"][0], good[kinds["resent"][0]].replace(hexed(first_sample_bytes()), framed(dx.answer_frames()[1]).hex(), 1))),
     ]
     return out
 
@@ -297,9 +314,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 35
+PINNED_CASES = 37
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 114
+PINNED_CONTROLS = 122
 
 
 def item_pins() -> tuple[int, int]:
