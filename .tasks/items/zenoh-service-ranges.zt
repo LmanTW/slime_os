@@ -1,0 +1,89 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a344-9374-765e-b92b-2ebe1487e66c" "zenoh-service-ranges" "zenoh-service-core"
+  "The Zenoh service core stores a sample in a cell of a lent arena"
+  "The Zenoh service core holds each sample inline, as `[u8; P]` in every ring slot of every holder, and its type carries `P`. The size of the core grows with the payload bound, and the service is built with a payload bound of 12 bytes. At 8176 bytes the four holders of the service with four slots each would hold about 130 KB inline, against a declared stack of 32768 bytes, so a larger payload cannot be reached by raising `P`. This item changes where a sample lives. Each ring slot owns one fixed cell of an arena that the owner lends on each call, and the cell is as long as the session's payload bound. The core drops `P` from its type, and `OverLink` drops it too. The core is built with a cell length, which must equal the session's payload bound, and each call that reads or writes a sample takes the arena. The size of the core no longer depends on the payload. The service still declares 12 bytes, so no booted behavior changes. This item is the first step of `docs/plans/zenoh-service-configuration.md`: later items take a heap-mode link and a declared payload.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_service.rs";
+      "components/lib/src/zenoh_service/**";
+      "components/lib/src/zenoh_service_link.rs";
+      "components/lib/src/zenoh_service_link/**";
+      "components/lib/src/zenoh_service_server.rs";
+      "components/lib/src/zenoh_service_server/**";
+      "components/lib/src/zenoh_service_server_roster.rs";
+      "components/lib/src/zenoh_service_stack.rs";
+      "components/lib/src/zenoh_service_ranges.rs";
+      "components/lib/src/zenoh_service_ranges/**";
+      "components/lib/src/lib.rs";
+      "components/lib/tests/zenoh_service_settled.rs";
+      "components/services/zenoh-service/src/**";
+    };
+    nonGoals = {
+      h.nonGoal "A payload above 12 bytes in the service. The service keeps declaring 12 bytes. This item makes the core able to hold more, and a later item declares it." h.agentDefault;
+      h.nonGoal "A heap-mode link. The core still refuses a session that reassembles fragments. The plan's next step accepts one." h.agentDefault;
+      h.nonGoal "A change to `Limits::honored_by`, to the limits record or to the grants table. The service still refuses a record whose `sample_bytes` or `ring_slots` differs from its ceilings." h.agentDefault;
+      h.nonGoal "The holder wire. A holder still takes and publishes at most one data page. The client contract is another agent's lane." h.agentDefault;
+      h.nonGoal "A change to the retained exams, their judges or their pins. `zenoh_service_check` still judges 59 cases and 155 controls, and the Rust test keeps printing the same lines." h.agentDefault;
+      h.nonGoal "A fifth holder, more rows, or any other count. `HOLDERS` and `ROWS` stay as they are." h.agentDefault;
+      h.nonGoal "A judge that reads the core. The judge reads what the Rust test prints and compares digests of payloads it writes from a seed, so a test that printed the expected lines without driving the core would pass. The implementation review checks that the test calls the core." h.agentDefault;
+      h.nonGoal "A cell of 4080 or 8176 bytes, or a core of four holders and six rows, in this exam. It runs two cells, 12 and 1024 bytes. `zenoh_service_stack_check` runs the service size and must keep passing." h.agentDefault;
+      h.nonGoal "A place for the arena of the service. The arena is memory the owner declares beyond the core, and `zenoh_service_stack_check` counts it only if the Rust stack test prints it. The implementation adds the arena to the `locals` line of `components/lib/src/zenoh_service_stack.rs`, which `owns` covers, so the stack judge's need keeps the sample bytes it counted inside the core before. That judge bounds each printed value and pins none, so it accepts the larger line, and it is a grader that this item does not change. If the service cannot hold the arena in its declared stack, the implementation stops and a planning change decides where it lives." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-sample-lives-in-a-cell"
+        "The core is built with 12 and with 1024 bytes of cell, over the same holders and ring slots. In each, a publication whose payload fills the cell is taken intact by the publisher and by a second subscriber. The two takers read the same 12 and 1024 bytes the judge wrote from a seed, compared by length and digest."
+        { "zenoh_service_ranges_check"; };
+      h.req "the-size-of-the-core-does-not-depend-on-the-cell"
+        "The core prints its size for each of the two cells, and the two sizes are equal and below the 12288 bytes that three holders of four slots take if each slot holds 1024 payload bytes inline. The judge pins no size, so a smaller honest core is accepted. A core that grows with its cell is refused, and so is an equal pair of cores that hold their slots inline."
+        { "zenoh_service_ranges_check"; };
+      h.req "a-full-ring-keeps-the-newest-samples-intact"
+        "A ring of four that nobody takes from keeps the newest four of six publications, counts two lost, and says so once. A short sample stored over the cell of a long one carries its own length and its own bytes, and nothing of the long sample before it."
+        { "zenoh_service_ranges_check"; };
+      h.req "the-core-refuses-what-its-arena-cannot-hold"
+        "A payload one byte over the cell is refused as `too-large`. A core built with a cell that differs from the session's payload bound is refused as `invalid-grants`. An arena one byte shorter than the holders and slots need is refused as `arena-too-small`. A refused call changes no ring: after the three refusals, the reader's ring holds the same samples and counts the same loss as before them."
+        { "zenoh_service_ranges_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 94 corrupted records before it judges the real run. Ninety-two change the transcript, one is two honest cores of different sizes, and one is two equal cores that hold their slots inline. No two of the 92 are the same record."
+        { "zenoh_service_ranges_check"; };
+      h.req "retained-exams-unchanged"
+        "The service, the link, the stack and the server exams, and the booted two-holder composition, are reproduced unchanged. The Rust test of the service exam prints the same 59 cases it printed before, including the refusal of a slot size that differs from the session's payload bound."
+        { "zenoh_service_check"; "zenoh_service_link_check"; "zenoh_service_stack_check"; "zenoh_service_server_check"; "zenoh_service_booted_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_ranges_check" {
+        h.count "casesObserved" 35;
+        h.count "negativeControlsRefused" 94;
+      };
+      h.observed "zenoh_service_check";
+      h.observed "zenoh_service_link_check";
+      h.observed "zenoh_service_stack_check";
+      h.observed "zenoh_service_server_check";
+      h.observed "zenoh_service_booted_check";
+    };
+    decisions = {
+      h.decided "ranges-into-a-lent-arena"
+        "A ring slot owns one fixed cell of an arena the owner lends on each call. The core does not own the payload bytes."
+        "an inline sample of 8176 bytes in four slots of four holders is about 130 KB against a stack of 32 KiB, and the heap-mode link of the plan stores a sample as a range of a lent buffer, so both paths end in the same shape"
+        (h.fromHuman "Ranges into a lent arena" "Claude Code board question \"How should the Zenoh core store samples above 12 bytes?\", answered 2026-12-18, choosing it over inline slots with an at-most ceiling and over a small fixed ceiling")
+        { "a-sample-lives-in-a-cell"; "the-size-of-the-core-does-not-depend-on-the-cell"; };
+      h.decided "the-cell-is-the-payload-bound"
+        "The cell is as long as the session's payload bound, and the core is built with that length. A core built with another length is refused as `invalid-grants`."
+        "the retained requirement that refuses a slot size which differs from the session's payload bound stays true, so no area requirement is superseded and the 59 cases of the retained exam stay as they are"
+        h.agentDefault
+        { "the-core-refuses-what-its-arena-cannot-hold"; "retained-exams-unchanged"; };
+      h.decided "the-arena-is-lent-on-each-call"
+        "Each call that stores or reads a sample takes the arena as an argument. The core keeps no reference to it."
+        "the core already takes the session on each call and owns no storage of the link, and a stored reference would bind the core to the owner's lifetime"
+        h.agentDefault
+        { "a-sample-lives-in-a-cell"; };
+      h.decided "grader-first"
+        "The judge, the slice, the recipe and this item land in a planning pull request, and the implementation pull request changes only the paths in owns."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "controls-are-refused"; };
+    };
+  };
+
+item

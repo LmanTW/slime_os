@@ -642,6 +642,15 @@ zenoh_service_client_abort_check:
 zenoh_service_link_check:
     python3 scripts/check/check-zenoh-profile0.py --slice service-link
 
+# Judges how the Zenoh service core stores a sample. Each ring slot owns one cell of an arena the owner lends, so the size of
+# the core does not depend on the payload bound. The Rust test builds the core with a 12-byte cell and with a 1024-byte
+# cell, and prints what each holder took. The judge writes the payloads from a seed and compares digests. The expectation
+# is scripts/lib/zenoh_service_ranges_exam.py. Nothing here needs a registry. The recipe is in no aggregate. It fails until
+# the core lands.
+[group('hardware')]
+zenoh_service_ranges_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice service-ranges
+
 # Judges the stack the Zenoh service needs at a stated size of 4 holders, 6 rows and 64-byte samples, and at the size the
 # component is built for. A Rust test prints the `size_of` of each part and the depth of the call path, which it measures
 # by painting free stack. The judge requires each part within the overhead of contracts/zenoh-service-grants/v1 and the
