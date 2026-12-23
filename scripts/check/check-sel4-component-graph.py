@@ -33,6 +33,7 @@ from typing import NamedTuple, NoReturn
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 
+import zenoh_serial_acceptor  # noqa: E402
 from devloop_observations import record as record_observations  # noqa: E402
 from harness import (  # noqa: E402
     GENERATION_COMPOSITIONS,
@@ -632,6 +633,47 @@ SERIAL_READ_VALUES = r"\[serial-probe\] read bytes=(\d+) reads=(\d+) data=([0-9a
 SERIAL_READ_LIMIT = 16
 
 
+# The serial link plane runs `serial-link-node`, a connector link over the second serial port, in place of the probe. The host end is
+# `zenoh_serial_acceptor`. This arm pins the component's own lines and the acceptor's evidence. It pins no executable count, no grant
+# count and no slot, because the root prints those from the composition and no boot had run when the arm was written.
+SERIAL_LINK_GENERATION = 181
+SERIAL_LINK_HOLD_MARKERS: tuple[str, ...] = (
+    r"\[serial-link\] role connector",
+    r"\[serial-link\] session open",
+    r"\[serial-link\] session closing",
+    r"\[serial-link\] session closed",
+)
+SERIAL_LINK_REQUIRED_MARKERS: tuple[tuple[str, str], ...] = (
+    (
+        "generation admitted",
+        rf"SLIME_ROOT generation admitted number={SERIAL_LINK_GENERATION} executables=\d+ instances=\d+ grants=\d+ ",
+    ),
+    ("authority manifest reported", r"SLIME_ROOT authority manifest=\["),
+    ("init began the declared graph", r"\[init\] launching component graph"),
+    (
+        "init spawned the serial link node",
+        r"SLIME_GRAPH spawned task=0 child=\d+ component=serial-link-node grants=0 endpoints=\d+ ",
+    ),
+    (
+        "the supervisor certified the live graph",
+        rf"SLIME_GRAPH healthy generation={SERIAL_LINK_GENERATION} instances=[0-9a-f]{{16}} required=\d+ live=\d+ idle=\d+ failed=0",
+    ),
+    ("init kept the product graph resident", r"\[init\] product services resident"),
+    ("Slisp displayed its prompt", r"slisp> "),
+    ("Slisp entered resident input wait", INPUT_WAIT_MARKER),
+    ("Slisp received uninterrupted QEMU serial input", r"\(\+ 1 1\)\n=> 2"),
+    ("Slisp requested sysinfo through spawn-service", r"sysinfo\n\[spawn-service\] request"),
+    ("sysinfo completed through the generation profile", r"\[sysinfo\] spawned through profile"),
+    ("sysinfo exited cleanly", r"SLIME_GRAPH component exit task=\d+ status=0"),
+    ("Slisp reported the accepted spawn", TERMINAL_MARKER),
+)
+SERIAL_LINK_UNORDERED: tuple[str, ...] = (
+    r"\[pl011-driver\] port bound fifo=16",
+    SUPERVISION_COLLECTED,
+    SPAWN_SERVICE_READY,
+)
+
+
 class Composition(NamedTuple):
     closure: str
     fixture: Path
@@ -646,6 +688,8 @@ class Composition(NamedTuple):
     cadence: bool = False
     # The arm attaches QEMU's second serial port and is its host end.
     serial_peer: bool = False
+    # The host end answers a Zenoh connector over z-serial frames, and sends no burst.
+    serial_link: bool = False
 
 
 COMPOSITIONS: dict[str, Composition] = {
@@ -715,6 +759,24 @@ COMPOSITIONS: dict[str, Composition] = {
         hold=SERIAL_HOLD_MARKERS,
         serial_peer=True,
     ),
+    "sel4-serial-link": Composition(
+        closure="sel4-serial-link",
+        fixture=GENERATION_COMPOSITIONS / "sel4-serial-link.zti",
+        required=SERIAL_LINK_REQUIRED_MARKERS,
+        unordered=SERIAL_LINK_UNORDERED,
+        commands=("(+ 1 1)\n", "sysinfo\n"),
+        terminal=TERMINAL_MARKER,
+        summary=(
+            "seL4 serial link check: init launched the pl011 driver on QEMU virt's "
+            "second serial port and a connector link that wrote its INIT_SYN, its "
+            "OPEN_SYN and its CLOSE as z-serial frames; the host acceptor read each "
+            "frame as the reference requires and answered with an INIT_ACK and an "
+            "OPEN_ACK; the console still evaluated input and launched sysinfo"
+        ),
+        hold=SERIAL_LINK_HOLD_MARKERS,
+        serial_peer=True,
+        serial_link=True,
+    ),
 }
 # Every arm for the gate control, which mutates every marker of each.
 CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
@@ -724,6 +786,8 @@ CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("mavlink heartbeat sequence", MAVLINK_BEAT_MARKERS),
     ("serial marker sequence", tuple(pattern for _, pattern in SERIAL_REQUIRED_MARKERS)),
     ("serial probe sequence", SERIAL_HOLD_MARKERS),
+    ("serial link marker sequence", tuple(pattern for _, pattern in SERIAL_LINK_REQUIRED_MARKERS)),
+    ("serial link node sequence", SERIAL_LINK_HOLD_MARKERS),
 ) + tuple(
     ("order-independent marker", (pattern,))
     for pattern in dict.fromkeys(
@@ -731,6 +795,7 @@ CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
         + PWM_EXPECTED_UNORDERED
         + MAVLINK_EXPECTED_UNORDERED
         + SERIAL_EXPECTED_UNORDERED
+        + SERIAL_LINK_UNORDERED
     )
 )
 
@@ -796,6 +861,7 @@ FAILURE_MARKERS: tuple[str, ...] = (
     # IO9: the producer's and the serial driver's fatal paths.
     r"\[mavlink-heartbeat\] FAIL ",
     r"\[uart16550-driver\] fail: ",
+    r"\[serial-link\] fail: ",
     # The second serial port's driver and its probe, which reports a reply it
     # did not expect here rather than stopping short of its chain.
     r"\[pl011-driver\] fail: ",
@@ -951,6 +1017,50 @@ class SerialPeer:
             return bytes(self.received)
 
 
+class SerialAcceptorPeer(SerialPeer):
+    """The host end of the second port for the serial link plane: it answers a connector instead of sending a burst.
+
+    Every chunk QEMU delivers goes to `zenoh_serial_acceptor.Acceptor`, and the bytes it returns are written back at once. A frame the
+    acceptor refuses stops the reply and is kept as the error the gate reports.
+    """
+
+    def __init__(self) -> None:
+        self.acceptor = zenoh_serial_acceptor.Acceptor()
+        self.answered = bytearray()
+        self.error: str | None = None
+        super().__init__()
+
+    def serve(self) -> None:
+        try:
+            connection, _ = self.listener.accept()
+        except OSError:
+            return
+        self.connection = connection
+        self.connected.set()
+        while True:
+            try:
+                chunk = connection.recv(4096)
+            except OSError:
+                return
+            if not chunk:
+                return
+            with self.lock:
+                self.received.extend(chunk)
+                if self.error is not None:
+                    continue
+                try:
+                    reply = self.acceptor.feed(chunk)
+                except zenoh_serial_acceptor.AcceptorError as error:
+                    self.error = str(error)
+                    continue
+                self.answered.extend(reply)
+            if reply:
+                try:
+                    connection.sendall(reply)
+                except OSError:
+                    return
+
+
 def check_manifest(image_path: Path, manifest_path: Path, platform: str) -> dict[str, object]:
     manifest = verify_identity(
         manifest_path,
@@ -985,7 +1095,7 @@ def boot(
     """
     input_wait = re.compile(INPUT_WAIT_MARKER)
     hold = re.compile(composition.hold[-1]) if composition.hold else None
-    send = re.compile(SERIAL_SEND_MARKER) if peer is not None else None
+    send = re.compile(SERIAL_SEND_MARKER) if type(peer) is SerialPeer else None
     terminal = re.compile(composition.terminal)
     collected = re.compile(SUPERVISION_COLLECTED)
     failures = re.compile("|".join(FAILURE_MARKERS))
@@ -1257,6 +1367,28 @@ def check_serial_evidence(transcript: str, received: bytes) -> None:
     )
 
 
+def check_serial_link_evidence(peer: SerialAcceptorPeer, received: bytes) -> None:
+    """The acceptor read the connector's three frames as the reference requires and answered with the reference's two."""
+    if peer.error is not None:
+        fail(f"the serial link acceptor refused the guest: {peer.error}")
+    stream = b"".join(zenoh_serial_acceptor.honest_connector())
+    if received != stream:
+        fail(f"the host end of the second serial port received {received.hex() or 'nothing'}, the connector writes {stream.hex()}")
+    if not peer.acceptor.closed or peer.acceptor.dropped != 0:
+        fail(f"the acceptor is at stage {peer.acceptor.stage} with {peer.acceptor.dropped} dropped frames, and not closed")
+    if bytes(peer.answered) != zenoh_serial_acceptor.honest_answer():
+        fail(f"the acceptor answered {bytes(peer.answered).hex()}, the reference answers {zenoh_serial_acceptor.honest_answer().hex()}")
+    record_observations(
+        casesObserved=len(peer.acceptor.frames),
+        bytesObserved=len(received) + len(peer.answered),
+    )
+    print(
+        f"serial link evidence: {len(peer.acceptor.frames)} frames read and {len(peer.answered)} bytes answered, "
+        f"{len(received) + len(peer.answered)} bytes verified on both ends",
+        flush=True,
+    )
+
+
 def check_cadence(transcript: str, beats: int) -> None:
     """Judge the producer's grid by its own arithmetic, not by wall time.
 
@@ -1355,7 +1487,7 @@ def main() -> None:
         image_path = IMAGE
         manifest = {}
     check_deleted_compatibility_surface()
-    peer = SerialPeer() if composition.serial_peer else None
+    peer = (SerialAcceptorPeer() if composition.serial_link else SerialPeer()) if composition.serial_peer else None
     try:
         transcript = boot(manifest, arguments.platform, image_path, composition, peer)
     finally:
@@ -1364,7 +1496,10 @@ def main() -> None:
         arguments.transcript.parent.mkdir(parents=True, exist_ok=True)
         arguments.transcript.write_text(transcript + "\n", encoding="utf-8")
     check_transcript(transcript, composition)
-    if composition.serial_peer:
+    if composition.serial_link:
+        assert isinstance(peer, SerialAcceptorPeer)
+        check_serial_link_evidence(peer, received)
+    elif composition.serial_peer:
         check_serial_evidence(transcript, received)
     print(f"{composition.summary} on {arguments.platform}")
 
