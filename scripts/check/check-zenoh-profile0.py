@@ -187,6 +187,7 @@ import zenoh_rmw_durability_exam
 import zenoh_rmw_link_caller_exam
 import zenoh_rmw_service_exam
 import zenoh_rmw_service_link_exam
+import zenoh_rmw_durability_link_exam
 import zenoh_rmw_graph_client_exam
 import zenoh_rmw_graph_put_exam
 import zenoh_rmw_graph_token_exam
@@ -2767,6 +2768,63 @@ def rmw_service_link_main(controls_only: bool) -> int:
     print(f"[zenoh-profile0] slice=rmw-service-link cases={cases} refusals={refusals} controls={refused_controls}")
     devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
     print("zenoh profile 0 rmw-service-link check: a client-role link declared a ROS service, held the call its router forwarded and queued the answer, and a link with no client role still refused it")
+    return 0
+
+
+RMW_DURABILITY_LINK_FILTER = "zenoh_link::durability_tests::"
+# The exam's own Rust tests, by name: a filter that matches nothing passes silently.
+RMW_DURABILITY_LINK_TESTS = tuple(f"zenoh_link::durability_tests::{name}" for name in (
+    "the_durability_link_exam",
+))
+
+
+def exam_lines_durability_link(output: str) -> list[str]:
+    """The `[zenoh-exam] durabilitylink ...` lines of a run, with the marker removed."""
+    return [line for line in exam_lines(output) if line.startswith("durabilitylink ")]
+
+
+def run_rmw_durability_link() -> list[str]:
+    # The capture reaches the Rust test only through this variable, one run to a line: name, INIT_ACK, OPEN_ACK and the two
+    # REQUEST FRAMEs the router forwarded.
+    exam = zenoh_rmw_durability_link_exam
+    rows = " ".join((exam.NAME, exam.dx.data.INIT_ACK, exam.dx.data.OPEN_ACK, *exam.dx.data.REQUESTS))
+    stdout, output = cargo_tests((RMW_DURABILITY_LINK_FILTER,), {**_os.environ, "ZENOH_RMW_DURABILITY_RUNS": rows})
+    passed = tests_passed(output)
+    missing = [name for name in RMW_DURABILITY_LINK_TESTS if name not in passed]
+    if missing:
+        fail(f"rmw-durability-link: the exam's tests did not run and pass ({len(missing)} of {len(RMW_DURABILITY_LINK_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines_durability_link(stdout)
+
+
+def rmw_durability_link_main(controls_only: bool) -> int:
+    sample = "\n".join(f"test {name} ... ok" for name in RMW_DURABILITY_LINK_TESTS[1:])
+    if all(name in tests_passed(sample) for name in RMW_DURABILITY_LINK_TESTS):
+        fail("control: a run with an rmw-durability-link exam test missing was read as complete")
+    exam = zenoh_rmw_durability_link_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        positive, refusals = exam.judge(exam.good_lines())
+    except exam.DurabilityLinkExamError as error:
+        fail(str(error))
+    if positive + refusals != exam.PINNED_CASES:
+        fail(f"rmw-durability-link: an honest transcript is {positive + refusals} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-durability-link: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"rmw-durability-link: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-durability-link: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 rmw-durability-link judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = exam.judge(run_rmw_durability_link())
+    except exam.DurabilityLinkExamError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=rmw-durability-link cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 rmw-durability-link check: a client-role link declared the topic alias, queued the cached samples of a history query and its end, and a link with no client role still refused them")
     return 0
 
 
@@ -6055,7 +6113,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-link-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -6096,6 +6154,8 @@ def main() -> int:
         return rmw_caller_main(arguments.controls_only)
     if arguments.slice == "rmw-durability":
         return rmw_durability_main(arguments.controls_only)
+    if arguments.slice == "rmw-durability-link":
+        return rmw_durability_link_main(arguments.controls_only)
     if arguments.slice == "rmw-graph-token":
         return rmw_graph_token_main(arguments.controls_only)
     if arguments.slice == "rmw-graph-put":

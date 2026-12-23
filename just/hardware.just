@@ -217,6 +217,17 @@ zenoh_rmw_service_link_check:
 zenoh_rmw_link_caller_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-link-caller
 
+# Judges a Profile 0 link with the client role that answers a late subscriber's history query. The session answers one, and the
+# link ignores query events and has no call that declares the topic alias, queues a cached sample or ends a request. The Rust
+# test drives the link through the handshake and the two REQUEST frames of scripts/lib/zenoh_rmw_durability_data.py, over a
+# scripted byte stream: the link queues the declarations, the owner reads each query from the session after a pump, and the link
+# queues one RESPONSE for each cached sample the owner passes, then the end. A link with no client role refuses the sample. The
+# expectation is scripts/lib/zenoh_rmw_durability_link_exam.py. Nothing here needs a registry or a ROS install. The recipe fails
+# until the link answers the query.
+[group('hardware')]
+zenoh_rmw_durability_link_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-durability-link
+
 # Judges a Profile 0 session with the client role that answers a late subscriber's history query. A ROS publisher with
 # transient_local durability keeps its last samples, and rmw_zenoh_cpp serves them as a Zenoh query on <topic>/@adv/**: the
 # REQUEST carries the target 1, a timeout of the largest 64-bit value and the parameters _max=3;_anyke, and the publisher
