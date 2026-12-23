@@ -59,8 +59,8 @@ DERIVED = (
     "contracts/system-test-run/v1/runs/",
     "contracts/system-test-run/v2/runs/",
 )
-PROCESS = (".github/", "docs/", ".agents/", ".claude/", "scripts/spec/", "roadmap/", ".devloop/", "contracts/task/", "contracts/observation/")
-PROCESS_FILES = ("HUMAN_OWNERS", "AGENT_ACCOUNTS", rules.REVIEW_AGENTS, "specs/allowed_signers", "specs/targets.toml", "specs/schema.zt", "specs/helpers.zt", "specs/legacy.zt")
+PROCESS = (".github/", ".gitlab/", "docs/", ".agents/", ".claude/", "scripts/spec/", "roadmap/", ".devloop/", "contracts/task/", "contracts/observation/")
+PROCESS_FILES = (".gitlab-ci.yml", "HUMAN_OWNERS", "AGENT_ACCOUNTS", rules.REVIEW_AGENTS, "specs/allowed_signers", "specs/targets.toml", "specs/schema.zt", "specs/helpers.zt", "specs/legacy.zt")
 APPROVED_PATHS = ("scripts/spec/", "contracts/task/", "contracts/observation/")
 APPROVED_FILES = ("HUMAN_OWNERS", "AGENT_ACCOUNTS", rules.REVIEW_AGENTS, "specs/allowed_signers")
 IMPLEMENTATION = (
