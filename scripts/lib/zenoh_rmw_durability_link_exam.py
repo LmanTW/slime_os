@@ -108,9 +108,10 @@ def before_request(ack_hex: str) -> bytes:
 
 def first_sample_bytes() -> bytes:
     """What the busy sample writes once the send slot is free: the first cached sample of the first request, behind its stream
-    length, at the sequence number the first request's answer would have given it. The refused try spent no sequence number, so
-    a retry writes the bytes the first try would have."""
-    return framed(dx.answer_frames()[0])
+    length. The filler token already took the sequence number the first answer frame has, so the retry takes the next one. The
+    refused try spent no sequence number, so the retry writes the bytes the first try would have, one number later."""
+    _responses, messages = dx.split_replies()
+    return framed(zenoh_wire.frame(dx.ANSWER_SN + 1, messages[0]))
 
 
 def answer_bytes(request_id: int) -> bytes:
@@ -280,8 +281,9 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a busy sample whose retry was refused", replaced(retried[BUSY_SAMPLE], good[retried[BUSY_SAMPLE]].replace("retry=queued", "retry=send-busy", 1))),
         ("a busy sample whose retry was never tried", replaced(retried[BUSY_SAMPLE], good[retried[BUSY_SAMPLE]].replace("retry=queued", "retry=-", 1))),
         ("a busy sample whose retry wrote nothing", replaced(kinds["resent"][0], good[kinds["resent"][0]].rsplit("=", 1)[0] + "=-")),
-        ("a busy sample whose retry took the sequence number of the refused try", replaced(kinds["resent"][0], good[kinds["resent"][0]].replace(f"25{dx.ANSWER_SN:02x}fb01", f"25{dx.ANSWER_SN + 1:02x}fb01", 1))),
-        ("a busy sample whose retry wrote the end of the request", replaced(kinds["resent"][0], good[kinds["resent"][0]].replace(f"25{dx.ANSWER_SN:02x}fb01", f"25{dx.ANSWER_SN:02x}9a01", 1))),
+        ("a busy sample whose retry took the sequence number of the filler", replaced(kinds["resent"][0], good[kinds["resent"][0]].replace(f"25{dx.ANSWER_SN + 1:02x}fb01", f"25{dx.ANSWER_SN:02x}fb01", 1))),
+        ("a busy sample whose retry skipped a sequence number", replaced(kinds["resent"][0], good[kinds["resent"][0]].replace(f"25{dx.ANSWER_SN + 1:02x}fb01", f"25{dx.ANSWER_SN + 2:02x}fb01", 1))),
+        ("a busy sample whose retry wrote the end of the request", replaced(kinds["resent"][0], good[kinds["resent"][0]].replace(f"25{dx.ANSWER_SN + 1:02x}fb01", f"25{dx.ANSWER_SN + 1:02x}9a01", 1))),
         ("a busy sample whose retry wrote the second sample", replaced(kinds["resent"][0], good[kinds["resent"][0]].replace(hexed(first_sample_bytes()), framed(dx.answer_frames()[1]).hex(), 1))),
     ]
     return out
@@ -316,7 +318,7 @@ def all_controls() -> int:
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
 PINNED_CASES = 37
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 122
+PINNED_CONTROLS = 123
 
 
 def item_pins() -> tuple[int, int]:

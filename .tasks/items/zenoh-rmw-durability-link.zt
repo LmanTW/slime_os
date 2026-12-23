@@ -32,19 +32,19 @@ item :: s.Item = (h.task "01a2a35d-0181-730e-ba44-310550d4c1f1" "zenoh-rmw-durab
         "For each request the link queues one FRAME for each of the three cached samples, then one FRAME for the end. Each takes the next sequence number and the request's own id. The bytes equal the stock publisher's messages, as the session exam rebuilds them. The session then holds no request."
         { "zenoh_rmw_durability_link_check"; };
       h.req "durability-link-refuses-what-must-stay-refused"
-        "A link with no client role refuses a sample as `invalid-config`. A client-role link refuses six inputs, each by name. Two are a sample and an end with no request held. One is a topic alias before the session is open. One is a sample while the send slot holds a batch. One is a topic alias with a key over the bound. One is a sample whose entity id is over `0x7F`. Each refusal wrote no byte of its own to the stream. After a refusal that can be retried, the same call is queued. The retry of a refused sample writes the bytes the first try would have written. After a refused sample the request is still held."
+        "A link with no client role refuses a sample as `invalid-config`. A client-role link refuses six inputs, each by name. Two are a sample and an end with no request held. One is a topic alias before the session is open. One is a sample while the send slot holds a batch. One is a topic alias with a key over the bound. One is a sample whose entity id is over `0x7F`. Each refusal wrote no byte of its own to the stream. After a refusal that can be retried, the same call is queued. The retry of a refused sample writes the bytes the first try would have written, at the sequence number after the batch that filled the slot. After a refused sample the request is still held."
         { "zenoh_rmw_durability_link_check"; };
       h.req "defaults-unchanged"
         "A link built as before behaves exactly as before. The exams of the links, the client role, the client Put, the token, the entity, the nodes and the topics are reproduced unchanged. So are the graph-client, service, caller, service link, link caller and durability exams."
         { "zenoh_links_check"; "zenoh_rmw_client_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_token_check"; "zenoh_rmw_entity_check"; "zenoh_rmw_nodes_check"; "zenoh_rmw_topics_check"; "zenoh_rmw_graph_client_check"; "zenoh_rmw_service_check"; "zenoh_rmw_caller_check"; "zenoh_rmw_service_link_check"; "zenoh_rmw_link_caller_check"; "zenoh_rmw_durability_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 122 corrupted records before it judges the real run: 102 mutated transcripts and 20 corrupted captures. No two of them are the same record."
+        "The judge refuses 123 corrupted records before it judges the real run: 103 mutated transcripts and 20 corrupted captures. No two of them are the same record."
         { "zenoh_rmw_durability_link_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_durability_link_check" {
         h.count "casesObserved" 37;
-        h.count "negativeControlsRefused" 122;
+        h.count "negativeControlsRefused" 123;
       };
       h.observed "zenoh_links_check";
       h.observed "zenoh_rmw_client_check";
