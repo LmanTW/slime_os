@@ -1198,6 +1198,7 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
 - **No service.** The plain link raises no notice for a query, and the Zenoh service answers no query. A session with the
   client role serves a ROS service call, which carries a target and a consolidation of none (see A ROS service call), and
   calls one (see Calling a ROS service). A link with the client role serves a call (see Serving a call over a link) and makes one (see Calling a service over a link).
+  A session with the client role also answers a history query (see Answering a history query).
 
 ### A ROS service call
 
@@ -1390,6 +1391,62 @@ What the exam does not show:
   through the link.
 - The exam judges the link over a scripted byte stream, not a socket and not a component. No component calls a ROS service, no
   QEMU gate runs the link, and no live ROS run is checked in.
+
+### Answering a history query
+
+A ROS publisher with `transient_local` durability keeps its last samples. A late subscriber asks for them with two queries, and
+the publisher answers each with the cached samples. A session with the client role answers those queries. A session with no
+client role refuses both, as it always did.
+
+The publisher declares two aliases and a queryable. One alias names the topic key. The other names
+`<topic>/@adv/pub/<zid>/<entity>/_`, and the queryable sits on it. The subscriber then sends two `REQUEST` messages.
+
+| Message | What a client-role session reads or writes |
+| --- | --- |
+| The declarations | `send_declare_topic_alias` writes the alias of the topic key. `send_declare_queryable` writes the history alias and the queryable. A session that never declared the topic alias refuses a query that names it as `invalid-keyexpr`. |
+| The wildcard query | A `REQUEST` that names the topic alias and the suffix `/@adv/**`. The session resolves them to one wildcard key. It answers only when that key includes the key of its queryable. A key that does not is `undeclared-key`. |
+| The direct query | A `REQUEST` that names the alias of the history queryable. |
+| The extensions | Both queries carry the network QoS, the target `All` (1) and a timeout of nine bytes of `0xff`. The session reports that timeout as `u32::MAX` milliseconds, and refuses any other value over 32 bits as `leb128-overflow`. |
+| The query body | Consolidation `None` and a parameter string, such as `_max=3;_anyke`. `peer_parameters` returns it. |
+| The answer | `send_history_sample` writes one `RESPONSE` for each cached sample, then `send_response_final` ends the request. Each put carries a timestamp, a source-info extension and a 33-byte attachment. |
+
+The owner holds the cache. It passes each sample as a `HistorySample`: the key, the responder, the stamp, the source, the
+attachment values and the payload. The session numbers nothing and keeps no sample. A sample stays one `RESPONSE`, and the
+request stays open until the owner ends it. `send_history_sample` with no client role is `invalid-config`. With no request
+open it is `unexpected-message`.
+
+A request takes this path only when its extensions and its query body have the history form. A request with target 1 and a
+service body keeps the refusal it always drew. The decoder reads the key ahead for that reason, and the check is why the
+service exam is unchanged.
+
+- **Refused by name.** The plain decoder refuses the wildcard key as `wildcard-keyexpr` and the direct query as
+  `unsupported-extension`. A client-role session refuses a parameter string over the bound as `over-bound`, and a history
+  query with the service target as `unsupported-message`.
+- **The parameter bound.** The session keeps at most `MAX_QUERY_PARAMETER_BYTES`, 32 bytes, of the string. It shares the
+  buffer a service call's body uses, because the session holds one request at a time. `peer_call` returns nothing for a history
+  query, and `peer_parameters` returns nothing for a service call.
+- **An entity id over `0x7F`.** `history_response` refuses it as `encode`, because the field is one byte of a LEB128 integer.
+  The check runs before the writer takes a byte, so a refused sample leaves the request open.
+
+`just zenoh_rmw_durability_check` judges this. `scripts/lib/zenoh_rmw_durability_data.py` holds the two `REQUEST` frames that
+`rmw_zenohd` 0.6.10-r1 forwarded to a stock `ros2 topic pub` of depth 3. It also holds the three `RESPONSE` messages the
+publisher answered each with, and its own declarations. A stock `ros2 topic echo` started late printed `data: hello`.
+
+The exam rebuilds each alias and each `RESPONSE` from named values and requires it to equal the stock bytes. It requires the
+queryable to equal the stock queryable once the info extension is removed. A client-role session writes that extension, and
+the stock publisher's declaration carries none. It judges 18 cases and 9 refusals, and it refuses 103 corrupted
+records. The history key names the publisher's ZID in reverse byte order, and the exam requires that form.
+
+What the capture does not show:
+
+- The capture has depth 3 and a full cache. It does not show depth 1, keep-all history, a cache shorter than `_max`, or a
+  queryable that refuses another parameter.
+- No router accepted the session's declarations, and no stock subscriber was served by the session. The exam compares the
+  declarations with the stock publisher's.
+- The INIT_ACK is borrowed from the service capture, because the stock publisher's carries an extension a Slime client never
+  receives. The exam's parameter bound constant differs from the product's 32 bytes, and its 65-byte input is refused under
+  either.
+- No link carries the query, no component holds a cache, and no live ROS run is checked in.
 
 ## Peer tokens
 
