@@ -1,0 +1,94 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a8a8-a002-77c9-ad15-0c5ac0c1063a" "zenoh-rmw-router-decoder" "zenoh-transport"
+  "A router-role session reads a ROS service call and a complete queryable"
+  "The router core forwards a call, but no session can feed it. A session with the router role refuses the info extension `21 01` of a queryable declaration and the service form of a REQUEST, and its REQUEST arm refuses any call unless the session declared a queryable of its own. This item lets a router-role session read both forms and hold what the core needs, and keeps every refusal for a session with no router role.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_profile0/**";
+    };
+    nonGoals = {
+      h.nonGoal "The router core, a link, a component, the router node and a composition. The session holds the call and the queryable and hands the owner the bytes, and a later item connects it to `zenoh_rmw_router::Core`." h.agentDefault;
+      h.nonGoal "A new `Event` variant and a new `Network` variant. A new `Network` variant breaks seven exhaustive matches in six files, four of them exams outside this item's owns, so the info extension is a field on `DeclareQueryable`." h.agentDefault;
+      h.nonGoal "More than one queryable and more than one call held at once. The session refuses a second as it does today." h.agentDefault;
+      h.nonGoal "A target other than `AllComplete`, a query body over 32 bytes, an attachment other than 33 bytes and a history query. A router-role session refuses them as a client-role session does." h.agentDefault;
+      h.nonGoal "A queryable that names its key in full. The session keeps the alias of a queryable declared under an alias, which is the form every captured server wrote." h.agentDefault;
+    };
+    requirements = {
+      h.req "router-reads-a-complete-queryable"
+        "A session with the router role takes the declaration of a queryable with the info extension `21 01` and reports the alias of its key and that it is complete. It takes the declaration without the extension and reports it incomplete. It refuses an info extension other than `21 01`."
+        { "zenoh_rmw_router_decoder_check"; };
+      h.req "router-reads-a-service-call"
+        "A session with the router role takes the service REQUEST of each captured call without a queryable of its own, and reports the request id, the timeout and the bytes after the key as the caller wrote them. The key must still resolve."
+        { "zenoh_rmw_router_decoder_check"; };
+      h.req "router-releases-a-call"
+        "A router-role session forgets a call it held when the owner releases it, so the next call is taken. A release with no call held is refused, and so is a release by a session with no router role."
+        { "zenoh_rmw_router_decoder_check"; };
+      h.req "router-forgets-a-withdrawn-queryable"
+        "After the server withdraws its queryable, the session reports no alias and no complete flag."
+        { "zenoh_rmw_router_decoder_check"; };
+      h.req "refusals-stay-for-other-sessions"
+        "A session with no router role refuses the info extension of a queryable and the service form of a REQUEST as unsupported extensions, and a client-role session with no queryable of its own refuses the forwarded call. A router-role session refuses a second call while one is held."
+        { "zenoh_rmw_router_decoder_check"; };
+      h.req "defaults-unchanged"
+        "A session built as before decodes and encodes exactly as before. The queries, stock, session, router, router-link, caller, service, service-link, link-caller and router-forward exams are reproduced unchanged."
+        { "zenoh_queries_check"; "zenoh_stock_check"; "zenoh_session_check"; "zenoh_router_check"; "zenoh_router_link_check"; "zenoh_rmw_caller_check"; "zenoh_rmw_service_check"; "zenoh_rmw_service_link_check"; "zenoh_rmw_link_caller_check"; "zenoh_rmw_router_forward_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 77 corrupted records before it judges the real run: transcript mutations and corrupted captures."
+        { "zenoh_rmw_router_decoder_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_router_decoder_check" {
+        h.count "casesObserved" 30;
+        h.count "negativeControlsRefused" 77;
+      };
+      h.observed "zenoh_queries_check";
+      h.observed "zenoh_stock_check";
+      h.observed "zenoh_session_check";
+      h.observed "zenoh_router_check";
+      h.observed "zenoh_router_link_check";
+      h.observed "zenoh_rmw_caller_check";
+      h.observed "zenoh_rmw_service_check";
+      h.observed "zenoh_rmw_service_link_check";
+      h.observed "zenoh_rmw_link_caller_check";
+      h.observed "zenoh_rmw_router_forward_check";
+    };
+    decisions = {
+      h.decided "behind-the-router-role"
+        "The two forms are read only by a session with the router role, through a flag the decoder carries beside `client`."
+        "the queries exam pins the stock refusals and zenoh-queryables binds them, so admitting these forms for every session would retire requirements that item holds"
+        h.agentDefault
+        { "refusals-stay-for-other-sessions"; };
+      h.decided "a-field-not-a-variant"
+        "The info extension is a `complete` field on `DeclareQueryable`, and the bytes of a call after its key are a `passed_on` field on `Request`."
+        "the field breaks three destructures that all sit inside owns, and a new variant breaks seven matches in six files, four of them exams"
+        h.agentDefault
+        { "router-reads-a-complete-queryable"; };
+      h.decided "the-session-keeps-the-raw-bytes"
+        "The session holds the bytes after the key as the caller wrote them, up to 96, and refuses a longer call as over-bound."
+        "the five captured calls equal the encoder's output for their parsed fields, so rebuilding them would pass, but it would vouch for bytes the session did not pass through"
+        h.agentDefault
+        { "router-reads-a-service-call"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the exam and this item land in a planning pull request, and the implementation pull request changes only the paths in owns."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "router-reads-a-service-call"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_rmw_router_decoder_check"
+        "The server and the caller in the three captured runs are host scripts, not ROS nodes, against `rmw_zenohd` 0.6.10-r1 on one host. No component, boot or QEMU run is checked in."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_router_decoder_check"
+        "The bound of 96 bytes after the key is never reached. The decoder admits at most 81, and a compile-time assert pins that sum, so no input the exam can feed shows a truncation. A mutation that truncates at 96 passes the slice."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_router_decoder_check"
+        "The exam judges a call with the key in full and a queryable under an alias, the forms the captures hold. A call under an alias and a queryable that names its key in full are not observed."
+        h.agentDefault;
+    };
+  };
+
+item
