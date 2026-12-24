@@ -364,3 +364,60 @@ fn the_router_exam() {
         ));
     }
 }
+
+/// A call the core reads: the header, id 7, scope 0, a key of one byte, then bytes the core passes on.
+fn small_call() -> Vec<u8> {
+    let mut message = Vec::new();
+    message.extend_from_slice(&[0xFC, 7, 0, 1, b'k']);
+    message.extend_from_slice(&[0xA1, 0x0D, 0xB4, 0x02]);
+    message
+}
+
+#[test]
+fn an_alias_over_one_byte_is_refused_and_leaves_no_call() {
+    for alias in [128, 255] {
+        let mut core = Core::new();
+        core.declare(Queryable {
+            alias,
+            complete: true,
+        })
+        .expect("the queryable is held");
+        let mut out = [0u8; 64];
+        let error = core
+            .call(&small_call(), &mut out)
+            .expect_err("an alias over one byte");
+        assert_eq!(error, Refusal::IdTooLarge, "alias {alias}");
+        assert_eq!(core.in_flight(), None, "a refused call is not in flight");
+    }
+}
+
+#[test]
+fn the_router_id_over_one_byte_is_refused_and_leaves_no_call() {
+    let mut core = Core::new();
+    core.declare(Queryable {
+        alias: 1,
+        complete: true,
+    })
+    .expect("the queryable is held");
+    let mut out = [0u8; 64];
+    for expected in 1..=127u32 {
+        let Wrote::ToServer(length) = core
+            .call(&small_call(), &mut out)
+            .expect("a call under an id of one byte")
+        else {
+            panic!("a call to a complete queryable is written to the server");
+        };
+        assert_eq!(out[1], u8::try_from(expected).expect("one byte"));
+        let mut response = out[..length].to_vec();
+        response[0] = 0xFB;
+        let final_ = [0x9A, out[1], 0x21, 0x0D];
+        let mut reply = [0u8; 64];
+        core.answer(&response, &final_, &mut reply)
+            .expect("the answer ends the call");
+    }
+    let error = core
+        .call(&small_call(), &mut out)
+        .expect_err("the 128th id");
+    assert_eq!(error, Refusal::IdTooLarge);
+    assert_eq!(core.in_flight(), None, "a refused call is not in flight");
+}

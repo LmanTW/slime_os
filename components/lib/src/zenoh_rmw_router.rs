@@ -149,6 +149,10 @@ impl Core {
             Some(queryable) if queryable.complete => {
                 let router_id = self.next_id;
                 // The caller's header named the key in full, and the router names it by the alias.
+                // A one-byte LEB128 holds 0 to 127, so a larger alias or id would set the continuation bit.
+                if queryable.alias > MAX_ID || router_id > MAX_ID {
+                    return Err(Refusal::IdTooLarge);
+                }
                 let alias = u8::try_from(queryable.alias).map_err(|_| Refusal::IdTooLarge)?;
                 let id = u8::try_from(router_id).map_err(|_| Refusal::IdTooLarge)?;
                 let length = 3 + rest.len();
