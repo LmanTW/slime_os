@@ -1,0 +1,47 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a6d1-fcd7-715b-bc13-1f34656027ab" "zenoh-client-chunks-wire" "zenoh-service-client"
+  "Generated encoders and decoders for the records of Zenoh client protocol version 2"
+  "Client protocol version 2 has constants and layouts and no encoder or decoder. The adapter and the service would each write the field offsets of the new `chunk` and `total` fields by hand. A hand-written offset for a format that crosses a process boundary is what the repository forbids. This item generates the four records of version 2 from the schema's layouts and judges them against Python's `struct` before any adapter or server uses them. Version 1 and its records do not change.")
+  with {
+    depends = { "01a2a33a-b30e-74a2-9cb0-b69f494a5d61"; };
+    owns = {
+      "scripts/generate/generate-zenoh-service-client-v2-wire.py";
+      "components/proto/src/zenoh_service_client_v2_wire.rs";
+      "components/proto/src/lib.rs";
+      "components/proto/tests/zenoh_service_client_v2_wire.rs";
+      "just/generate.just";
+    };
+    nonGoals = {
+      h.nonGoal "A change to version 1, its records, its judges or a holder that speaks it." h.agentDefault;
+      h.nonGoal "The adapter, the server and a booted exchange. Later items own them." h.agentDefault;
+      h.nonGoal "A check of what an operation may carry, such as which chunk index a take may name. The adapter and the server own that." h.agentDefault;
+      h.nonGoal "A change to the v2 schema or to its constants file." h.agentDefault;
+    };
+    requirements = {
+      h.req "four-records"
+        "The generator renders a struct, an encoder and a decoder for the v2 request, completion, sample header and loan descriptor. Their lengths are 32, 24, 16 and 64 bytes. The structs are named with the suffix `V2`, so a file may import both versions."
+        { "zenoh_service_client_v2_wire_check"; };
+      h.req "bytes-equal-struct"
+        "The bytes the Rust encoder prints for each record equal what Python's `struct` writes from the schema's layout. Every field, reserved padding included, holds a distinct nonzero pattern. The request total has its high bit set, so a signed read is seen."
+        { "zenoh_service_client_v2_wire_check"; };
+      h.req "round-trip-and-short"
+        "Each record decodes to the value it was encoded from. A buffer one byte shorter than the record is refused for each of the four. A longer buffer is read from its start."
+        { "zenoh_service_client_v2_wire_check"; };
+      h.req "generated-and-exported"
+        "The committed Rust file equals the renderer's output byte for byte. `components/proto/src/lib.rs` holds the export once, with no attribute above it. The Rust test imports the records through the crate and includes no source by path."
+        { "zenoh_service_client_v2_wire_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 78 corruptions before it runs any Rust. They are 40 transcripts, 11 edits of the generated file, 9 corrupted layouts and 18 corrupted exports."
+        { "zenoh_service_client_v2_wire_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_client_v2_wire_check" {
+        h.count "casesObserved" 17;
+        h.count "negativeControlsRefused" 78;
+      };
+    };
+  };
+
+item
