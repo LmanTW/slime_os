@@ -1199,6 +1199,7 @@ that a stock eclipse-zenoh 1.0.0 peer sends. It reads two captures of that peer,
   client role serves a ROS service call, which carries a target and a consolidation of none (see A ROS service call), and
   calls one (see Calling a ROS service). A link with the client role serves a call (see Serving a call over a link) and makes one (see Calling a service over a link).
   A session with the client role also answers a history query (see Answering a history query).
+  A link with the client role does too (see Answering a history query over a link).
 
 ### A ROS service call
 
@@ -1446,7 +1447,53 @@ What the capture does not show:
 - The INIT_ACK is borrowed from the service capture, because the stock publisher's carries an extension a Slime client never
   receives. The exam's parameter bound constant differs from the product's 32 bytes, and its 65-byte input is refused under
   either.
-- No link carries the query, no component holds a cache, and no live ROS run is checked in.
+- A link carries the query, as the next section says. No component holds a cache, and no live ROS run is checked in.
+
+### Answering a history query over a link
+
+A link with the client role answers a history query. A link with no client role refuses the sample as `invalid-config`, as the
+session does.
+
+| Call | What the link queues |
+| --- | --- |
+| `declare_topic_alias(handle, alias, key)` | One `FRAME` with the declaration of the topic key under `alias`, as `send_declare_topic_alias` writes it. |
+| `declare_queryable(handle, id, alias, key)` | The history alias and its queryable, as a link serves a ROS service. A client-role link declares the queryable complete. |
+| `send_history_sample(handle, &HistorySample)` | One `FRAME` with one `RESPONSE` for a cached sample. The request stays open. |
+| `end_history_query(handle)` | One `FRAME` with the `RESPONSE_FINAL`. The session then holds no request. |
+
+The link raises no notice for a query, so `Notice` has no variant for one. After a pump the owner reads the query from the
+session. `session().peer_request()` returns its id, and `session().peer_parameters()` returns its parameter string. The owner
+drains the notices of the handshake before the request, and the request raises none.
+
+The owner holds the cache. It calls `send_history_sample` once for each cached sample and then `end_history_query`. The link
+writes the sample and keeps nothing. Each call checks the handle, then the send slot, then asks the session, and queues what
+the session wrote. A refusal writes no byte of its own.
+
+- **Refused by name.** A sample with no client role is `invalid-config`. A sample or an end with no request held is
+  `unexpected-message`. A topic alias before the session is open is `not-open`. A sample while the send slot holds a batch is
+  `send-busy`. A topic alias with a key over the bound is `over-bound`. A sample whose entity id is over `0x7F` is `encode`.
+- **A refusal leaves nothing behind.** After a refusal that can be retried, the same call is queued. A refused sample leaves the
+  request held and spends no sequence number, so its retry takes the number after the batch that filled the slot. A refused
+  topic alias takes no alias slot.
+- **One at a time.** The link holds one request, as the session does.
+
+`just zenoh_rmw_durability_link_check` judges this. It drives a link over a scripted byte stream, fed whole and one byte at a
+time. The stream carries the handshake and the two `REQUEST` frames of `scripts/lib/zenoh_rmw_durability_data.py`. The link
+declares the topic alias and the history queryable. It takes each `REQUEST` the router forwarded and answers it with three cached samples and
+the end. The exam builds the bytes from the session exam's builders and requires the link to write them. It judges 30 cases and
+7 refusals, and it refuses 123 corrupted records. The test prints one line for each thing it did, and the exam compares the
+lines with the transcript it builds.
+
+What the exam does not show:
+
+- A second request that arrives while the first is open is not judged. The session refuses it as `request-limit`, and the link
+  closes on that refusal. The capture shows the publisher ending the first request before the second reached it.
+  So the exam feeds the second request after the first is ended. A slow publisher could meet the overlap.
+- No stock subscriber was served by a link, and no router accepted the link's declarations. The exam compares the bytes with the
+  stock publisher's.
+- The capture has depth 3 and a full cache. It does not show depth 1, keep-all history or a cache shorter than `_max`.
+- The exam judges the link over a scripted byte stream, not a socket and not a component. No component holds a cache, no QEMU
+  gate runs the link, and no live ROS run is checked in.
 
 ## Peer tokens
 
