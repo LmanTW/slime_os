@@ -212,7 +212,10 @@ fn main(_startup_arg: u32) {
         LinkOf::with_params(Stream::new(wire), Role::Connector, &config, params, 1)
             .unwrap_or_else(|_| fail(b"session config"));
     let handle = link.handle();
-    link.open(handle, 0).unwrap_or_else(|_| fail(b"link open"));
+    // The lease runs from this time, so it must be read after the connection is ready.
+    let opened = clock.millis(monotonic_read().unwrap_or_else(|_| fail(b"clock read")));
+    link.open(handle, opened as u64)
+        .unwrap_or_else(|_| fail(b"link open"));
     let names = holders::Names {
         bytes: names,
         lens: name_lens,
