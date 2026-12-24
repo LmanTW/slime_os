@@ -1557,7 +1557,7 @@ the driver.
 
 `SerialDevice` in `components/lib/src/zenoh_serial_device.rs` implements `Device` over `serial-device` v2. It takes a `Peer`, the
 trait of `pl011_probe`, which answers one 64-byte request with one 64-byte reply. A component supplies a peer over its endpoint
-call. No component does so yet, so no booted link runs over the port.
+call. `serial-link-node` does so (see Serial link node).
 
 - **Write.** A write of 1 to 52 bytes is one OP_WRITE request. A timeout reply is a prefix, so the call returns its count. A
   count over the length of the request is a bad reply.
@@ -1571,6 +1571,34 @@ call. No component does so yet, so no booted link runs over the port.
 `just zenoh_serial_device_check` judges the binding. The judge builds each request from the layout of
 `contracts/serial-device/v2`. It cannot tell a scripted peer from `pl011_serve::serve`, so no line shows which one the test's
 `end` lines use.
+
+### Serial link node
+
+`serial-link-node` is a component of the composition `sel4-serial-link`, generation 181. It is `sel4-serial` with the probe replaced
+by the node and the 16550 driver removed. The node holds one endpoint to the PL011 driver, `link-pl011-rpc`, and supplies it as the
+`Peer` of a `SerialDevice`. The logic is `run` in `components/lib/src/zenoh_serial_node.rs`, and a host test judges it.
+
+- **Session.** The node opens a connector session with the ZID `0102..10`, a lease of 10 seconds and the first sequence number 0. It
+  writes the INIT_SYN, reads the INIT_ACK, writes the OPEN_SYN and reads the OPEN_ACK. It then queues a session CLOSE of reason 0.
+  It publishes and subscribes to nothing.
+- **Lines.** The component prints `role connector`, `session open`, `session closing` and `session closed`, each behind
+  `[serial-link]`. A failure prints `[serial-link] fail:` and exits 1.
+- **Resident.** After `session closed` the node yields forever, because `init` ends the boot when a resident instance ends.
+- **Closed link.** A closed link does not call `recv`, so the node finishes a part-written CLOSE itself.
+- **Limit.** If the OPEN_ACK reaches the node 2500 ms or more after the OPEN_SYN, the link writes a KEEP_ALIVE before the CLOSE.
+  One `pump` call receives and ticks, so the node cannot close in between. The host acceptor requires three frames, so the gate
+  fails closed on it.
+
+The host end of the plane is `scripts/lib/zenoh_serial_acceptor.py`. It reads the three frames as z-serial frames, requires the
+INIT_SYN of the `links` exam for a batch of 512 bytes, the OPEN_SYN that echoes its cookie, and the CLOSE, and it answers an
+INIT_ACK and an OPEN_ACK. `just zenoh_serial_acceptor_check` judges it on the host and refuses 79 corrupted connectors.
+`just sel4_serial_link_graph_check` boots the composition under QEMU with the second serial port attached to the acceptor. The gate
+requires the bytes the guest wrote to equal the three frames and the answer to equal the two. It pins no count of executables,
+grants or slots for the root.
+
+No record of `sel4_serial_link_graph_check` exists on the evidence branch yet, so no booted run of the node has been observed. The
+stack of 32768 bytes comes from the host sizes of the link and the adapter and is not measured on seL4. The arm does not show that
+the node is running when the shell answers.
 
 ## Limitations
 
@@ -1660,6 +1688,11 @@ call. No component does so yet, so no booted link runs over the port.
 - `just zenoh_tokens_check` — six token frames built from named values and decoded to those values, three scenarios of
   the session's token table by id, and eight variants refused by name and class. Two frames carry bytes the
   eclipse-zenoh 1.0.0 encoder wrote. The judge `scripts/lib/zenoh_tokens_exam.py` refuses 43 corrupted records;
+- `just zenoh_serial_acceptor_check` — the host acceptor of the serial link plane reads an honest connector in 5 chunkings and refuses
+  79 corrupted ones. They include a flip of every byte of the three frames, a CLOSE of another reason, and a frame after the CLOSE;
+- `just sel4_serial_link_graph_check` — boots `sel4-serial-link` and judges the node's four lines and both ends of the second serial
+  port: 3 frames read and 110 bytes verified. The gate-control suite refuses 12 corrupted records of that evidence. It has not
+  run on `main`;
 - `just zenoh_serial_device_check` — 35 lines a Rust test prints from the device binding: 16 writes, 15 reads and 4 end lines. One
   write and one read send no byte. The first end line runs a connector link, and the second runs the adapter, both over
   `pl011_serve::serve` and a fake port. The last two call the binding over `serve` with no port. The judge builds each request from the
