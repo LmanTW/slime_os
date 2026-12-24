@@ -28,7 +28,7 @@ MAIN = ROOT / "components" / "services" / "zenoh-service" / "src" / "main.rs"
 RUNTIME = ROOT / "components" / "runtime" / "src" / "runtime.rs"
 SPEC = ROOT / "contracts" / "system-spec" / "v1" / "systems" / "sel4-zenoh-service-four.zti"
 CLIENT = ROOT / "contracts" / "zenoh-service-client" / "v1" / "schema.zt"
-ITEM = ROOT / ".tasks" / "items" / "zenoh-stack-four.zt"
+ITEM = ROOT / ".tasks" / "items" / "zenoh-stack-arena.zt"
 
 # label, holders, ring slots, payload bytes, rows. The built size is the component's, 4 holders and 6 rows, the size the
 # composition `sel4-zenoh-service-four` runs. The stated size is the four
@@ -94,6 +94,7 @@ FRAME_ARRAYS = (
     "let mut keys = [[0u8; grants::MAX_KEY_BYTES]; ROWS];",
     "let mut key_lens = [0usize; ROWS];",
     "let mut stored: [(usize, bool, bool); ROWS] = [(0, false, false); ROWS];",
+    "let mut arena = [0u8; ARENA_BYTES];",
     "let mut page = [0u8; PAGE_ROWS * grants::ENTRY_BYTES];",
 )
 

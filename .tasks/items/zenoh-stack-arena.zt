@@ -1,0 +1,43 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a3be-0e5b-75f5-80a5-5d5f7e5c25b9" "zenoh-stack-arena" "zenoh-service-core"
+  "The stack exam counts the Zenoh service's arena in the main frame"
+  "The stack exam reads `main.rs` and requires the arrays of its main frame to equal a fixed list, and it requires the Rust stack test to print the same names. The item `zenoh-service-ranges` stores the samples of the service in an arena that `main` holds, as one more array. The exam would refuse that component, and the exam is a grader of a promise, so the implementation pull request of that item cannot change it. This item adds the arena to the list and to the frame line the test must print, and raises the count of controls by the three that name it. The judge refuses the change until the implementation lands, because `main.rs` has no arena today.")
+  with {
+    supersedes = { "01a206d6-affa-7472-81d5-42e7b0257a4d/controls-are-refused"; };
+    owns = {
+      "components/lib/src/zenoh_service_stack*";
+    };
+    nonGoals = {
+      h.nonGoal "The arena itself and every other change of the service. `zenoh-service-ranges` carries them." h.agentDefault;
+      h.nonGoal "The cases of the exam. They stay at 12." h.agentDefault;
+      h.nonGoal "`STACK_BYTES` and the stated size. The measured need stays below the declared stack, and the arena at 12 bytes adds 204 bytes." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-arena-is-in-the-main-frame"
+        "The exam lists `let mut arena = [0u8; ARENA_BYTES];` among the arrays of the main frame, before `page`, and requires the frame line of the Rust test to name `arena` in that place."
+        { "zenoh_service_stack_check"; };
+      h.req "the-arena-is-in-the-need"
+        "The `locals` line of each size that the Rust stack test prints includes the bytes of the arena, `(HOLDERS * SLOTS + 1) * PAYLOAD` at that size's holders, ring slots and payload, so the need the exam compares with `STACK_BYTES` counts them. The judge bounds `locals` and pins no value, so no line of the exam shows this clause. The implementation review checks that `locals()` adds the arena."
+        { "zenoh_service_stack_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 150 corrupted records and sources: the 147 it refused before, and three for the arena. They are a frame without `arena` in each of the two sizes, and a component without the declaration."
+        { "zenoh_service_stack_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_stack_check" {
+        h.count "casesObserved" 12;
+        h.count "negativeControlsRefused" 150;
+      };
+    };
+    decisions = {
+      h.decided "count-the-arena-in-the-stack-exam"
+        "The arena is an array of `main`, and the stack exam lists it in `FRAME_ARRAYS`. This item supersedes the requirement of `zenoh-stack-four` that pins 147 controls, and pins 150."
+        "the stack judge compares the arrays of the main frame with a fixed list, and a new array is refused. The exam is a frozen grader of a promise, so the implementation pull request of `zenoh-service-ranges` cannot add it, and the human chose to count it in a planning pull request"
+        (h.fromHuman "Planning PR: count it in the judge" "Claude Code board question \"Where should the Zenoh service's arena live?\", answered 2026-12-23, choosing it over a static in .bss and over a rethink")
+        { "the-arena-is-in-the-main-frame"; };
+    };
+  };
+
+item
