@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2a6d1-fcd7-715b-bc13-1f34656027ab" "zenoh-client-ch
   "Generated encoders and decoders for the records of Zenoh client protocol version 2"
   "Client protocol version 2 has constants and layouts and no encoder or decoder. The adapter and the service would each write the field offsets of the new `chunk` and `total` fields by hand. A hand-written offset for a format that crosses a process boundary is what the repository forbids. This item generates the four records of version 2 from the schema's layouts and judges them against Python's `struct` before any adapter or server uses them. Version 1 and its records do not change.")
   with {
+    intent = #active;
     depends = { "01a2a33a-b30e-74a2-9cb0-b69f494a5d61"; };
     owns = {
       "scripts/generate/generate-zenoh-service-client-v2-wire.py";
