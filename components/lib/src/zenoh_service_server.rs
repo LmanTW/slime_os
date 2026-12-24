@@ -53,7 +53,7 @@ mod tests {
         .encode()
     }
 
-    fn one_holder() -> (Server<1>, Core<'static, 1, 1, 12, 1>) {
+    fn one_holder() -> (Server<1>, Core<'static, 1, 1, 1>) {
         let rows = [Row {
             holder: 0,
             key: "0/a/b",
@@ -206,9 +206,9 @@ mod tests {
                 subscribe: true,
             },
         ];
-        let mut core: Core<'static, 2, 2, 12, 2> =
-            Core::new(&rows, [0; 16], &params).expect("grants");
-        let mut over = OverLink::<12>::new();
+        let mut core: Core<'static, 2, 2, 2> = Core::new(&rows, [0; 16], &params).expect("grants");
+        let mut arena = vec![0u8; core.arena_bytes()];
+        let mut over = OverLink::new();
         // The core declares its one subscription, and the peer declares the key so the publication is sent.
         let mut t = 20u64;
         assert!(over.declare_next(&mut core, &mut svc, hs).expect("queues"));
@@ -217,7 +217,7 @@ mod tests {
             far.pump(hf, t).expect("pump far");
             svc.pump(hs, t).expect("pump svc");
         }
-        over.settle(&mut core, &svc)
+        over.settle(&mut core, &svc, &mut arena)
             .expect("settle the declaration");
         far.declare_subscriber(hf, 1, "0/a/b")
             .expect("the peer declares");
@@ -261,6 +261,7 @@ mod tests {
             &publish,
             &[1, 2, 3],
             &mut page,
+            &mut arena,
             100,
             t,
         );
@@ -270,7 +271,7 @@ mod tests {
         for _ in 0..4 {
             t += 1;
             let _ = svc.pump(hs, t);
-            let _ = over.settle(&mut core, &svc);
+            let _ = over.settle(&mut core, &svc, &mut arena);
         }
         assert_eq!(
             core.held(1).unwrap(),
@@ -434,6 +435,7 @@ fn status_of(error: ServiceError) -> i32 {
     match error {
         ServiceError::NotGranted | ServiceError::UnknownHolder => STATUS_DENIED,
         ServiceError::TooLarge => STATUS_TOO_LARGE,
+        ServiceError::ArenaTooSmall => STATUS_DENIED,
         ServiceError::Busy | ServiceError::Session(_) | ServiceError::Link(_) => STATUS_LINK_CLOSED,
         ServiceError::InvalidGrants | ServiceError::WrongSession => STATUS_DENIED,
     }
@@ -562,9 +564,9 @@ impl<const H: usize> Server<H> {
 
     /// Answers the control request `bytes`, which arrived on `holder`'s endpoint. Attach, detach and abort travel
     /// here. A request of another operation is answered as the operation it names, and changes nothing.
-    pub fn control<'k, const N: usize, const P: usize, const R: usize>(
+    pub fn control<'k, const N: usize, const R: usize>(
         &mut self,
-        core: &Core<'k, H, N, P, R>,
+        core: &Core<'k, H, N, R>,
         holder: usize,
         bytes: &[u8],
     ) -> Answer {
@@ -603,25 +605,26 @@ impl<const H: usize> Server<H> {
     pub fn request<
         'k,
         const N: usize,
-        const P: usize,
         const R: usize,
         L: ByteLink,
         const F: usize,
         const K: usize,
         const S: usize,
         const B: usize,
+        const P: usize,
         const QQ: usize,
         const E: usize,
     >(
         &mut self,
-        core: &mut Core<'k, H, N, P, R>,
-        over: &mut OverLink<'k, P>,
+        core: &mut Core<'k, H, N, R>,
+        over: &mut OverLink<'k>,
         link: &mut LinkOf<L, F, K, S, B, P, QQ, E>,
         handle: LinkHandle,
         holder: usize,
         bytes: &[u8],
         payload: &[u8],
         page: &mut [u8],
+        arena: &mut [u8],
         now: i64,
         tick_ms: u64,
     ) -> Answer {
@@ -643,10 +646,11 @@ impl<const H: usize> Server<H> {
                     return refusal(op, STATUS_DENIED, row);
                 }
                 publish(
-                    core, over, link, handle, holder, key, row, &request, payload, now, tick_ms,
+                    core, over, link, handle, holder, key, row, &request, payload, arena, now,
+                    tick_ms,
                 )
             }
-            wire::OP_TAKE => take(core, holder, page),
+            wire::OP_TAKE => take(core, holder, page, arena),
             _ => refusal(op, STATUS_UNSUPPORTED, 0),
         }
     }
@@ -664,18 +668,18 @@ fn publish<
     'k,
     const H: usize,
     const N: usize,
-    const P: usize,
     const R: usize,
     L: ByteLink,
     const F: usize,
     const K: usize,
     const S: usize,
     const B: usize,
+    const P: usize,
     const QQ: usize,
     const E: usize,
 >(
-    core: &mut Core<'k, H, N, P, R>,
-    over: &mut OverLink<'k, P>,
+    core: &mut Core<'k, H, N, R>,
+    over: &mut OverLink<'k>,
     link: &mut LinkOf<L, F, K, S, B, P, QQ, E>,
     handle: LinkHandle,
     holder: usize,
@@ -683,6 +687,7 @@ fn publish<
     row: u16,
     request: &WireServiceRequest,
     payload: &[u8],
+    arena: &mut [u8],
     now: i64,
     tick_ms: u64,
 ) -> Answer {
@@ -696,6 +701,7 @@ fn publish<
         request.sequence,
         now,
         payload,
+        arena,
     ) {
         // The peer declared nothing on the key. The local copies were delivered at once.
         Ok(Some(published)) => completion(
@@ -711,7 +717,7 @@ fn publish<
                 if link.pump(handle, tick_ms).is_err() {
                     return refusal(op, STATUS_LINK_CLOSED, row);
                 }
-                match over.settle(core, link) {
+                match over.settle(core, link, arena) {
                     Ok(Settled::Published { reached }) => {
                         return completion(
                             op,
@@ -734,10 +740,11 @@ fn publish<
 
 /// The holder's next item. A sample is written to the data page after its header. A buffer too small for the next
 /// sample leaves it in the ring.
-fn take<'k, const H: usize, const N: usize, const P: usize, const R: usize>(
-    core: &mut Core<'k, H, N, P, R>,
+fn take<'k, const H: usize, const N: usize, const R: usize>(
+    core: &mut Core<'k, H, N, R>,
     holder: usize,
     page: &mut [u8],
+    arena: &[u8],
 ) -> Answer {
     let op = wire::OP_TAKE as u8;
     match core.peek(holder) {
@@ -747,7 +754,8 @@ fn take<'k, const H: usize, const N: usize, const P: usize, const R: usize>(
             completion(op, 0, wire::ITEM_LOSS as u8, 0, count, 0)
         }
         Ok(Some(Item::Sample(sample))) => {
-            let need = HEADER_BYTES + sample.payload().len();
+            let body = sample.payload(arena);
+            let need = HEADER_BYTES + body.len();
             if page.len() < need {
                 return refusal(op, STATUS_TOO_LARGE, 0);
             }
@@ -761,13 +769,13 @@ fn take<'k, const H: usize, const N: usize, const P: usize, const R: usize>(
             }
             .encode();
             page[..HEADER_BYTES].copy_from_slice(&header);
-            page[HEADER_BYTES..need].copy_from_slice(sample.payload());
+            page[HEADER_BYTES..need].copy_from_slice(body);
             let mut answer = completion(
                 op,
                 0,
                 wire::ITEM_SAMPLE as u8,
                 u16::try_from(row).unwrap_or(0),
-                sample.payload().len() as u32,
+                body.len() as u32,
                 0,
             );
             answer.page_len = need;

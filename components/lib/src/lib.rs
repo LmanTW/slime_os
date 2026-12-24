@@ -83,6 +83,8 @@ pub mod zenoh_service;
 pub mod zenoh_service_client;
 #[cfg(test)]
 mod zenoh_service_link;
+#[cfg(test)]
+mod zenoh_service_ranges;
 pub mod zenoh_service_server;
 pub mod zenoh_service_server_roster;
 #[cfg(test)]

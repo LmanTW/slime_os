@@ -66,7 +66,8 @@ type Near = LinkOf<Meter, 514, 1, 5, 129, 12, 8, 4>;
 struct World {
     server: Server<3>,
     core: Holders,
-    over: OverLink<'static, 12>,
+    over: OverLink<'static>,
+    arena: Vec<u8>,
     link: Near,
     peer: Far,
     handle: LinkHandle,
@@ -127,10 +128,13 @@ impl World {
         }
         assert!(peer.is_open() && link.is_open());
         written.set(0);
+        let core = Holders::new(&rows(), GID, &params()).expect("the grants");
+        let arena = vec![0u8; core.arena_bytes()];
         Self {
             server: Server::new(),
-            core: Holders::new(&rows(), GID, &params()).expect("the grants"),
+            core,
             over: OverLink::new(),
+            arena,
             link,
             peer,
             handle,
@@ -240,6 +244,7 @@ impl World {
             sent,
             payload,
             &mut page,
+            &mut self.arena,
             START,
             self.tick,
         );

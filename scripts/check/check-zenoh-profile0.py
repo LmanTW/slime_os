@@ -202,6 +202,7 @@ import zenoh_link_v3_reader_exam
 import zenoh_grants_exam
 import zenoh_client_exam
 import zenoh_client_v2_exam
+import zenoh_client_v2_wire_exam
 import zenoh_client_abort_exam
 import zenoh_client_io_exam
 import zenoh_client_wire_exam
@@ -4661,6 +4662,64 @@ def client_wire_main(controls_only: bool) -> int:
     return 0
 
 
+CLIENT_V2_WIRE_TEST = "every_v2_record_encodes_to_the_layout_and_decodes_back"
+
+
+def run_client_v2_wire() -> list[str]:
+    """The proto crate's test for the v2 wire records, run alone."""
+    host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True)
+    target = next(line.split(": ", 1)[1] for line in host.stdout.splitlines() if line.startswith("host: "))
+    command = [
+        "cargo", "test", "--target", target, "-p", "slime-proto", "--test", "zenoh_service_client_v2_wire",
+        "--", "--nocapture", "--test-threads=1",
+    ]
+    result = subprocess.run(command, cwd=ROOT / "components", capture_output=True, text=True, env={**_os.environ})
+    output = result.stdout + result.stderr
+    if result.returncode != 0:
+        _sys.stderr.write(output[-4000:])
+        fail(f"{' '.join(command)} exited {result.returncode}")
+    if CLIENT_V2_WIRE_TEST not in tests_passed(output):
+        fail(f"client-v2-wire: the exam's test did not run and pass: {CLIENT_V2_WIRE_TEST}")
+    return exam_lines(result.stdout)
+
+
+def client_v2_wire_main(controls_only: bool) -> int:
+    exam = zenoh_client_v2_wire_exam
+    schema = zenoh_client_v2_exam
+    if CLIENT_V2_WIRE_TEST in tests_passed(""):
+        fail("control: a run with the v2 wire exam test missing was read as complete")
+    try:
+        schema_controls = schema.all_controls()
+        schema_facts = len(schema.facts())
+    except schema.ChunkError as error:
+        fail(str(error))
+    if schema_facts != schema.PINNED_CASES or schema_controls != schema.PINNED_CONTROLS:
+        fail(f"client v2 schema: {schema_facts} facts and {schema_controls} controls, the checker pins {schema.PINNED_CASES} and {schema.PINNED_CONTROLS}")
+    try:
+        refused_controls = exam.all_controls()
+        positive, refusals = exam.judge(exam.good_lines())
+    except exam.WireError as error:
+        fail(str(error))
+    if positive + refusals != exam.PINNED_CASES:
+        fail(f"client-v2-wire: an honest transcript is {positive + refusals} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"client-v2-wire: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 client-v2-wire judge: refused {refused_controls} corrupted records")
+        return 0
+    # The generated file is the implementation's, so the recipe fails until it lands.
+    try:
+        exam.check_generated()
+        exam.check_exports()
+        positive, refusals = exam.judge(run_client_v2_wire())
+    except exam.WireError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=client-v2-wire cases={positive + refusals} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=positive + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 client-v2-wire check: every v2 record encodes to the schema's layout, decodes back, and refuses a short buffer")
+    return 0
+
+
 CLIENT_IO_TEST = "zenoh_service_client::tests::the_client_exam"
 
 
@@ -6237,7 +6296,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -6336,6 +6395,8 @@ def main() -> int:
         return grants_main(arguments.controls_only)
     if arguments.slice == "client":
         return client_main(arguments.controls_only)
+    if arguments.slice == "client-v2-wire":
+        return client_v2_wire_main(arguments.controls_only)
     if arguments.slice == "client-v2":
         return client_v2_main(arguments.controls_only)
     if arguments.slice == "client-wire":

@@ -63,7 +63,7 @@ fn step<A: ByteLink, B: ByteLink>(
 }
 
 /// Drains what a holder's ring holds, one line per sample.
-fn deliver(phase: &str, core: &mut Exam<'_>, holder: usize) {
+fn deliver(phase: &str, core: &mut Exam<'_>, arena: &[u8], holder: usize) {
     while let Some(item) = core.take(holder).expect("a declared holder") {
         let Item::Sample(sample) = item else {
             panic!("an unexpected loss in {phase}")
@@ -73,7 +73,7 @@ fn deliver(phase: &str, core: &mut Exam<'_>, holder: usize) {
             HOLDERS[holder],
             sample.subscription,
             sample.sequence,
-            hex(sample.payload())
+            hex(sample.payload(arena))
         ));
     }
 }
@@ -87,9 +87,11 @@ fn held(label: &str, core: &Exam<'_>, holder: usize) {
 }
 
 /// Declares every subscription through the link, one frame at a time, and prints the frames the peer took.
+#[allow(clippy::too_many_arguments)]
 fn declare_all<'k, A: ByteLink, B: ByteLink>(
     core: &mut Exam<'k>,
-    over: &mut OverLink<'k, 12>,
+    over: &mut OverLink<'k>,
+    arena: &mut [u8],
     svc: &mut Link<A>,
     far: &mut Link<B>,
     hs: LinkHandle,
@@ -106,7 +108,7 @@ fn declare_all<'k, A: ByteLink, B: ByteLink>(
             if id == 1 {
                 refused(
                     "publish-while-a-declaration-waits",
-                    over.publish(core, svc, hs, 0, KEYS[0], 7, 1007, &payload(7)),
+                    over.publish(core, svc, hs, 0, KEYS[0], 7, 1007, &payload(7), arena),
                 );
             }
         }
@@ -119,11 +121,11 @@ fn declare_all<'k, A: ByteLink, B: ByteLink>(
             if id == 1 {
                 refused(
                     "publish-after-the-flush-of-a-declaration",
-                    over.publish(core, svc, hs, 0, KEYS[0], 7, 1007, &payload(7)),
+                    over.publish(core, svc, hs, 0, KEYS[0], 7, 1007, &payload(7), arena),
                 );
             }
         }
-        let settled = over.settle(core, svc).expect("settle");
+        let settled = over.settle(core, svc, arena).expect("settle");
         assert_eq!(settled, Settled::Declared { id });
         if show {
             line(&format!("declare {id} declared {}", core.declared()));
@@ -171,7 +173,8 @@ fn peer_puts<A: ByteLink, B: ByteLink>(
 fn the_exam() {
     let (mut svc, mut far, hs, hf) = pair();
     let mut core = Exam::new(&rows(), GID, &params()).expect("the honest grants");
-    let mut over = OverLink::<12>::new();
+    let mut arena = crate::zenoh_service::exam::arena(&core);
+    let mut over = OverLink::new();
     let mut now = 20u64;
     line(&format!("limits 3 4 12 3 {NOTICES}"));
     for (holder, key, publish, subscribe) in ROWS {
@@ -191,13 +194,23 @@ fn the_exam() {
 
     // One: the declarations go out one frame at a time. A second waits for the send slot.
     declare_all(
-        &mut core, &mut over, &mut svc, &mut far, hs, hf, &mut now, true,
+        &mut core, &mut over, &mut arena, &mut svc, &mut far, hs, hf, &mut now, true,
     );
     line("ok declaration-goes-one-frame-at-a-time");
 
     // Two: a publication before the peer declares its key reaches the local holders at once.
     let published = over
-        .publish(&mut core, &mut svc, hs, 0, KEYS[0], 99, 1099, &payload(99))
+        .publish(
+            &mut core,
+            &mut svc,
+            hs,
+            0,
+            KEYS[0],
+            99,
+            1099,
+            &payload(99),
+            &mut arena,
+        )
         .expect("granted")
         .expect("delivered at once");
     assert_eq!(published.peer, Peer::NotSubscribed);
@@ -206,7 +219,7 @@ fn the_exam() {
         published.reached
     ));
     for holder in [0, 1] {
-        deliver("before-the-peer-declares", &mut core, holder);
+        deliver("before-the-peer-declares", &mut core, &arena, holder);
     }
     peer_declares(&mut svc, &mut far, hs, hf, &mut now);
 
@@ -220,7 +233,8 @@ fn the_exam() {
             KEYS[0],
             100,
             1100,
-            &payload(100)
+            &payload(100),
+            &mut arena
         )
         .expect("granted")
         .is_none()
@@ -240,6 +254,7 @@ fn the_exam() {
             101,
             1101,
             &payload(101),
+            &mut arena,
         ),
     );
     refused(
@@ -247,7 +262,7 @@ fn the_exam() {
         over.declare_next(&mut core, &mut svc, hs),
     );
     assert_eq!(
-        over.settle(&mut core, &svc).expect("settle"),
+        over.settle(&mut core, &svc, &mut arena).expect("settle"),
         Settled::Waiting
     );
     step(&mut svc, &mut far, hs, hf, &mut now);
@@ -262,13 +277,15 @@ fn the_exam() {
             101,
             1101,
             &payload(101),
+            &mut arena,
         ),
     );
     refused(
         "declare-after-the-flush-of-a-publication",
         over.declare_next(&mut core, &mut svc, hs),
     );
-    let Settled::Published { reached } = over.settle(&mut core, &svc).expect("settle") else {
+    let Settled::Published { reached } = over.settle(&mut core, &svc, &mut arena).expect("settle")
+    else {
         panic!("the frame left")
     };
     line(&format!("settled publish-a {reached}"));
@@ -282,7 +299,8 @@ fn the_exam() {
             KEYS[2],
             101,
             1101,
-            &payload(101)
+            &payload(101),
+            &mut arena
         )
         .expect("granted")
         .is_none()
@@ -290,13 +308,14 @@ fn the_exam() {
     let frame_b = svc.last_sent_batch().to_vec();
     line("published b k3 queued");
     step(&mut svc, &mut far, hs, hf, &mut now);
-    let Settled::Published { reached } = over.settle(&mut core, &svc).expect("settle") else {
+    let Settled::Published { reached } = over.settle(&mut core, &svc, &mut arena).expect("settle")
+    else {
         panic!("the frame left")
     };
     line(&format!("settled publish-b {reached}"));
     line(&format!("frame publish-b {}", hex(&frame_b)));
     for holder in [0, 1] {
-        deliver("after-the-flush", &mut core, holder);
+        deliver("after-the-flush", &mut core, &arena, holder);
     }
     line("ok a-publication-reaches-the-rings-after-the-flush");
 
@@ -309,19 +328,51 @@ fn the_exam() {
     );
     refused(
         "publish-without-a-publish-right",
-        over.publish(&mut core, &mut svc, hs, 1, KEYS[0], 7, 1007, &payload(7)),
+        over.publish(
+            &mut core,
+            &mut svc,
+            hs,
+            1,
+            KEYS[0],
+            7,
+            1007,
+            &payload(7),
+            &mut arena,
+        ),
     );
     refused(
         "publish-to-a-key-with-no-row",
-        over.publish(&mut core, &mut svc, hs, 2, KEYS[2], 7, 1007, &payload(7)),
+        over.publish(
+            &mut core,
+            &mut svc,
+            hs,
+            2,
+            KEYS[2],
+            7,
+            1007,
+            &payload(7),
+            &mut arena,
+        ),
     );
     refused(
         "publish-by-an-unknown-holder",
-        over.publish(&mut core, &mut svc, hs, 3, KEYS[0], 7, 1007, &payload(7)),
+        over.publish(
+            &mut core,
+            &mut svc,
+            hs,
+            3,
+            KEYS[0],
+            7,
+            1007,
+            &payload(7),
+            &mut arena,
+        ),
     );
     refused(
         "publish-payload-over-the-sample-size",
-        over.publish(&mut core, &mut svc, hs, 0, KEYS[0], 7, 1007, &[0u8; 13]),
+        over.publish(
+            &mut core, &mut svc, hs, 0, KEYS[0], 7, 1007, &[0u8; 13], &mut arena,
+        ),
     );
     assert_eq!(
         before,
@@ -338,11 +389,11 @@ fn the_exam() {
     peer_puts(&mut far, &mut svc, hs, hf, KEYS[0], 10, &mut now);
     peer_puts(&mut far, &mut svc, hs, hf, KEYS[1], 11, &mut now);
     let routed = core
-        .drain_notices(&mut svc)
+        .drain_notices(&mut svc, &mut arena)
         .expect("the link of the core's parameters");
     line(&format!("routed {routed}"));
     for holder in [0, 1, 2] {
-        deliver("from-the-peer", &mut core, holder);
+        deliver("from-the-peer", &mut core, &arena, holder);
     }
     line("ok a-sample-from-the-peer-is-routed-by-its-subscription");
 
@@ -361,11 +412,11 @@ fn the_exam() {
         }
     }
     line(&format!("burst {queued} {}", svc.notices_queued()));
-    core.drain_notices(&mut svc)
+    core.drain_notices(&mut svc, &mut arena)
         .expect("the link of the core's parameters");
     for _ in 0..20 {
         step(&mut svc, &mut far, hs, hf, &mut now);
-        core.drain_notices(&mut svc)
+        core.drain_notices(&mut svc, &mut arena)
             .expect("the link of the core's parameters");
     }
     held("after-the-burst", &core, 0);
@@ -420,9 +471,10 @@ fn keep_alive_slot() {
     }
     assert!(svc.is_open() && far.is_open());
     let mut core = Exam::new(&rows(), GID, &params()).expect("the honest grants");
-    let mut over = OverLink::<12>::new();
+    let mut arena = crate::zenoh_service::exam::arena(&core);
+    let mut over = OverLink::new();
     declare_all(
-        &mut core, &mut over, &mut svc, &mut far, hs, hf, &mut now, false,
+        &mut core, &mut over, &mut arena, &mut svc, &mut far, hs, hf, &mut now, false,
     );
     far.declare_subscriber(hf, 1, KEYS[0])
         .expect("the peer declares");
@@ -447,7 +499,17 @@ fn keep_alive_slot() {
     );
     refused(
         "publish-while-a-keep-alive-waits",
-        over.publish(&mut core, &mut svc, hs, 0, KEYS[0], 8, 1008, &payload(8)),
+        over.publish(
+            &mut core,
+            &mut svc,
+            hs,
+            0,
+            KEYS[0],
+            8,
+            1008,
+            &payload(8),
+            &mut arena,
+        ),
     );
     refused(
         "declare-while-a-keep-alive-waits",
@@ -461,16 +523,29 @@ fn keep_alive_slot() {
             core.held(2).unwrap()
         )
     );
-    assert_eq!(over.settle(&mut core, &svc).expect("settle"), Settled::Idle);
+    assert_eq!(
+        over.settle(&mut core, &svc, &mut arena).expect("settle"),
+        Settled::Idle
+    );
     *stall.borrow_mut() = false;
     now += 1;
     svc.pump(hs, now)
         .expect("pump after the stream takes the keep-alive");
     assert!(!svc.send_pending());
     assert!(
-        over.publish(&mut core, &mut svc, hs, 0, KEYS[0], 9, 1009, &payload(9))
-            .expect("granted")
-            .is_none()
+        over.publish(
+            &mut core,
+            &mut svc,
+            hs,
+            0,
+            KEYS[0],
+            9,
+            1009,
+            &payload(9),
+            &mut arena
+        )
+        .expect("granted")
+        .is_none()
     );
     line("published a k1 queued-after-the-keep-alive");
     line("ok a-keep-alive-holds-the-send-slot-and-the-core-says-busy");
@@ -521,9 +596,10 @@ fn failing_stream() {
     }
     assert!(svc.is_open() && far.is_open());
     let mut core = Exam::new(&rows(), GID, &params()).expect("the honest grants");
-    let mut over = OverLink::<12>::new();
+    let mut arena = crate::zenoh_service::exam::arena(&core);
+    let mut over = OverLink::new();
     declare_all(
-        &mut core, &mut over, &mut svc, &mut far, hs, hf, &mut now, false,
+        &mut core, &mut over, &mut arena, &mut svc, &mut far, hs, hf, &mut now, false,
     );
     far.declare_subscriber(hf, 1, KEYS[0])
         .expect("the peer declares");
@@ -541,7 +617,8 @@ fn failing_stream() {
             KEYS[0],
             100,
             1100,
-            &payload(100)
+            &payload(100),
+            &mut arena
         )
         .expect("granted")
         .is_none()
@@ -551,7 +628,10 @@ fn failing_stream() {
     let error = svc.pump(hs, now).expect_err("the stream resets");
     assert_eq!(error, LinkError::Link(crate::zenoh_link::LinkError::Reset));
     line("pump reset");
-    refused("settle-after-reset", over.settle(&mut core, &svc));
+    refused(
+        "settle-after-reset",
+        over.settle(&mut core, &svc, &mut arena),
+    );
     held("after-the-reset", &core, 0);
     held("after-the-reset", &core, 1);
     now += 1;

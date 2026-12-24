@@ -244,7 +244,8 @@ fn reply(answer: &Answer, control: u32) {
 
 pub fn serve<'k>(
     core: &mut Holders<'k>,
-    over: &mut OverLink<'k, { crate::PAYLOAD }>,
+    arena: &mut [u8],
+    over: &mut OverLink<'k>,
     server: &mut Server<{ crate::HOLDERS }>,
     link: &mut Link<'_, '_>,
     handle: slime_components::zenoh_link::LinkHandle,
@@ -268,13 +269,13 @@ pub fn serve<'k>(
         let ticks = monotonic_read().unwrap_or_else(|_| fail(b"clock read"));
         let now = clock.millis(ticks);
         let _ = link.pump(handle, now as u64);
-        let _ = core.drain_notices(link);
+        let _ = core.drain_notices(link, arena);
         let _ = over
-            .settle(core, link)
+            .settle(core, link, arena)
             .map(|settled| matches!(settled, Settled::Idle));
         while over.declare_next(core, link, handle).unwrap_or(false) {
             let _ = link.pump(handle, now as u64);
-            let _ = over.settle(core, link);
+            let _ = over.settle(core, link, arena);
         }
         for index in 0..names.count {
             let name = &names.bytes[index][..names.lens[index]];
@@ -345,6 +346,7 @@ pub fn serve<'k>(
             if let Some(session) = sessions[index].as_mut() {
                 drive(
                     core,
+                    arena,
                     over,
                     server,
                     link,
@@ -402,7 +404,8 @@ fn control(
 #[allow(clippy::too_many_arguments)]
 fn drive<'k>(
     core: &mut Holders<'k>,
-    over: &mut OverLink<'k, { crate::PAYLOAD }>,
+    arena: &mut [u8],
+    over: &mut OverLink<'k>,
     server: &mut Server<{ crate::HOLDERS }>,
     link: &mut Link<'_, '_>,
     handle: slime_components::zenoh_link::LinkHandle,
@@ -475,6 +478,7 @@ fn drive<'k>(
         &bytes[..submission.payload_len],
         &payload[..payload_len],
         &mut page[..take_room],
+        arena,
         now,
         now as u64,
     );

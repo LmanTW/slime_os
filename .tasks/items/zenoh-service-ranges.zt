@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2a344-9374-765e-b92b-2ebe1487e66c" "zenoh-service-r
   "The Zenoh service core stores a sample in a cell of a lent arena"
   "The Zenoh service core holds each sample inline, as `[u8; P]` in every ring slot of every holder, and its type carries `P`. The size of the core grows with the payload bound, and the service is built with a payload bound of 12 bytes. At 8176 bytes the four holders of the service with four slots each would hold about 130 KB inline, against a declared stack of 32768 bytes, so a larger payload cannot be reached by raising `P`. This item changes where a sample lives. Each ring slot owns one fixed cell of an arena that the owner lends on each call, and the cell is as long as the session's payload bound. The core drops `P` from its type, and `OverLink` drops it too. The core is built with a cell length, which must equal the session's payload bound, and each call that reads or writes a sample takes the arena. The size of the core no longer depends on the payload. The service still declares 12 bytes, so no booted behavior changes. This item is the first step of `docs/plans/zenoh-service-configuration.md`: later items take a heap-mode link and a declared payload.")
   with {
+    intent = #active;
     depends = { "01a2a3be-0e5b-75f5-80a5-5d5f7e5c25b9"; };
     owns = {
       "components/lib/src/zenoh_service.rs";

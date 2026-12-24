@@ -17,7 +17,7 @@ use slime_proto::zenoh_service_client as wire;
 use slime_proto::zenoh_service_client_wire::WireServiceRequest;
 use std::string::String;
 
-pub(super) type Holders = Core<'static, 3, 2, 12, 4>;
+pub(super) type Holders = Core<'static, 3, 2, 4>;
 
 pub(super) const KEYS: [&str; 2] = ["0/slime_demo/server/first", "0/slime_demo/server/second"];
 pub(super) const GID: [u8; 16] = [0xe0; 16];
@@ -82,7 +82,8 @@ pub(super) fn request(op: i64, row: u16, sequence: i64) -> [u8; 32] {
 struct World {
     server: Server<3>,
     core: Holders,
-    over: OverLink<'static, 12>,
+    over: OverLink<'static>,
+    arena: Vec<u8>,
     link: Svc,
     peer: Far,
     handle: LinkHandle,
@@ -95,10 +96,12 @@ impl World {
     fn new() -> Self {
         let (link, peer, handle, peer_handle) = pair();
         let core = Holders::new(&rows(), GID, &params()).expect("the grants");
+        let arena = vec![0u8; core.arena_bytes()];
         Self {
             server: Server::new(),
             core,
             over: OverLink::new(),
+            arena,
             link,
             peer,
             handle,
@@ -123,6 +126,7 @@ impl World {
             bytes,
             payload,
             page,
+            &mut self.arena,
             self.clock,
             self.tick,
         )

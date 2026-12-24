@@ -2,8 +2,8 @@
 //! and keep-alives, so the core queues each declaration and each publication through the link.
 //!
 //! [`OverLink`] holds what the core queued and has not yet seen flushed. It is a separate value so the
-//! core keeps the layout it was declared with: a waiting publication keeps a copy of its payload, and
-//! that copy would otherwise add `P` bytes to every core, including one that never meets a link.
+//! core keeps the layout it was declared with. A waiting publication keeps its payload in the last cell of the
+//! arena the caller lends, the one after the cells of every ring slot, so the `OverLink` itself holds no payload.
 //!
 //! The link has one send slot. An `OverLink` holds at most one waiting declaration or publication, and a
 //! call that finds either taken, or finds the link's slot taken by a keep-alive, returns
@@ -38,7 +38,7 @@ pub enum Settled {
 
 /// What was queued through the link and has not yet been seen flushed.
 #[derive(Clone, Copy, Debug)]
-enum Pending<'k, const P: usize> {
+enum Pending<'k> {
     None,
     /// Subscription `id` is in the link's send slot.
     Declare {
@@ -50,23 +50,22 @@ enum Pending<'k, const P: usize> {
         sequence: i64,
         timestamp: i64,
         len: u32,
-        payload: [u8; P],
     },
 }
 
 /// The one declaration or publication a core has queued through a link and not yet seen flushed.
 #[derive(Debug)]
-pub struct OverLink<'k, const P: usize> {
-    pending: Pending<'k, P>,
+pub struct OverLink<'k> {
+    pending: Pending<'k>,
 }
 
-impl<const P: usize> Default for OverLink<'_, P> {
+impl Default for OverLink<'_> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<'k, const P: usize> OverLink<'k, P> {
+impl<'k> OverLink<'k> {
     /// An `OverLink` with nothing waiting.
     pub const fn new() -> Self {
         Self {
@@ -96,7 +95,7 @@ impl<'k, const P: usize> OverLink<'k, P> {
         const E: usize,
     >(
         &mut self,
-        core: &mut Core<'k, H, N, P, R>,
+        core: &mut Core<'k, H, N, R>,
         link: &mut LinkOf<L, F, K, S, B, PP, QQ, E>,
         handle: LinkHandle,
     ) -> Result<bool, ServiceError> {
@@ -138,7 +137,7 @@ impl<'k, const P: usize> OverLink<'k, P> {
         const E: usize,
     >(
         &mut self,
-        core: &mut Core<'k, H, N, P, R>,
+        core: &mut Core<'k, H, N, R>,
         link: &mut LinkOf<L, F, K, S, B, PP, QQ, E>,
         handle: LinkHandle,
         holder: usize,
@@ -146,8 +145,10 @@ impl<'k, const P: usize> OverLink<'k, P> {
         sequence: i64,
         timestamp: i64,
         payload: &[u8],
+        arena: &mut [u8],
     ) -> Result<Option<Published>, ServiceError> {
         core.check(link.session())?;
+        core.check_arena(arena)?;
         if core.in_flight || !self.is_idle() || link.send_pending() {
             return Err(ServiceError::Busy);
         }
@@ -161,7 +162,7 @@ impl<'k, const P: usize> OverLink<'k, P> {
         if !granted {
             return Err(ServiceError::NotGranted);
         }
-        if payload.len() > P {
+        if payload.len() > core.cell() {
             return Err(ServiceError::TooLarge);
         }
         if !link.is_open() {
@@ -171,8 +172,8 @@ impl<'k, const P: usize> OverLink<'k, P> {
             .map_err(crate::zenoh_profile0::session::SessionError::from)?;
         match link.publish(handle, key, &attachment, payload) {
             Ok(()) => {
-                let mut copy = [0u8; P];
-                if let Some(dst) = copy.get_mut(..payload.len()) {
+                let at = core.waiting_at();
+                if let Some(dst) = arena.get_mut(at..at + payload.len()) {
                     dst.copy_from_slice(payload);
                 }
                 self.pending = Pending::Publish {
@@ -180,7 +181,6 @@ impl<'k, const P: usize> OverLink<'k, P> {
                     sequence,
                     timestamp,
                     len: payload.len() as u32,
-                    payload: copy,
                 };
                 core.in_flight = true;
                 Ok(None)
@@ -188,7 +188,7 @@ impl<'k, const P: usize> OverLink<'k, P> {
             Err(LinkError::Session(
                 crate::zenoh_profile0::session::SessionError::UndeclaredKey,
             )) => {
-                let reached = core.deliver_key(key, sequence, timestamp, payload);
+                let reached = core.deliver_key(key, sequence, timestamp, payload, arena);
                 Ok(Some(Published {
                     reached,
                     peer: Peer::NotSubscribed,
@@ -214,10 +214,12 @@ impl<'k, const P: usize> OverLink<'k, P> {
         const E: usize,
     >(
         &mut self,
-        core: &mut Core<'k, H, N, P, R>,
+        core: &mut Core<'k, H, N, R>,
         link: &LinkOf<L, F, K, S, B, PP, QQ, E>,
+        arena: &mut [u8],
     ) -> Result<Settled, ServiceError> {
         core.check(link.session())?;
+        core.check_arena(arena)?;
         if self.is_idle() {
             return Ok(Settled::Idle);
         }
@@ -243,17 +245,18 @@ impl<'k, const P: usize> OverLink<'k, P> {
                 sequence,
                 timestamp,
                 len,
-                payload,
             } => {
-                let body = payload.get(..len as usize).unwrap_or(&[]);
-                let reached = core.deliver_key(key, sequence, timestamp, body);
+                // The waiting payload is in the last cell, and the rings are in the cells before it.
+                let (rings, waiting) = arena.split_at_mut(core.waiting_at());
+                let body = waiting.get(..len as usize).unwrap_or(&[]);
+                let reached = core.deliver_key(key, sequence, timestamp, body, rings);
                 Ok(Settled::Published { reached })
             }
         }
     }
 }
 
-impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k, H, N, P, R> {
+impl<'k, const H: usize, const N: usize, const R: usize> Core<'k, H, N, R> {
     /// Takes the link's notices and routes each sample to the holders subscribed to the subscription that
     /// matched. Returns how many samples it routed. A link whose session has other parameters than the core's
     /// is refused before any notice is taken. This needs no [`OverLink`], because it queues nothing.
@@ -263,13 +266,16 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
         const K: usize,
         const S: usize,
         const B: usize,
+        const PP: usize,
         const QQ: usize,
         const E: usize,
     >(
         &mut self,
-        link: &mut LinkOf<L, F, K, S, B, P, QQ, E>,
+        link: &mut LinkOf<L, F, K, S, B, PP, QQ, E>,
+        arena: &mut [u8],
     ) -> Result<usize, ServiceError> {
         self.check(link.session())?;
+        self.check_arena(arena)?;
         let mut routed = 0;
         while let Some(notice) = link.next_notice() {
             if let Notice::SampleDelivered(sample) = notice {
@@ -278,6 +284,7 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
                     sample.sequence,
                     sample.timestamp,
                     sample.payload(),
+                    arena,
                 );
                 routed += 1;
             }

@@ -6,6 +6,11 @@
 //! network authority. It does not own the session, so its size is the core's alone, and the overheads in
 //! the grants contract bound that size.
 //!
+//! The payload bytes of a sample are not in the core. Each ring slot owns one cell of an arena that the caller lends on
+//! each call that stores or reads a sample, and a cell is as long as the session's payload bound. A slot holds the
+//! sample's length and where its cell starts, so the size of the core does not depend on the payload bound. An arena
+//! shorter than [`Core::arena_bytes`] is refused as [`ServiceError::ArenaTooSmall`] before anything changes.
+//!
 //! A key in a request grants nothing. A publication needs a row that grants the holder the right to
 //! publish that key. It reaches every holder with a subscribe row on the key, the publisher included, and
 //! it is written to the peer only if the peer declared a subscriber on the key. A sample from the peer
@@ -47,8 +52,10 @@ pub enum ServiceError {
     UnknownHolder,
     /// The holder has no row that grants the right to publish this key.
     NotGranted,
-    /// The payload is larger than a ring slot.
+    /// The payload is larger than a cell of the arena.
     TooLarge,
+    /// The arena the caller lent is shorter than the core needs. Nothing changed.
+    ArenaTooSmall,
     /// The grants cannot be served by this core and this session.
     InvalidGrants,
     /// The session lent to the core is not the one the core was declared with.
@@ -79,52 +86,50 @@ pub struct Row<'k> {
 }
 
 /// One sample in a holder's ring. A holder that subscribes to several keys tells them apart by
-/// `subscription`, the id of the subscription that matched, which is the one the core declared for the key.
+/// `subscription`, the id of the subscription that matched, which is the one the core declared for the key. The
+/// payload bytes are in the arena, in the cell of the ring slot that holds the sample.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Sample<const P: usize> {
+pub struct Sample {
     pub sequence: i64,
     pub timestamp: i64,
     pub subscription: u16,
     len: u32,
-    payload: [u8; P],
+    at: u32,
 }
 
-impl<const P: usize> Sample<P> {
+impl Sample {
     const EMPTY: Self = Self {
         sequence: 0,
         timestamp: 0,
         subscription: 0,
         len: 0,
-        payload: [0; P],
+        at: 0,
     };
 
-    fn new(subscription: u16, sequence: i64, timestamp: i64, payload: &[u8]) -> Option<Self> {
-        let mut copy = [0u8; P];
-        copy.get_mut(..payload.len())?.copy_from_slice(payload);
-        Some(Self {
-            sequence,
-            timestamp,
-            subscription,
-            len: u32::try_from(payload.len()).ok()?,
-            payload: copy,
-        })
+    /// The payload, read from the arena the core stored it in. An arena that is too short for it reads as empty.
+    pub fn payload<'a>(&self, arena: &'a [u8]) -> &'a [u8] {
+        let start = self.at as usize;
+        arena.get(start..start + self.len as usize).unwrap_or(&[])
     }
 
-    pub fn payload(&self) -> &[u8] {
-        self.payload
-            .get(..usize::try_from(self.len).unwrap_or(0))
-            .unwrap_or(&[])
+    /// How many payload bytes the sample has.
+    pub const fn len(&self) -> usize {
+        self.len as usize
+    }
+
+    pub const fn is_empty(&self) -> bool {
+        self.len == 0
     }
 }
 
 /// What a take returns.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Item<const P: usize> {
+pub enum Item {
     /// Samples were dropped from the ring since the last take. This is said once.
     Lost {
         count: u32,
     },
-    Sample(Sample<P>),
+    Sample(Sample),
 }
 
 /// Whether a publication was written to the peer.
@@ -146,15 +151,15 @@ pub struct Published {
 
 /// A ring of `N` slots that keeps the newest samples.
 #[derive(Clone, Copy, Debug)]
-struct Ring<const N: usize, const P: usize> {
-    slots: [Sample<P>; N],
+struct Ring<const N: usize> {
+    slots: [Sample; N],
     /// The oldest sample.
     head: u16,
     held: u16,
     lost: u32,
 }
 
-impl<const N: usize, const P: usize> Ring<N, P> {
+impl<const N: usize> Ring<N> {
     const EMPTY: Self = Self {
         slots: [Sample::EMPTY; N],
         head: 0,
@@ -162,22 +167,26 @@ impl<const N: usize, const P: usize> Ring<N, P> {
         lost: 0,
     };
 
-    /// Appends a sample. A full ring drops its oldest and counts the loss.
-    fn push(&mut self, sample: Sample<P>) {
+    /// Appends a sample over the cell of the slot it takes, and returns where that cell starts in the arena. A full ring
+    /// drops its oldest and counts the loss. The cells of the holders follow one another, `N` for each.
+    fn push(&mut self, mut sample: Sample, holder: usize, cell: usize) -> usize {
         if usize::from(self.held) == N {
             self.head = ((usize::from(self.head) + 1) % N) as u16;
             self.held -= 1;
             self.lost = self.lost.saturating_add(1);
         }
-        let at = (usize::from(self.head) + usize::from(self.held)) % N;
-        if let Some(slot) = self.slots.get_mut(at) {
-            *slot = sample;
+        let slot = (usize::from(self.head) + usize::from(self.held)) % N;
+        let at = (holder * N + slot) * cell;
+        sample.at = at as u32;
+        if let Some(stored) = self.slots.get_mut(slot) {
+            *stored = sample;
             self.held += 1;
         }
+        at
     }
 
     /// The item `take` would return next, without taking it.
-    fn peek(&self) -> Option<Item<P>> {
+    fn peek(&self) -> Option<Item> {
         if self.lost > 0 {
             return Some(Item::Lost { count: self.lost });
         }
@@ -190,7 +199,7 @@ impl<const N: usize, const P: usize> Ring<N, P> {
             .map(Item::Sample)
     }
 
-    fn take(&mut self) -> Option<Item<P>> {
+    fn take(&mut self) -> Option<Item> {
         if self.lost > 0 {
             let count = self.lost;
             self.lost = 0;
@@ -241,13 +250,15 @@ pub struct Sizes {
     pub fixed: usize,
 }
 
-/// The core over `H` holders, ring slots of `N` samples of `P` payload bytes, and `R` rows.
+/// The core over `H` holders, `N` ring slots for each, and `R` rows.
 #[derive(Debug)]
-pub struct Core<'k, const H: usize, const N: usize, const P: usize, const R: usize> {
+pub struct Core<'k, const H: usize, const N: usize, const R: usize> {
     rows: [Stored<'k>; R],
     /// How many of the `R` slots hold a granted row. The rest are empty and belong to no holder.
     used: usize,
-    rings: [Ring<N, P>; H],
+    rings: [Ring<N>; H],
+    /// The length of one cell of the arena, which is the session's payload bound.
+    cell: u32,
     params: Params,
     gid: [u8; GID_BYTES],
     /// How many distinct subscribe keys the rows name, and how many of them are declared.
@@ -258,14 +269,13 @@ pub struct Core<'k, const H: usize, const N: usize, const P: usize, const R: usi
     in_flight: bool,
 }
 
-impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k, H, N, P, R> {
+impl<'k, const H: usize, const N: usize, const R: usize> Core<'k, H, N, R> {
     /// The widths the stored fields have, and the contract's bounds on what the core stores. Evaluated
     /// when a core is built, so a layout that outgrows the declared stack does not compile.
     const FITS: () = {
         assert!(H >= 1 && H <= u16::MAX as usize, "holders fit 16 bits");
         assert!(N >= 1 && N <= u16::MAX as usize, "ring slots fit 16 bits");
         assert!(R <= u16::MAX as usize, "rows fit 16 bits");
-        assert!(P <= u32::MAX as usize, "a sample length fits 32 bits");
         let sizes = Self::sizes();
         assert!(
             sizes.slot <= SLOT_OVERHEAD_BYTES as usize,
@@ -294,33 +304,54 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
 
     /// The stored size of each part, from the layout.
     pub const fn sizes() -> Sizes {
-        let slot = core::mem::size_of::<Sample<P>>() - P;
+        let slot = core::mem::size_of::<Sample>();
         let row = core::mem::size_of::<Stored<'static>>() + core::mem::size_of::<&str>();
-        let rings = H * core::mem::size_of::<Ring<N, P>>();
+        let rings = H * core::mem::size_of::<Ring<N>>();
         Sizes {
             slot,
             row,
-            holder: core::mem::size_of::<Ring<N, P>>() - N * core::mem::size_of::<Sample<P>>(),
+            holder: core::mem::size_of::<Ring<N>>() - N * core::mem::size_of::<Sample>(),
             fixed: core::mem::size_of::<Self>()
                 - R * core::mem::size_of::<Stored<'static>>()
                 - rings,
         }
     }
 
-    /// A core declared with `rows`, for a session declared with `params`. `gid` is the 16-byte identity the
-    /// core writes into the attachment of what it publishes.
-    ///
-    /// The grants are refused as [`ServiceError::InvalidGrants`] when there are no rows or more than `R`, a row
-    /// names a holder beyond `H`, a key is empty or longer than the session's key bound, two rows name the
-    /// same holder and key, a row grants no right, the rows name more subscribe keys than the session may
-    /// declare, a ring slot is not the session's payload bound, or the session reassembles fragments.
+    /// A core declared with `rows`, for a session declared with `params`, with a cell as long as the session's
+    /// payload bound. `gid` is the 16-byte identity the core writes into the attachment of what it publishes.
     pub fn new(
         rows: &[Row<'k>],
         gid: [u8; GID_BYTES],
         params: &Params,
     ) -> Result<Self, ServiceError> {
+        Self::with_cell(rows, gid, params, params.bounds.payload)
+    }
+
+    /// A core declared with `rows` and cells of `cell` bytes.
+    ///
+    /// The grants are refused as [`ServiceError::InvalidGrants`] when there are no rows or more than `R`, a row
+    /// names a holder beyond `H`, a key is empty or longer than the session's key bound, two rows name the
+    /// same holder and key, a row grants no right, the rows name more subscribe keys than the session may
+    /// declare, a cell is not the session's payload bound, the cells and the one the link keeps do not fit 32 bits,
+    /// or the session reassembles fragments.
+    pub fn with_cell(
+        rows: &[Row<'k>],
+        gid: [u8; GID_BYTES],
+        params: &Params,
+        cell: usize,
+    ) -> Result<Self, ServiceError> {
         let () = Self::FITS;
-        if rows.is_empty() || rows.len() > R || P != params.bounds.payload || params.fragments {
+        let reach = H
+            .checked_mul(N)
+            .and_then(|cells| cells.checked_add(1))
+            .and_then(|cells| cells.checked_mul(cell))
+            .and_then(|bytes| u32::try_from(bytes).ok());
+        if rows.is_empty()
+            || rows.len() > R
+            || cell != params.bounds.payload
+            || reach.is_none()
+            || params.fragments
+        {
             return Err(ServiceError::InvalidGrants);
         }
         let mut stored = [Stored::EMPTY; R];
@@ -367,12 +398,37 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
             rows: stored,
             used: rows.len(),
             rings: [Ring::EMPTY; H],
+            cell: cell as u32,
             params: *params,
             gid,
             subscriptions,
             declared: 0,
             in_flight: false,
         })
+    }
+
+    /// The length of one cell of the arena.
+    pub const fn cell(&self) -> usize {
+        self.cell as usize
+    }
+
+    /// How many bytes of arena the core needs: one cell for each slot of each holder, then one more cell that holds the
+    /// payload of a publication waiting for the link. A core that never meets a link leaves that cell unused.
+    pub const fn arena_bytes(&self) -> usize {
+        (H * N + 1) * self.cell as usize
+    }
+
+    /// Where the cell of the waiting publication starts: after the cells of every ring slot.
+    pub(crate) const fn waiting_at(&self) -> usize {
+        H * N * self.cell as usize
+    }
+
+    fn check_arena(&self, arena: &[u8]) -> Result<(), ServiceError> {
+        if arena.len() < self.arena_bytes() {
+            Err(ServiceError::ArenaTooSmall)
+        } else {
+            Ok(())
+        }
     }
 
     /// How many distinct subscribe keys the rows name, which is how many subscriptions the core declares.
@@ -432,8 +488,10 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
         timestamp: i64,
         payload: &[u8],
         out: &mut [u8],
+        arena: &mut [u8],
     ) -> Result<Published, ServiceError> {
         self.check(session)?;
+        self.check_arena(arena)?;
         if holder >= H {
             return Err(ServiceError::UnknownHolder);
         }
@@ -444,7 +502,7 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
         if !granted {
             return Err(ServiceError::NotGranted);
         }
-        if payload.len() > P {
+        if payload.len() > self.cell() {
             return Err(ServiceError::TooLarge);
         }
         // A session that is not open cannot have the peer's declaration, and its refusal would read as the
@@ -460,7 +518,7 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
             Err(SessionError::UndeclaredKey) => Peer::NotSubscribed,
             Err(error) => return Err(error.into()),
         };
-        let reached = self.deliver_key(key, sequence, timestamp, payload);
+        let reached = self.deliver_key(key, sequence, timestamp, payload, arena);
         Ok(Published { reached, peer })
     }
 
@@ -473,8 +531,10 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
         batch: &'a [u8],
         now_ms: u64,
         out: &mut [u8],
+        arena: &mut [u8],
     ) -> Result<Outcome<'a, E>, ServiceError> {
         self.check(session)?;
+        self.check_arena(arena)?;
         let outcome = session.on_batch(batch, now_ms, out)?;
         for event in outcome.events.iter() {
             if let Event::SampleDelivered {
@@ -484,14 +544,14 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
                 payload,
             } = *event
             {
-                self.deliver_subscription(subscription, sequence, timestamp, payload);
+                self.deliver_subscription(subscription, sequence, timestamp, payload, arena);
             }
         }
         Ok(outcome)
     }
 
     /// The oldest item in `holder`'s ring: a loss, said once, or a sample.
-    pub fn take(&mut self, holder: usize) -> Result<Option<Item<P>>, ServiceError> {
+    pub fn take(&mut self, holder: usize) -> Result<Option<Item>, ServiceError> {
         let ring = self
             .rings
             .get_mut(holder)
@@ -501,7 +561,7 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
 
     /// The item `take` would return next for `holder`, left in its ring. A caller whose buffer is too small for
     /// a sample looks first, so the sample stays and nothing is lost.
-    pub fn peek(&self, holder: usize) -> Result<Option<Item<P>>, ServiceError> {
+    pub fn peek(&self, holder: usize) -> Result<Option<Item>, ServiceError> {
         let ring = self.rings.get(holder).ok_or(ServiceError::UnknownHolder)?;
         Ok(ring.peek())
     }
@@ -538,24 +598,52 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
         Ok((usize::from(ring.held), ring.lost))
     }
 
-    fn push_to(&mut self, row: Stored<'_>, sequence: i64, timestamp: i64, payload: &[u8]) -> bool {
-        let Some(sample) = Sample::new(row.subscription, sequence, timestamp, payload) else {
+    fn push_to(
+        &mut self,
+        row: Stored<'_>,
+        sequence: i64,
+        timestamp: i64,
+        payload: &[u8],
+        cells: &mut [u8],
+    ) -> bool {
+        let cell = self.cell();
+        if payload.len() > cell {
             return false;
-        };
+        }
         let Some(ring) = self.rings.get_mut(usize::from(row.holder)) else {
             return false;
         };
-        ring.push(sample);
+        let sample = Sample {
+            sequence,
+            timestamp,
+            subscription: row.subscription,
+            len: payload.len() as u32,
+            at: 0,
+        };
+        let at = ring.push(sample, usize::from(row.holder), cell);
+        if let Some(dst) = cells.get_mut(at..at + payload.len()) {
+            dst.copy_from_slice(payload);
+        }
         true
     }
 
-    fn deliver_key(&mut self, key: &str, sequence: i64, timestamp: i64, payload: &[u8]) -> usize {
+    fn deliver_key(
+        &mut self,
+        key: &str,
+        sequence: i64,
+        timestamp: i64,
+        payload: &[u8],
+        cells: &mut [u8],
+    ) -> usize {
         let mut reached = 0;
         for index in 0..self.used {
             let Some(row) = self.rows.get(index).copied() else {
                 continue;
             };
-            if row.subscribe && row.key == key && self.push_to(row, sequence, timestamp, payload) {
+            if row.subscribe
+                && row.key == key
+                && self.push_to(row, sequence, timestamp, payload, cells)
+            {
                 reached += 1;
             }
         }
@@ -568,13 +656,14 @@ impl<'k, const H: usize, const N: usize, const P: usize, const R: usize> Core<'k
         sequence: i64,
         timestamp: i64,
         payload: &[u8],
+        cells: &mut [u8],
     ) {
         for index in 0..self.used {
             let Some(row) = self.rows.get(index).copied() else {
                 continue;
             };
             if row.subscribe && u32::from(row.subscription) == subscription {
-                self.push_to(row, sequence, timestamp, payload);
+                self.push_to(row, sequence, timestamp, payload, cells);
             }
         }
     }

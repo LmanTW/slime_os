@@ -64,7 +64,10 @@ const DEADLINE_MS: i64 = 20_000;
 /// How many pumps the service gives the link to flush its CLOSE before it exits.
 const CLOSE_PUMPS: usize = 64;
 
-type Holders<'k> = Core<'k, HOLDERS, SLOTS, PAYLOAD, ROWS>;
+/// The bytes of every ring slot's cell, and the cell of a publication waiting for the link. The core stores no payload.
+const ARENA_BYTES: usize = (HOLDERS * SLOTS + 1) * PAYLOAD;
+
+type Holders<'k> = Core<'k, HOLDERS, SLOTS, ROWS>;
 pub type Link<'a, 'b> = LinkOf<Stream<Wire<'a, 'b>>, 514, 2, 5, 129, PAYLOAD, 8, 4>;
 
 /// One connection of the network service, driven without blocking.
@@ -170,7 +173,11 @@ fn main(_startup_arg: u32) {
     let clock = TickClock::new(rate, base).unwrap_or_else(|_| fail(b"clock rate too slow"));
     let params = SERVICE.params();
     let mut core = Holders::new(live, [0xe0; 16], &params).unwrap_or_else(|_| fail(b"grants core"));
-    let mut over = OverLink::<PAYLOAD>::new();
+    let mut arena = [0u8; ARENA_BYTES];
+    if arena.len() < core.arena_bytes() {
+        fail(b"arena");
+    }
+    let mut over = OverLink::new();
     let mut server = Server::<HOLDERS>::new();
 
     let notifications = NetworkNotifications {
@@ -213,6 +220,7 @@ fn main(_startup_arg: u32) {
     };
     holders::serve(
         &mut core,
+        &mut arena,
         &mut over,
         &mut server,
         &mut link,

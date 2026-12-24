@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2a33a-b30e-74a2-9cb0-b69f494a5d61" "zenoh-client-ch
   "The Zenoh client protocol version 2 states a chunked sample of up to 8176 bytes"
   "A holder can take or publish a sample of at most 4080 bytes, because the sample header and the payload must fit one data page of 4096 bytes. The grants contract allows samples up to 1048576 bytes, and the human chose a sample of 8192 less 16 bytes. The 16 bytes are the sample header of a take. This item defines the schema and the generated constants of client protocol version 2, and no behavior: a sample moves in at most two chunks, chunk 0 of 4080 bytes beside the header and chunk 1 of 4096 bytes, so the largest sample is 8176 bytes. Version 1 stays for the holders that use it.")
   with {
+    intent = #active;
     owns = {
       "contracts/zenoh-service-client/README.md";
       "scripts/generate/generate-zenoh-service-client-v2-*.py";
