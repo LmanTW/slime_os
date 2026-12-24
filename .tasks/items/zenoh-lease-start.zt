@@ -5,7 +5,7 @@ item :: s.Item = (h.bug "01a2a768-ef6f-72f2-a955-1cf0620bfdc0" "zenoh-lease-star
   "The Zenoh service opens its link at the time its clock reads, so a slow connection keeps its lease"
   "`components/services/zenoh-service/src/main.rs` calls `link.open(handle, 0)`. A lease runs from the `now_ms` that `open` receives, and the service started before that. When the connection takes longer than one lease (2 seconds) to come up, the first INIT ACK meets an expired lease and the peer answers CLOSE with reason 5. A board with a NIC that took about 2.6 seconds failed 5 of 6 starts. QEMU connects fast, so no booted gate showed it.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/services/zenoh-service/src/main.rs";
     };
