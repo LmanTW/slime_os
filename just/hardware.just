@@ -796,6 +796,14 @@ zenoh_serial_device_check:
 zenoh_serial_acceptor_check:
     python3 scripts/check/check-zenoh-profile0.py --slice serial-acceptor
 
+# Judges that the Zenoh service opens its link at the time its clock reads, not at zero. A lease runs from the time that
+# `Link::open` receives, so an open at 0 expires a connection that took longer than one lease to come up. The judge reads
+# the component's source as facts and refuses a file set without each of them. The expectation is scripts/lib/zenoh_lease_start_exam.py.
+# The recipe is in no aggregate. It fails until the component opens at the clock.
+[group('hardware')]
+zenoh_lease_start_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice lease-start
+
 # Judges the TLS dependency of the Zenoh transport before any link uses it. `slime-components` must build for
 # aarch64-unknown-none with and without its `tls` feature, `cargo deny check` must report no error under the policy of
 # `deny.toml` as it stood when the exam was written, and only the component library may declare the TLS crates, as

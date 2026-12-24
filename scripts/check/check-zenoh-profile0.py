@@ -198,6 +198,7 @@ import zenoh_lanes_exam
 import zenoh_links_exam
 import zenoh_liveliness_exam
 import zenoh_link_v3_limits_exam
+import zenoh_lease_start_exam
 import zenoh_link_v3_reader_exam
 import zenoh_grants_exam
 import zenoh_client_exam
@@ -6171,6 +6172,31 @@ SERIAL_ACCEPTOR_CASES = 5
 SERIAL_ACCEPTOR_CONTROLS = 79
 
 
+LEASE_START_CASES = 3
+LEASE_START_CONTROLS = 3
+
+
+def lease_start_main(controls_only: bool) -> int:
+    """The service opens its link at the time its clock reads. Declarations only: the booted gates show the session."""
+    exam = zenoh_lease_start_exam
+    try:
+        refused_controls = exam.controls()
+        cases = 0 if controls_only else exam.check_facts()
+    except exam.LeaseStartError as error:
+        fail(f"lease-start: {error}")
+    if refused_controls != LEASE_START_CONTROLS:
+        fail(f"lease-start: {refused_controls} controls, the checker pins {LEASE_START_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 lease-start judge: refused {refused_controls} corrupted file sets")
+        return 0
+    if cases != LEASE_START_CASES:
+        fail(f"lease-start: the run held {cases} declarations, the checker pins {LEASE_START_CASES}")
+    print(f"[zenoh-profile0] slice=lease-start cases={cases} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 lease-start check: the service opens its link at the time its clock reads")
+    return 0
+
+
 def serial_acceptor_main(controls_only: bool) -> int:
     """The host acceptor of the serial link plane answers a connector over z-serial frames. It runs on the host, so the controls and
     the honest runs are the whole slice. The gate of the booted plane reads the same module."""
@@ -6365,7 +6391,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -6532,6 +6558,8 @@ def main() -> int:
         return serial_frame_main(arguments.controls_only)
     if arguments.slice == "serial-link":
         return serial_link_main(arguments.controls_only)
+    if arguments.slice == "lease-start":
+        return lease_start_main(arguments.controls_only)
     if arguments.slice == "serial-acceptor":
         return serial_acceptor_main(arguments.controls_only)
     if arguments.slice == "serial-device":

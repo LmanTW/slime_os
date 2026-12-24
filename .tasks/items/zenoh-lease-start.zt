@@ -1,0 +1,33 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.bug "01a2a768-ef6f-72f2-a955-1cf0620bfdc0" "zenoh-lease-start" "zenoh-service-core"
+  "The Zenoh service opens its link at the time its clock reads, so a slow connection keeps its lease"
+  "`components/services/zenoh-service/src/main.rs` calls `link.open(handle, 0)`. A lease runs from the `now_ms` that `open` receives, and the service started before that. When the connection takes longer than one lease (2 seconds) to come up, the first INIT ACK meets an expired lease and the peer answers CLOSE with reason 5. A board with a NIC that took about 2.6 seconds failed 5 of 6 starts. QEMU connects fast, so no booted gate showed it.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/services/zenoh-service/src/main.rs";
+    };
+    requirements = {
+      h.req "open-at-the-clock"
+        "The component reads its clock once, after the connection is ready and the link is built, and passes that time in milliseconds to `Link::open`. It does not pass a constant."
+        { "zenoh_lease_start_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 3 corrupted file sets: one without each of the two declarations, and one that still opens at 0."
+        { "zenoh_lease_start_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_lease_start_check" {
+        h.count "casesObserved" 3;
+        h.count "negativeControlsRefused" 3;
+      };
+    };
+    nonGoals = {
+      h.nonGoal "A change to the lease length, to the handshake deadline, or to the library. `Link::open` keeps its signature." h.agentDefault;
+      h.nonGoal "A booted run with a slow connection. The judge reads declarations, and a lease that starts at the open time changes only the deadline of the handshake." h.agentDefault;
+      h.nonGoal "Any other line of `main.rs`. Lane A items own the limits, the counts and the identity." h.agentDefault;
+    };
+  };
+
+item
