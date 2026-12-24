@@ -1589,9 +1589,9 @@ by the node and the 16550 driver removed. The node holds one endpoint to the PL0
   One `pump` call receives and ticks, so the node cannot close in between. The host acceptor requires three frames, so the gate
   fails closed on it.
 
-The host end of the plane is `scripts/lib/zenoh_serial_acceptor.py`. It reads the three frames as z-serial frames, requires the
-INIT_SYN of the `links` exam for a batch of 512 bytes, the OPEN_SYN that echoes its cookie, and the CLOSE, and it answers an
-INIT_ACK and an OPEN_ACK. `just zenoh_serial_acceptor_check` judges it on the host and refuses 79 corrupted connectors.
+The host end of the plane is `scripts/lib/zenoh_serial_acceptor.py`. It reads the three frames as z-serial frames. It requires the
+INIT_SYN of the `links` exam for a batch of 512 bytes. It requires the OPEN_SYN that echoes its cookie, and then the CLOSE. It
+answers an INIT_ACK and an OPEN_ACK. `just zenoh_serial_acceptor_check` judges it on the host and refuses 79 corrupted connectors.
 `just sel4_serial_link_graph_check` boots the composition under QEMU with the second serial port attached to the acceptor. The gate
 requires the bytes the guest wrote to equal the three frames and the answer to equal the two. It pins no count of executables,
 grants or slots for the root.
