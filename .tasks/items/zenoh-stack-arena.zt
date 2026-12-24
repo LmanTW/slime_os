@@ -12,14 +12,12 @@ item :: s.Item = (h.task "01a2a3be-0e5b-75f5-80a5-5d5f7e5c25b9" "zenoh-stack-are
     nonGoals = {
       h.nonGoal "The arena itself and every other change of the service. `zenoh-service-ranges` carries them." h.agentDefault;
       h.nonGoal "The cases of the exam. They stay at 12." h.agentDefault;
+      h.nonGoal "That the arena's bytes enter the need. The `locals` line of each size that the Rust stack test prints should include `(HOLDERS * SLOTS + 1) * PAYLOAD` bytes, so the need the exam compares with `STACK_BYTES` counts them. The judge bounds `locals` and pins no value, so no line of the exam shows it, and the implementation review checks that `locals()` adds the arena." (h.fromHuman "Move it to a non-goal" "Claude Code board question \"PR #1477: make the arena-in-need clause a non-goal?\", answered 2026-12-24, choosing it over a judge line and over keeping the clause");
       h.nonGoal "`STACK_BYTES` and the stated size. The measured need stays below the declared stack, and the arena at 12 bytes adds 204 bytes." h.agentDefault;
     };
     requirements = {
       h.req "the-arena-is-in-the-main-frame"
         "The exam lists `let mut arena = [0u8; ARENA_BYTES];` among the arrays of the main frame, before `page`, and requires the frame line of the Rust test to name `arena` in that place."
-        { "zenoh_service_stack_check"; };
-      h.req "the-arena-is-in-the-need"
-        "The `locals` line of each size that the Rust stack test prints includes the bytes of the arena, `(HOLDERS * SLOTS + 1) * PAYLOAD` at that size's holders, ring slots and payload, so the need the exam compares with `STACK_BYTES` counts them. The judge bounds `locals` and pins no value, so no line of the exam shows this clause. The implementation review checks that `locals()` adds the arena."
         { "zenoh_service_stack_check"; };
       h.req "controls-are-refused"
         "The judge refuses 150 corrupted records and sources: the 147 it refused before, and three for the arena. They are a frame without `arena` in each of the two sizes, and a component without the declaration."
