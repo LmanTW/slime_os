@@ -5395,7 +5395,7 @@ def service_hostile_main(controls_only: bool) -> int:
     return 0
 
 
-SERVICE_STACK_BOOT_CONTROLS = 32
+SERVICE_STACK_BOOT_CONTROLS = 35
 
 
 def stack_boot_main(controls_only: bool) -> int:

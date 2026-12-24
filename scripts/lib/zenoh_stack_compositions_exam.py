@@ -4,7 +4,7 @@
 that runs it. This module holds the other two compositions to the same rules, and reads nothing from the Rust:
 
 * the line is the judge of `zenoh_stack_boot_exam`: one line, the last line of the service, `used` above `above` and at most
-  the 32768 bytes the component declares;
+  the stack the component declares in `main.rs`;
 * the line of `sel4-zenoh-service` sits in a transcript that `zenoh_service_peer_exam` accepts, and the line of
   `sel4-zenoh-service-fault` sits in one that `zenoh_service_fault_exam` accepts. A composition's own rules are not
   weakened by the line.
