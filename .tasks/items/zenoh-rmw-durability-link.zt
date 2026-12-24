@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2a35d-0181-730e-ba44-310550d4c1f1" "zenoh-rmw-durab
   "A client-role Profile 0 link answers a late subscriber's history query"
   "A client-role session answers the two history queries of a late `transient_local` subscriber, and no link carries one. `LinkOf::absorb` drops the query events. The link has no method that declares the alias of a topic key, queues a cached sample or ends a request. So an owner of a link cannot serve a late subscriber. This item gives a link with the client role three methods. `declare_topic_alias` queues the alias of the topic key. `send_history_sample` queues one RESPONSE for a cached sample the owner passes. `end_history_query` queues the end of the request. The link raises no notice for a query. The owner reads the query and its parameter string from the session after a pump, as it reads a token set. So `Notice` gains no variant. The link serves one request at a time, as the session does. A host capture used a stock publisher and a stock late subscriber through `rmw_zenohd`. It shows the publisher ending the first request 0.24 ms before the second reached it. So the second request is fed after the first is ended.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_link.rs";
       "components/lib/src/zenoh_link/**";
