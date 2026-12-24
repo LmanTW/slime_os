@@ -1081,7 +1081,7 @@ core as it found it.
 `just zenoh_rmw_router_forward_check` judges the core against three captured runs of `rmw_zenohd` 0.6.10-r1 with a
 host-script server and a host-script caller as two sessions. The exam judges 28 cases and 7 refusals, and it refuses 120
 corrupted records. No capture declares an alias other than 1, so the exam builds the request for alias 2 from the captured
-request. Two tests in `zenoh_rmw_router_tests.rs` cover the ids over 127, and the exam does not.
+request. The exam judges a caller id over 127. Two tests in `zenoh_rmw_router_tests.rs` cover an alias and a router id over 127, and the exam does not.
 
 What the exam does not show:
 
