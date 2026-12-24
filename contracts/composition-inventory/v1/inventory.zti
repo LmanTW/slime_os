@@ -529,6 +529,14 @@
       systemSpec = "contracts/system-spec/v1/systems/sel4-serial.zti";
     };
     {
+      baseline = "";
+      composition = "sel4-serial-link";
+      deferralReason = "";
+      owningGate = "sel4_serial_link_graph_check";
+      state = "specNative";
+      systemSpec = "contracts/system-spec/v1/systems/sel4-serial-link.zti";
+    };
+    {
       baseline = "contracts/system-spec/v1/baselines/sel4-slisp.zti";
       composition = "sel4-slisp";
       deferralReason = "";

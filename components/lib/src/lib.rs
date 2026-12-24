@@ -78,6 +78,7 @@ mod zenoh_send_window;
 pub mod zenoh_serial;
 pub mod zenoh_serial_device;
 pub mod zenoh_serial_link;
+pub mod zenoh_serial_node;
 pub mod zenoh_service;
 #[cfg(feature = "component-runtime")]
 pub mod zenoh_service_client;

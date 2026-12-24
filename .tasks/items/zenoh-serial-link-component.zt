@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2a35f-378d-75b9-b2c7-0935dd0fb004" "zenoh-serial-li
   "A component runs a Zenoh connector link over the second serial port under QEMU"
   "The serial adapter and the device binding are on `main` and judged on the host. No component holds the PL011 endpoint and runs a link, so no booted Zenoh session has crossed a serial port. This item adds the component `serial-link-node` and the composition `sel4-serial-link`. It adds a gate arm whose host end is a Zenoh acceptor. The arm pins the component's own lines and the bytes the acceptor read and answered. It pins no executable count, no grant count and no slot, because no boot had run when the arm was written.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/applications/serial-link-node/**";
       "components/lib/src/zenoh_serial_node*";

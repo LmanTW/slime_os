@@ -496,6 +496,11 @@ opt-level = "s"
 codegen-units = 1
 debug = false
 
+[profile.release.package.slime-component-serial-link-node]
+opt-level = "s"
+codegen-units = 1
+debug = false
+
 [profile.release.package.slime-component-serial-probe]
 opt-level = "s"
 codegen-units = 1

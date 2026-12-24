@@ -1,0 +1,60 @@
+{
+  formatVersion = 1;
+  name = "serial-link-node";
+  componentType = "application";
+  version = "1.0.0";
+  owner = "init";
+  purpose = "Opens a Zenoh connector session over the second serial port through the PL011 driver, closes it, and prints one line for each step.";
+  implementation = {
+    provider = "workspace";
+    binary = "serial-link-node";
+    contentHash = "";
+  };
+  provides = [];
+  requires = [
+    "endpoint";
+  ];
+  interfaces = [];
+  dependencies = [];
+  communication = {
+    semantic = "none";
+    qos = [];
+  };
+  configuration = [];
+  lifecycle = [
+    "Initialize";
+    "Start";
+    "Running";
+    "Error";
+  ];
+  runtime = {
+    executionEnvironment = "aarch64-sel4-qemu-virt";
+    resource = {
+      stackBytes = 32768;
+      spawnBudget = 0;
+      extraThreads = 0;
+      bufferBytePages = 0;
+      bufferCount = 0;
+      mappingCount = 0;
+      loanCount = 0;
+      privatePageQuota = 0;
+    };
+    devices = [];
+  };
+  health = "optional";
+  lifetime = "bounded";
+  compatibility = {
+    platform = "aarch64-sel4-qemu-virt";
+    interface = "contracts/serial-device/v2";
+    dependency = "none";
+    resource = "atMost";
+    runtime = "exact";
+    qos = "none";
+  };
+  test = {
+    testCondition = "sel4_serial_link_graph_check boots the sel4-serial-link composition under QEMU with the second serial port attached, and the gate's host end is a Zenoh acceptor that answers the connector";
+    expectedResult = "the node writes the three frames the acceptor requires, reads its two answers, and prints its role, session open, session closing and session closed";
+    passFailCriteria = "[serial-link] session closed";
+    requiredTestEnvironment = "sel4_serial_link_graph_check";
+  };
+}

@@ -102,6 +102,7 @@ EXTRA_CLOSURE_RUNS: dict[str, tuple[tuple[str, str, str], ...]] = {
         ("sel4-pwm", "sel4-pwm", "qemu-arm-virt"),
         ("sel4-mavlink", "sel4-mavlink", "qemu-arm-virt"),
         ("sel4-serial", "sel4-serial", "qemu-arm-virt"),
+        ("sel4-serial-link", "sel4-serial-link", "qemu-arm-virt"),
     ),
     "sel4-private-memory": (
         (
