@@ -1,0 +1,66 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a33a-b30e-74a2-9cb0-b69f494a5d61" "zenoh-client-chunks" "zenoh-service-client"
+  "The Zenoh client protocol version 2 states a chunked sample of up to 8176 bytes"
+  "A holder can take or publish a sample of at most 4080 bytes, because the sample header and the payload must fit one data page of 4096 bytes. The grants contract allows samples up to 1048576 bytes, and the human chose a sample of 8192 less 16 bytes. The 16 bytes are the sample header of a take. This item defines the schema and the generated constants of client protocol version 2, and no behavior: a sample moves in at most two chunks, chunk 0 of 4080 bytes beside the header and chunk 1 of 4096 bytes, so the largest sample is 8176 bytes. Version 1 stays for the holders that use it.")
+  with {
+    owns = {
+      "contracts/zenoh-service-client/README.md";
+      "scripts/generate/generate-zenoh-service-client-v2-*.py";
+      "components/proto/src/zenoh_service_client_v2*.rs";
+      "components/proto/src/lib.rs";
+      "components/proto/tests/zenoh_service_client_v2*.rs";
+      "just/generate.just";
+    };
+    nonGoals = {
+      h.nonGoal "A change to `contracts/zenoh-service-client/v1` or to a holder that speaks version 1. Both stay." h.agentDefault;
+      h.nonGoal "A sample over 8176 bytes, or more than two chunks. `maxChunks` is the one value to raise." h.agentDefault;
+      h.nonGoal "A change to the data page, the ring page or the queue slots. Each stays one page and four slots." h.agentDefault;
+      h.nonGoal "The core's ring and the link's payload bound. `zenoh-service-config` lane A owns them, and the server half starts after its `zsc-2-ring-ranges`." h.agentDefault;
+      h.nonGoal "`components/services/zenoh-service/src/main.rs`. Lane A owns it." h.agentDefault;
+      h.nonGoal "The adapter's behavior, the server's behavior and the booted exchange. Each later lane lands its own item with its own `owns` and exam. The adapter, `holders.rs` and the server are not in this item's `owns`." h.agentDefault;
+    };
+    decisions = {
+      h.decided "sixteen-bytes-are-the-sample-header"
+        "A sample of 8176 bytes is two chunks of 4080 and 4096 bytes. Chunk 0 shares its page with the 16-byte sample header of a take. A publish cuts a sample the same way."
+        "the data page is 4096 bytes and a take writes the 16-byte header before the payload, so one page holds 4080 payload bytes. 8192 less 16 is 4080 plus 4096, and it is not 2 times 4080"
+        (h.fromHuman "chunked take and send, a sample size of 8192-16" "Board hand-off from Lars, 2026-12-17")
+        { "chunk-sizes"; };
+      h.decided "version-two-runs-beside-version-one"
+        "Version 2 is a new contract directory. Version 1 and its six holders do not change."
+        "six components use the version 1 adapter, and its judges are bound by area requirements, which V10 freezes. A request keeps its size and every offset, and only the version field differs"
+        h.agentDefault
+        { "layouts-keep-v1-offsets"; };
+      h.decided "a-sample-is-whole-or-absent"
+        "The service delivers a publisher's sample to the rings and the peer after its last chunk. It moves a taken sample out of the ring on chunk 0 into a buffer of the session. A malformed chunk ends the partial sample, and the buffer ends with the session."
+        "a ring that keeps the newest samples can evict a sample between two takes, and a holder that stops halfway must not hold a ring slot. The roster's expiry already ends a stalled session"
+        h.agentDefault
+        { "chunk-sizes"; };
+    };
+    requirements = {
+      h.req "chunk-sizes"
+        "The schema states a data page of 4096 bytes, a sample header of 16 bytes, chunk 0 of 4080 bytes, a later chunk of 4096 bytes and at most 2 chunks. The largest sample is 8176 bytes. It equals two pages less the header, and it is within the grants contract's sample limit. A sample of 1, 4080, 4081 and 8176 bytes is cut into 1, 4080, 4080 and 1, and 4080 and 4096 bytes. A sample of 0 bytes, of 8177 bytes and of 8192 bytes is refused."
+        { "zenoh_service_client_v2_check"; };
+      h.req "layouts-keep-v1-offsets"
+        "The request, completion, sample header and loan layouts add up to 32, 24, 16 and 64 bytes. Every field of version 1 keeps its offset, width and sign. The fields `chunk` and `total` of the request and `chunk` of the completion sit in bytes that version 1 holds as reserved. The chunk is 2 bytes in both records, and the request total and the completion length are 4 bytes."
+        { "zenoh_service_client_v2_check"; };
+      h.req "more-flag"
+        "The completion flags are the peer-sent flag, 1, and a more flag, 2. Each is one bit and the known flags are their sum, 3."
+        { "zenoh_service_client_v2_check"; };
+      h.req "generated-constants"
+        "`components/proto/src/zenoh_service_client_v2.rs` equals the generator's output byte for byte. Ten edits are each refused."
+        { "zenoh_service_client_v2_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 70 corruptions before it checks the generated file. They are 56 edits of the schema, 4 samples the chunk plan refuses and 10 edits of the generated file."
+        { "zenoh_service_client_v2_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_client_v2_check" {
+        h.count "casesObserved" 32;
+        h.count "negativeControlsRefused" 70;
+      };
+    };
+  };
+
+item

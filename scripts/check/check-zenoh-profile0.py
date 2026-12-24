@@ -200,6 +200,7 @@ import zenoh_link_v3_limits_exam
 import zenoh_link_v3_reader_exam
 import zenoh_grants_exam
 import zenoh_client_exam
+import zenoh_client_v2_exam
 import zenoh_client_abort_exam
 import zenoh_client_io_exam
 import zenoh_client_wire_exam
@@ -4496,6 +4497,31 @@ def client_main(controls_only: bool) -> int:
     return 0
 
 
+def client_v2_main(controls_only: bool) -> int:
+    exam = zenoh_client_v2_exam
+    try:
+        refused_controls = exam.all_controls()
+        cases = len(exam.facts())
+    except exam.ChunkError as error:
+        fail(str(error))
+    if cases != exam.PINNED_CASES:
+        fail(f"client-v2: the exam judges {cases} facts, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"client-v2: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 client-v2 judge: refused {refused_controls} corrupted schemas and generated files")
+        return 0
+    # The generated constants are the implementation's, so the recipe fails until they land.
+    try:
+        exam.check_generated()
+    except exam.ChunkError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=client-v2 cases={cases} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 client-v2 check: a sample of 8176 bytes moves in two chunks of the 4096-byte page, and the constants are the generated ones")
+    return 0
+
+
 CLIENT_WIRE_TEST = "every_record_encodes_to_the_layout_and_decodes_back"
 
 
@@ -6141,7 +6167,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -6238,6 +6264,8 @@ def main() -> int:
         return grants_main(arguments.controls_only)
     if arguments.slice == "client":
         return client_main(arguments.controls_only)
+    if arguments.slice == "client-v2":
+        return client_v2_main(arguments.controls_only)
     if arguments.slice == "client-wire":
         return client_wire_main(arguments.controls_only)
     if arguments.slice == "client-io":

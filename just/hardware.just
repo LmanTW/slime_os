@@ -520,6 +520,14 @@ zenoh_service_check:
 zenoh_service_client_check:
     python3 scripts/check/check-zenoh-profile0.py --slice client
 
+# Judges the Zenoh service client protocol of version 2, which moves one sample of up to 8176 bytes in two chunks of the
+# 4096-byte data page. The judge reads the schema as text, checks it against version 1, the IO0 contract and the grants
+# contract, and requires the committed Rust constants to equal the generator's output. The expectation is
+# scripts/lib/zenoh_client_v2_exam.py. The recipe fails until the generated constants file lands.
+[group('hardware')]
+zenoh_service_client_v2_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice client-v2
+
 # Judges the wire records of the Zenoh service client protocol, the encoders and decoders a holder and the service
 # share. The judge renders them from the schema's layouts, requires the committed Rust file to equal that text, and
 # compares the bytes the Rust test prints with what Python's struct writes from the same layouts. The expectation is

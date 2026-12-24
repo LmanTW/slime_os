@@ -1,0 +1,174 @@
+-- Slime OS Zenoh service client protocol, version 2.
+--
+-- This is the protocol a local holder speaks to the Zenoh service. It keeps every rule of version 1: a request
+-- names a grant row by its index in the holder's own list and never a key string, a link, a session or a peer,
+-- and the service learns who the holder is from the endpoint the request arrives on. Payload bytes travel in the
+-- data page beside the request.
+--
+-- Version 2 moves one sample in chunks. The data page stays 4096 bytes. A take writes the sample header only in
+-- chunk 0, so chunk 0 holds 4080 payload bytes and chunk 1 holds a whole page, 4096. Two chunks carry 8176 bytes,
+-- which is 8192, two pages, less the 16 header bytes. A publish uses the same split, so one rule fits both
+-- directions.
+--
+-- A sample is whole or absent at each end. The service keeps a publisher's chunks in a buffer of the session,
+-- apart from the core, and delivers the sample to the rings and the peer only when its last chunk has arrived.
+-- On chunk 0 of a take the service moves the sample out of the ring into a buffer of the session, so a ring
+-- eviction cannot cut a sample in half and a taker that stops halfway holds no ring slot. Taking a sample is
+-- still at most once. The chunks of one sample move in order, one request at a time. A chunk out of order,
+-- repeated or longer than its place allows is malformed, and a malformed chunk ends the partial sample. The
+-- session's buffers end with the session, at detach, abort, death or expiry.
+
+formatVersion :: Int = 2;
+serviceMagic :: Int = 1129730906; -- `ZSVC`
+
+-- IO0 limits this protocol must fit in: a request payload of 56 bytes and a completion payload of 24.
+requestBytes :: Int = 32;
+completionBytes :: Int = 24;
+loanBytes :: Int = 64;
+sampleHeaderBytes :: Int = 16;
+
+-- One ring page and one data page per holder, delegated as shared-buffer loans at attach.
+queueSlots :: Int = 4;
+ringPages :: Int = 1;
+dataPages :: Int = 1;
+ringBytes :: Int = 4096;
+dataBytes :: Int = 4096;
+loanRoleRing :: Int = 1;
+loanRoleData :: Int = 2;
+
+-- A sample moves in at most two chunks. Chunk 0 shares the data page with the sample header of a take. Every
+-- later chunk fills the page. The largest sample is the two chunks together.
+maxChunks :: Int = 2;
+firstChunkBytes :: Int = 4080;
+laterChunkBytes :: Int = 4096;
+maxSamplePayloadBytes :: Int = 8176;
+
+-- A row index is 16 bits, as the grants contract's counts are. A chunk index is 16 bits too.
+maxRows :: Int = 65535;
+
+-- Control endpoint: attach, teardown and abort. IO0 ring: publish and take.
+opAttach :: Int = 1;
+opPublish :: Int = 2;
+opTake :: Int = 3;
+opDetach :: Int = 4;
+opAbort :: Int = 5;
+
+-- What a take returned. A publish completion carries itemNone.
+itemNone :: Int = 0;
+itemSample :: Int = 1;
+itemLoss :: Int = 2;
+
+-- A publish completion reports whether the service sent a copy to the peer. A completion carries flagMore when
+-- the sample has a chunk the holder has not yet moved.
+flagPeerSent :: Int = 1;
+flagMore :: Int = 2;
+knownCompletionFlags :: Int = 3;
+
+statusSuccess :: Int = 0;
+statusDenied :: Int = -1;
+statusMalformed :: Int = -2;
+statusUnsupported :: Int = -3;
+statusTooLarge :: Int = -4;
+statusLinkClosed :: Int = -5;
+
+WireField :: type { name : Text; width : Int; signed : Bool; byteArray : Bool; };
+
+-- `sequence` is the holder's own counter for a publish and zero for a take. The service stamps the timestamp
+-- from its own clock, so a holder cannot forge one. `chunk` is the index of the chunk this request moves. For a
+-- publish, `total` is the payload length of the whole sample and every chunk of one sample states the same
+-- `total` and `sequence`. For a take, `total` is the largest payload the taker can hold, and the service answers
+-- statusTooLarge and leaves the sample in the ring when the next sample is longer. For every other operation,
+-- `total` is zero.
+--
+-- Both records keep the size and every offset of version 1. `chunk` and `total` take the place of reserved bytes
+-- that version 1 holds at zero, so a request of version 1 differs from a request of chunk 0 and total 0 only in
+-- `version`. A completion is the same.
+ServiceRequest :: type {
+  magic : Int;
+  version : Int;
+  op : Int;
+  flags : Int;
+  row : Int;
+  chunk : Int;
+  sequence : Int;
+  total : Int;
+  reserved : Int;
+};
+
+-- For a take, `length` is the payload length of the whole sample or the count of samples lost. For a publish,
+-- `length` is the number of local holders the sample reached, and it is zero until the last chunk. For an attach,
+-- `length` is the number of rows the holder has. `chunk` echoes the request's chunk index.
+ServiceCompletion :: type {
+  magic : Int;
+  version : Int;
+  op : Int;
+  item : Int;
+  status : Int;
+  row : Int;
+  chunk : Int;
+  length : Int;
+  flags : Int;
+};
+
+-- The first bytes of the data page after chunk 0 of a take that returned a sample. The payload follows. A later
+-- chunk has no header.
+SampleHeader :: type {
+  sequence : Int;
+  timestamp : Int;
+};
+
+ServiceLoan :: type {
+  magic : Int;
+  version : Int;
+  role : Int;
+  reserved0 : Int;
+  buffer : Int;
+  lease : Int;
+  length : Int;
+  reserved : Int;
+};
+
+requestLayout :: List WireField = {
+  { name = "magic"; width = 4; signed = false; byteArray = false; };
+  { name = "version"; width = 2; signed = false; byteArray = false; };
+  { name = "op"; width = 1; signed = false; byteArray = false; };
+  { name = "flags"; width = 1; signed = false; byteArray = false; };
+  { name = "row"; width = 2; signed = false; byteArray = false; };
+  { name = "chunk"; width = 2; signed = false; byteArray = false; };
+  { name = "sequence"; width = 8; signed = true; byteArray = false; };
+  { name = "total"; width = 4; signed = false; byteArray = false; };
+  { name = "reserved"; width = 8; signed = false; byteArray = true; };
+};
+
+completionLayout :: List WireField = {
+  { name = "magic"; width = 4; signed = false; byteArray = false; };
+  { name = "version"; width = 2; signed = false; byteArray = false; };
+  { name = "op"; width = 1; signed = false; byteArray = false; };
+  { name = "item"; width = 1; signed = false; byteArray = false; };
+  { name = "status"; width = 4; signed = true; byteArray = false; };
+  { name = "row"; width = 2; signed = false; byteArray = false; };
+  { name = "chunk"; width = 2; signed = false; byteArray = false; };
+  { name = "length"; width = 4; signed = false; byteArray = false; };
+  { name = "flags"; width = 4; signed = false; byteArray = false; };
+};
+
+sampleHeaderLayout :: List WireField = {
+  { name = "sequence"; width = 8; signed = true; byteArray = false; };
+  { name = "timestamp"; width = 8; signed = true; byteArray = false; };
+};
+
+loanLayout :: List WireField = {
+  { name = "magic"; width = 4; signed = false; byteArray = false; };
+  { name = "version"; width = 2; signed = false; byteArray = false; };
+  { name = "role"; width = 1; signed = false; byteArray = false; };
+  { name = "reserved0"; width = 1; signed = false; byteArray = true; };
+  { name = "buffer"; width = 8; signed = false; byteArray = false; };
+  { name = "lease"; width = 8; signed = false; byteArray = false; };
+  { name = "length"; width = 8; signed = false; byteArray = false; };
+  { name = "reserved"; width = 32; signed = false; byteArray = true; };
+};
+
+requestSchema ::= schema ServiceRequest;
+completionSchema ::= schema ServiceCompletion;
+sampleHeaderSchema ::= schema SampleHeader;
+loanSchema ::= schema ServiceLoan;
