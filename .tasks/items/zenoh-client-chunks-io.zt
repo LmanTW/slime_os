@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2a755-2aa2-7770-b092-59d0028f268a" "zenoh-client-ch
   "A holder publishes and takes a Zenoh sample of up to 8176 bytes in chunks, through a version 2 adapter"
   "The client adapter publishes and takes a sample of at most 4080 bytes, because its header and payload must fit one data page of 4096 bytes. Client protocol version 2 has constants and records for a sample of up to 8176 bytes in two chunks, and no adapter speaks it. This item adds a version 2 adapter beside the version 1 adapter: a publish and a take that move one sample as one request for each chunk, over the same ring and data page. The adapter checks each answer against the chunk it sent and stops a sample on a service refusal. The version 1 adapter and the holders that use it do not change.")
   with {
+    intent = #active;
     depends = { "01a2a33a-b30e-74a2-9cb0-b69f494a5d61"; "01a2a6d1-fcd7-715b-bc13-1f34656027ab"; };
     owns = {
       "components/lib/src/zenoh_service_client_v2.rs";
