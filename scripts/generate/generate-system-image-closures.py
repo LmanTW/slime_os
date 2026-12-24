@@ -280,6 +280,8 @@ ROOT_PARAMETERS: dict[str, tuple[str, ...]] = {
     # The product graph plus a PL011 driver on the second serial port is the same
     # interactive plane: the arm types `(+ 1 1)` at Slisp over the emulated keyboard.
     "sel4-serial": ("qemuKeyboard",),
+    # The same plane with a Zenoh connector link in place of the probe.
+    "sel4-serial-link": ("qemuKeyboard",),
 }
 
 

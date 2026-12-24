@@ -1,0 +1,43 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a650-59ca-757d-a9fc-257009864fb8" "serial-link-closure-root-parameter" "quality"
+  "The closure generator gives the serial link composition the root parameter its plane types through"
+  "The composition `sel4-serial-link` runs the same interactive plane as `sel4-serial`, and its gate types `(+ 1 1)` at Slisp over the emulated keyboard. `ROOT_PARAMETERS` in `scripts/generate/generate-system-image-closures.py` lists the root parameters of each closure. It has no entry for `sel4-serial-link`, so the generator writes that closure without `qemuKeyboard` and the closure check reports the source as stale. The file grades bound targets, so an implementation pull request may not change it. This item adds the entry.")
+  with {
+    depends = { "01a2a35f-378d-75b9-b2c7-0935dd0fb004"; };
+    owns = {
+      "scripts/generate/generate-system-image-closures.py";
+    };
+    nonGoals = {
+      h.nonGoal "The composition `sel4-serial-link`, its component, its manifest, its closure source and its test-run record. The item `zenoh-serial-link-component` owns them, and its implementation pull request follows this one." h.agentDefault;
+      h.nonGoal "A change to any entry of `ROOT_PARAMETERS` that exists today, or to how the generator reads the table." h.agentDefault;
+      h.nonGoal "Setting this item `#active` before the implementation pull request of `zenoh-serial-link-component` merges. The closure check passes with the entry and without it until that pull request puts the composition's spec on `main`. An early activation would record a requirement that never read the entry." h.agentDefault;
+      h.nonGoal "An implementation pull request of this item. The edit is a grader change, so it rides in this planning pull request. A later pull request may set the item `#active`." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-serial-link-closure-keeps-its-keyboard"
+        "`ROOT_PARAMETERS` holds `sel4-serial-link` with the one parameter `qemuKeyboard`, as it holds `sel4-serial`. The generator writes the closure `sel4-serial-link` with that parameter, and the closure check reports every source current."
+        { "system_image_closure_gates_check"; };
+      h.req "no-other-closure-changes"
+        "Every closure source that exists on `main` is current after the entry is added. The generator's check prints the same text for them as before."
+        { "system_image_closure_gates_check"; };
+    };
+    acceptance = {
+      h.observed "system_image_closure_gates_check";
+    };
+    decisions = {
+      h.decided "the-entry-matches-the-port-composition"
+        "The entry for `sel4-serial-link` is `(\"qemuKeyboard\",)`, the same as the entry for `sel4-serial`."
+        "both compositions run the product graph with a PL011 driver, and each gate types at Slisp over the emulated keyboard"
+        h.agentDefault
+        { "the-serial-link-closure-keeps-its-keyboard"; };
+      h.decided "the-item-lands-planned-with-its-edit"
+        "The item lands `#planned` and carries the edit it owns. The judge refuses an item that enters `#active` in the pull request that adds it."
+        "the edit is a grader change that an implementation pull request may not carry. The composition's own pull request needs the entry on `main` first"
+        h.agentDefault
+        { "no-other-closure-changes"; };
+    };
+  };
+
+item
