@@ -57,13 +57,15 @@ fn main(_: u32) {
     let outcome = node::run(
         Driver { slot },
         || clock.millis(monotonic_read().unwrap_or_else(|_| fail(b"clock read"))) as u64,
-        |step| match step {
-            Step::Open => Line::<64>::new()
-                .bytes(b"[serial-link] session open\n")
-                .emit(),
-            Step::Closing => Line::<64>::new()
-                .bytes(b"[serial-link] session closing\n")
-                .emit(),
+        |step| {
+            match step {
+                Step::Open => Line::<64>::new()
+                    .bytes(b"[serial-link] session open\n")
+                    .emit(),
+                Step::Closing => Line::<64>::new()
+                    .bytes(b"[serial-link] session closing\n")
+                    .emit(),
+            };
         },
         yield_now,
     );

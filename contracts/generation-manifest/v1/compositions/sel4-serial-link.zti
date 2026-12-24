@@ -369,8 +369,6 @@
       bindings = [
         {
           grant = "link-pl011-rpc";
-          slot = 0;
-          slotReason = "allocatorOrder";
         };
       ];
       dependencies = [
