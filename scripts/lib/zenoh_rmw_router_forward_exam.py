@@ -33,6 +33,8 @@ ID_REQUEST = 0x1C
 ID_RESPONSE = 0x1B
 ID_RESPONSE_FINAL = 0x1A
 ID_DECLARE = 0x1E
+# The router writes the key by alias: the header keeps the QoS and query flags and drops the caller's named-key flag.
+REQUEST_BY_ALIAS = 0x9C
 # No capture declares an alias other than 1, so the exam builds the expected request for this one from the captured request.
 OTHER_ALIAS = 2
 
@@ -104,7 +106,7 @@ def check_runs() -> None:
             _need(len(server[5]) == 0, "unmatched: the router wrote the server a frame")
             _need(len(caller_side[5]) == 1, "unmatched: the router did not write the caller exactly one frame")
             _, message = frame_parts(bytes.fromhex(caller_side[5][0]))
-            _need(message[0] & 0x1F == ID_RESPONSE_FINAL and len(message) == 4, "unmatched: the caller's frame is not a bare RESPONSE_FINAL")
+            _need(message == bytes([ID_RESPONSE_FINAL | zenoh_wire.FLAG_Z, data.CALLER_IDS[0], 0x21, 0x0D]), "unmatched: the caller's frame is not a bare RESPONSE_FINAL")
             _need(request_id(message) == data.CALLER_IDS[0], "unmatched: the RESPONSE_FINAL does not carry the caller's id")
             continue
         calls = len(caller_side[4])
@@ -119,6 +121,7 @@ def check_runs() -> None:
             _, call_msg = frame_parts(sent_call)
             _, forwarded = frame_parts(got)
             _need(forwarded[0] & 0x1F == ID_REQUEST, f"{name}: call {number} did not reach the server as a REQUEST")
+            _need(forwarded[0] == REQUEST_BY_ALIAS, f"{name}: call {number} does not carry the header of a request by alias")
             _need(request_id(call_msg) == data.CALLER_IDS[number], f"{name}: the caller's call {number} is not id {data.CALLER_IDS[number]}")
             _need(request_id(forwarded) == data.ROUTER_IDS[number], f"{name}: the router did not issue id {data.ROUTER_IDS[number]} for call {number}")
             # the forwarded REQUEST is the caller's with the id replaced and the key replaced by the alias
@@ -133,6 +136,7 @@ def check_runs() -> None:
             _, answer_msg = frame_parts(answer)
             _, reply_msg = frame_parts(reply)
             answered, answer_final = split_reply(answer_msg)
+            _need(request_id(answered) == data.ROUTER_IDS[number] and request_id(answer_final) == data.ROUTER_IDS[number], f"{name}: the server's answer {number} is not under the id the router issued")
             replied, reply_final = split_reply(reply_msg)
             _need(with_id(answered, data.CALLER_IDS[number]) == replied, f"{name}: the reply {number} changed something other than the id")
             _need(with_id(answer_final, data.CALLER_IDS[number]) == reply_final, f"{name}: the RESPONSE_FINAL {number} changed something other than the id")
@@ -150,6 +154,18 @@ REFUSALS = (
     ("call-with-a-scope", "malformed-message"),
     ("call-into-a-buffer-too-small", "output-too-small"),
 )
+
+
+# For each refusal, the router id of the call still in flight after it ("none" when no call is) and the size of the buffer lent.
+REFUSAL_STATE = {
+    "second-queryable": ("none", 512),
+    "call-while-one-is-in-flight": ("1", 512),
+    "answer-with-no-call": ("none", 512),
+    "answer-under-another-id": ("1", 512),
+    "call-with-an-id-over-one-byte": ("none", 512),
+    "call-with-a-scope": ("none", 512),
+    "call-into-a-buffer-too-small": ("none", 70),
+}
 
 
 def runs() -> tuple[tuple, ...]:
@@ -232,7 +248,8 @@ def good_lines() -> list[str]:
     other = bytes([0x9C, request_id(forwarded_message(run, 0)), OTHER_ALIAS]) + forwarded_message(run, 0)[3:]
     lines.append(f"{KIND} aliased alias={OTHER_ALIAS} bytes={hexed(other)}")
     for label, cls, raw in refused_inputs():
-        lines.append(f"{KIND} refused {label} {cls} {hexed(raw)}")
+        flight, buffer = REFUSAL_STATE[label]
+        lines.append(f"{KIND} refused {label} {cls} flight={flight} buffer={buffer} {hexed(raw)}")
     return lines
 
 
@@ -270,8 +287,6 @@ def refused_inputs() -> tuple[tuple[str, str, bytes], ...]:
     )
 
 
-# The size of the buffer the last refusal lends: one byte short of the 71 bytes the first call is written as.
-SHORT_BUFFER = 70
 
 
 # ------------------------------------------------------------------------------------------------ the controls
@@ -306,6 +321,9 @@ def reference_controls() -> int:
         ("a reply that keeps the router's id", edit(0, 2, 5, 0, swap("fb07", "fb01")), "changed something other than the id"),
         ("a reply with another payload", edit(0, 2, 5, 0, lambda h: h.replace("000100000500000000000000", "000100000600000000000000", 1)), "changed something other than the id"),
         ("a RESPONSE_FINAL that keeps the router's id", edit(0, 2, 5, 0, lambda h: h[:-6] + "01" + h[-4:] if h.endswith("210d") else h), "changed something other than the id"),
+        ("a forwarded call with the caller's header", edit(0, 1, 5, 0, swap("9c0101", "fc0101")), "header of a request by alias"),
+        ("a server answer under another id", edit(0, 1, 4, 3, swap("fb01", "fb05")), "not under the id the router issued"),
+        ("an unmatched call ended with another extension", edit(2, 2, 5, 0, swap("210d", "0000")), "not a bare RESPONSE_FINAL"),
         ("a call at another sequence number", edit(0, 2, 4, 0, swap("2507fc", "2508fc")), "is not at sequence number"),
         ("one run only", saved[:1], "the item says 3"),
     ]
@@ -363,6 +381,15 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         index = next(i for i in kinds["refused"] if good[i].split(" ")[3] == cls)
         other = next(c for c in classes if c != cls)
         out.append((f"the {good[index].split(' ')[2]} refusal reported as {other}", replaced(index, good[index].replace(f" {cls}", f" {other}", 1))))
+    for index in kinds["refused"]:
+        fields = good[index].split(" ")
+        label = fields[2]
+        other_flight = "flight=1" if fields[4] == "flight=none" else "flight=none"
+        out.append((f"the {label} refusal with another call in flight", replaced(index, " ".join([*fields[:4], other_flight, *fields[5:]]))))
+    index = kinds["refused"][-1]
+    fields = good[index].split(" ")
+    out.append(("the buffer refusal with a buffer of 512", replaced(index, " ".join([*fields[:5], "buffer=512", *fields[6:]]))))
+    out.append(("the buffer refusal with an empty buffer", replaced(index, " ".join([*fields[:5], "buffer=0", *fields[6:]]))))
 
     aliased = kinds["aliased"][0]
     out.append(("the other alias written as alias 1", replaced(aliased, good[aliased].replace("alias=2", "alias=1", 1).replace("0102", "0101", 1))))
@@ -389,7 +416,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     ]
     for index in kinds["refused"][:7]:
         fields = good[index].split(" ")
-        out.append((f"the {fields[2]} refusal with no input bytes", [*good[:index], " ".join([*fields[:3], fields[3], "-"]), *good[index + 1 :]]))
+        out.append((f"the {fields[2]} refusal with no input bytes", [*good[:index], " ".join([*fields[:-1], "-"]), *good[index + 1 :]]))
     return out
 
 
@@ -422,7 +449,7 @@ def all_controls() -> int:
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
 PINNED_CASES = 35
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 107
+PINNED_CONTROLS = 119
 
 
 def item_pins() -> tuple[int, int]:
