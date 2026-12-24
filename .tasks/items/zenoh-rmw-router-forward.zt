@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2a729-f96c-7535-bbfc-9288d31f87d2" "zenoh-rmw-route
   "A router core forwards a ROS service call between two sessions"
   "The Slime router node keeps one session and forwards nothing, so a ROS service call cannot pass through it. A host probe of `rmw_zenohd` 0.6.10-r1 with a host-script server and a host-script caller as two sessions shows what a router does to a call. This item adds a pure host core that writes a server and a caller the same bytes.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_rmw_router.rs";
       "components/lib/src/zenoh_rmw_router_tests.rs";
