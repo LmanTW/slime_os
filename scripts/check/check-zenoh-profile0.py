@@ -3289,6 +3289,12 @@ def rmw_graph_token_main(controls_only: bool) -> int:
     return 0
 
 
+def ros_library_path(ros: str) -> str:
+    """The ROS prefix's lib directory first, then the operator's own LD_LIBRARY_PATH, which names where an apt install keeps libzenohc.so."""
+    outer = _os.environ.get("LD_LIBRARY_PATH", "")
+    return f"{ros}/lib:{outer}" if outer else f"{ros}/lib"
+
+
 def live_environment() -> dict[str, str]:
     missing = [name for name in LIVE_ENVIRONMENT if not _os.environ.get(name)]
     if missing:
@@ -3297,7 +3303,7 @@ def live_environment() -> dict[str, str]:
     return {
         **_os.environ,
         "AMENT_PREFIX_PATH": ros,
-        "LD_LIBRARY_PATH": f"{ros}/lib",
+        "LD_LIBRARY_PATH": ros_library_path(ros),
         "RMW_IMPLEMENTATION": "rmw_zenoh_cpp",
         "ROS_DOMAIN_ID": "0",
     }
@@ -3407,7 +3413,7 @@ def run_rmw_discover() -> list[str]:
         fail(f"rmw-discover: the operator's environment names no {', '.join(missing)}; a discover run needs a router and ros2")
     ros = _os.environ["SLIME_ROS_ENV"]
     target_dir = ROOT / "build" / "zenoh-live" / "target"
-    environment = {**_os.environ, "AMENT_PREFIX_PATH": ros, "LD_LIBRARY_PATH": f"{ros}/lib", "RMW_IMPLEMENTATION": "rmw_zenoh_cpp", "ROS_DOMAIN_ID": "0"}
+    environment = {**_os.environ, "AMENT_PREFIX_PATH": ros, "LD_LIBRARY_PATH": ros_library_path(ros), "RMW_IMPLEMENTATION": "rmw_zenoh_cpp", "ROS_DOMAIN_ID": "0"}
     host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True)
     target = next(line.split(": ", 1)[1] for line in host.stdout.splitlines() if line.startswith("host: "))
     build = ["cargo", "build", "--release", "--target", target, "--manifest-path", str(LIVE_CRATE / "Cargo.toml")]
@@ -3529,7 +3535,7 @@ def run_rmw_parity_live() -> list[str]:
         fail(f"rmw-parity-live: the operator's environment names no {', '.join(missing)}; a live run needs a router and ros2")
     ros = _os.environ["SLIME_ROS_ENV"]
     target_dir = ROOT / "build" / "zenoh-live" / "target"
-    environment = {**_os.environ, "AMENT_PREFIX_PATH": ros, "LD_LIBRARY_PATH": f"{ros}/lib", "RMW_IMPLEMENTATION": "rmw_zenoh_cpp", "ROS_DOMAIN_ID": "0"}
+    environment = {**_os.environ, "AMENT_PREFIX_PATH": ros, "LD_LIBRARY_PATH": ros_library_path(ros), "RMW_IMPLEMENTATION": "rmw_zenoh_cpp", "ROS_DOMAIN_ID": "0"}
     host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True)
     target = next(line.split(": ", 1)[1] for line in host.stdout.splitlines() if line.startswith("host: "))
     build = ["cargo", "build", "--release", "--target", target, "--manifest-path", str(LIVE_CRATE / "Cargo.toml")]

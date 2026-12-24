@@ -1,0 +1,28 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.bug "01a2a760-f263-71fb-88d5-ec5eb0a21995" "zenoh-rmw-apt-library-path" "zenoh-transport"
+  "The live Zenoh checks keep the operator's LD_LIBRARY_PATH, so an apt Jazzy can start rmw_zenohd"
+  "The three operator checks `zenoh_rmw_live_check`, `zenoh_rmw_discover_check` and `zenoh_rmw_parity_live_check` set `LD_LIBRARY_PATH` to `<SLIME_ROS_ENV>/lib` and drop the operator's own value. An apt install of Jazzy keeps `libzenohc.so` in `/opt/ros/jazzy/opt/zenoh_cpp_vendor/lib/`, so `rmw_zenohd` stops with `error while loading shared libraries: libzenohc.so`. Reported from a run on an apt install.")
+  with {
+    intent = #planned;
+    owns = {
+      "scripts/check/check-zenoh-profile0.py";
+    };
+    requirements = {
+      h.req "the-router-starts-on-an-apt-jazzy"
+        "On a host with an apt install of Jazzy, where `libzenohc.so` is in `/opt/ros/jazzy/opt/zenoh_cpp_vendor/lib/`, an operator sets `LD_LIBRARY_PATH` to that directory and runs `zenoh_rmw_discover_check`. `rmw_zenohd` starts and the run passes. The operator signs that record, and signs the human acceptance to say the host was an apt install with no flat prefix."
+        { "zenoh_rmw_discover_check"; "apt-jazzy-run"; };
+    };
+    acceptance = {
+      h.observed "zenoh_rmw_discover_check";
+      h.human "apt-jazzy-run" "Did `just zenoh_rmw_discover_check` pass on an apt install of Jazzy, with `LD_LIBRARY_PATH` set to the vendor library directory and no flat prefix?";
+    };
+    nonGoals = {
+      h.nonGoal "A judge line for the value of `LD_LIBRARY_PATH`, for the case with no outer value, or for `zenoh_rmw_live_check` and `zenoh_rmw_parity_live_check`. No bound target reads the variable, and the three checks share one function, `ros_library_path`." h.agentDefault;
+      h.nonGoal "A flat ROS prefix, a change to `PYTHONPATH`, or any other variable. The operator of an apt install sets the outer `LD_LIBRARY_PATH` to the vendor library directory." h.agentDefault;
+      h.nonGoal "A change to the exam or to the case and control counts of the three targets." h.agentDefault;
+    };
+  };
+
+item
