@@ -663,6 +663,15 @@ zenoh_service_grants_table_check:
 zenoh_service_client_io_check:
     python3 scripts/check/check-zenoh-profile0.py --slice client-io
 
+# Judges the chunked Zenoh service client adapter, which moves one sample of up to 8176 bytes in two chunks of the
+# 4096-byte data page over one IO0 ring. The judge reads what the Rust test prints from a scripted service and requires
+# every request, every chunk, every refusal and every returned loan to be the ones it lists. The expectation is
+# scripts/lib/zenoh_client_v2_io_exam.py. The v2 schema and wire records run beside it. The recipe fails until the
+# adapter lands.
+[group('hardware')]
+zenoh_service_client_v2_io_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice client-v2-io
+
 # Judges what the Zenoh service client adapter does when an attach fails after both loans arrived. The judge reads
 # what the Rust test prints from a scripted service and requires the loans back before the abort, the attach answer
 # read before the abort is sent, and no abort where the service holds no session. The expectation is

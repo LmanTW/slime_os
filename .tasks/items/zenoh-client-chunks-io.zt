@@ -1,0 +1,53 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a755-2aa2-7770-b092-59d0028f268a" "zenoh-client-chunks-io" "zenoh-service-client"
+  "A holder publishes and takes a Zenoh sample of up to 8176 bytes in chunks, through a version 2 adapter"
+  "The client adapter publishes and takes a sample of at most 4080 bytes, because its header and payload must fit one data page of 4096 bytes. Client protocol version 2 has constants and records for a sample of up to 8176 bytes in two chunks, and no adapter speaks it. This item adds a version 2 adapter beside the version 1 adapter: a publish and a take that move one sample as one request for each chunk, over the same ring and data page. The adapter checks each answer against the chunk it sent and stops a sample on a service refusal. The version 1 adapter and the holders that use it do not change.")
+  with {
+    depends = { "01a2a33a-b30e-74a2-9cb0-b69f494a5d61"; "01a2a6d1-fcd7-715b-bc13-1f34656027ab"; };
+    owns = {
+      "components/lib/src/zenoh_service_client_v2.rs";
+      "components/lib/src/lib.rs";
+      "components/proto/tests/zenoh_service_client_v2.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the version 1 adapter, its test or a holder that uses it." h.agentDefault;
+      h.nonGoal "The server half. `zenoh_service_server.rs` and `holders.rs` answer a chunk in a later item, and nothing here shows the real service doing so." h.agentDefault;
+      h.nonGoal "A holder component that uses the adapter, and a booted exchange. Later items own them." h.agentDefault;
+      h.nonGoal "More than two chunks, or a sample over 8176 bytes." h.agentDefault;
+      h.nonGoal "More than one request outstanding. The ring holds four slots and the adapter uses one." h.agentDefault;
+      h.nonGoal "A retry of a refused chunk. A refusal stops the sample, and the holder decides whether to publish it again." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-publish-is-a-request-for-each-chunk"
+        "A publication of 0, 1, 4080, 4081 and 8176 bytes writes 1, 1, 1, 2 and 2 requests. Each is the 32 bytes that the version 2 layout gives, with the same row, sequence and total, and the chunk index 0, then 1. Chunk 0 names the data page for at most 4080 bytes, and chunk 1 for at most 4096. A publication of no bytes names no data page. The reply reports the holders reached and the peer copy of the last chunk."
+        { "zenoh_service_client_v2_io_check"; };
+      h.req "a-take-is-a-request-for-each-chunk"
+        "A take into a buffer of 8176 bytes returns samples of 4, 4080, 4081 and 8176 bytes with their row, sequence, timestamp and payload, in 1, 1, 2 and 2 requests. The first chunk asks for the 16-byte header and at most 4080 payload bytes. The second asks for at most 4096 payload bytes and no header. A loss and an empty ring take one request. A buffer over 8176 bytes is refused as a bad request."
+        { "zenoh_service_client_v2_io_check"; };
+      h.req "a-refusal-stops-the-sample"
+        "A service refusal of a first chunk or a second chunk of a publication returns that status, sends no later chunk and leaves the session usable. A take that the service refuses as too large returns no sample and leaves the session usable."
+        { "zenoh_service_client_v2_io_check"; };
+      h.req "an-answer-outside-the-protocol-poisons"
+        "Ten answers to a chunk of a publication and seventeen answers to a chunk of a take are each refused as malformed. They include the more flag where it does not belong, a chunk index the request did not name, a length that changes between chunks, a transfer that does not match, and a sample longer than the buffer or two chunks. Each poisons the session and returns both loans. A chunk with no completion is lost and does the same, for a first and for a second chunk."
+        { "zenoh_service_client_v2_io_check"; };
+      h.req "loans-and-teardown-as-version-one"
+        "Attach, detach and abort follow the version 1 rules with version 2 requests. An attach that fails returns exactly the loans it imported. Detach and abort return both loans before they send. A poisoned session refuses detach as lost and accepts abort."
+        { "zenoh_service_client_v2_io_check"; };
+      h.req "exported-through-the-crate"
+        "`components/lib/src/lib.rs` holds the export of the adapter once, directly under the `component-runtime` feature attribute. Fourteen corrupted files are each refused."
+        { "zenoh_service_client_v2_io_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 275 corruptions before it runs any Rust. They are 251 transcript edits, 5 chunk edits, 5 corrupted request layouts and 14 corrupted exports."
+        { "zenoh_service_client_v2_io_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_client_v2_io_check" {
+        h.count "casesObserved" 122;
+        h.count "negativeControlsRefused" 275;
+      };
+    };
+  };
+
+item
