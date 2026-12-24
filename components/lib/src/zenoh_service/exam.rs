@@ -10,8 +10,12 @@ use slime_proto::zenoh_service_grants as grants;
 use std::string::String;
 use std::vec::Vec;
 
-/// Three holders, four ring slots, 12 payload bytes and five rows.
-pub type Exam<'k> = Core<'k, 3, 4, 12, 5>;
+/// Three holders, four ring slots and five rows, over cells of the session's 12 payload bytes.
+pub type Exam<'k> = Core<'k, 3, 4, 5>;
+/// The arena the exam lends: one cell for each ring slot, and the cell of a waiting publication.
+pub fn arena(core: &Exam<'_>) -> Vec<u8> {
+    vec![0u8; core.arena_bytes()]
+}
 /// The session: the service is its listener. It may declare three subscriptions and takes the peer's two.
 pub type Svc = SessionOf<1, 5, MAX_KEY_BYTES, 4>;
 /// The peer's session, which takes the service's three and may declare two.
@@ -151,6 +155,7 @@ fn put_from_peer(service: &Svc, key: &str, sequence: i64) -> Vec<u8> {
 fn peer_declares(
     service: &mut Svc,
     core: &mut Exam<'_>,
+    arena: &mut [u8],
     peer: &mut Far,
     id: u32,
     key: &str,
@@ -164,7 +169,7 @@ fn peer_declares(
         .to_vec();
     let body = through_stream(&frame);
     let outcome = core
-        .on_batch(service, &body, now, &mut out)
+        .on_batch(service, &body, now, &mut out, arena)
         .expect("the service takes it");
     assert_eq!(
         outcome
@@ -176,11 +181,11 @@ fn peer_declares(
     );
 }
 
-fn delivered(phase: &str, core: &mut Exam<'_>, holder: usize) {
+fn delivered(phase: &str, core: &mut Exam<'_>, arena: &[u8], holder: usize) {
     while let Some(item) = core.take(holder).expect("a declared holder") {
         match item {
             Item::Sample(sample) => {
-                let first = sample.payload().first().copied().unwrap_or(0);
+                let first = sample.payload(arena).first().copied().unwrap_or(0);
                 assert_eq!(
                     sample.sequence,
                     i64::from(first),
@@ -190,7 +195,7 @@ fn delivered(phase: &str, core: &mut Exam<'_>, holder: usize) {
                     "delivered {phase} {} {} {}",
                     HOLDERS[holder],
                     sample.sequence,
-                    hex(sample.payload())
+                    hex(sample.payload(arena))
                 ));
             }
             Item::Lost { count } => panic!("an unexpected loss of {count} in {phase}"),
@@ -203,6 +208,7 @@ fn class(error: ServiceError) -> &'static str {
         ServiceError::NotGranted => "not-granted",
         ServiceError::UnknownHolder => "unknown-holder",
         ServiceError::TooLarge => "too-large",
+        ServiceError::ArenaTooSmall => "arena-too-small",
         ServiceError::InvalidGrants => "invalid-grants",
         ServiceError::Session(SessionError::UndeclaredKey) => "undeclared-key",
         other => panic!("a refusal the exam does not name: {other:?}"),
@@ -242,6 +248,7 @@ fn constant_lines() {
 pub fn run() {
     let (mut service, mut peer) = open();
     let mut core = Exam::new(&rows(), GID, &params()).expect("the honest grants");
+    let mut arena = arena(&core);
     line("limits 3 4 12 3");
     for (holder, key, publish, subscribe) in ROWS {
         line(&format!(
@@ -285,7 +292,16 @@ pub fn run() {
 
     // A publication before the peer declares the key reaches the local holders and is not sent.
     let published = core
-        .publish(&mut service, 0, KEYS[0], 99, 1099, &payload(99), &mut out)
+        .publish(
+            &mut service,
+            0,
+            KEYS[0],
+            99,
+            1099,
+            &payload(99),
+            &mut out,
+            &mut arena,
+        )
         .expect("a granted publication");
     assert_eq!(published.peer, Peer::NotSubscribed);
     line(&format!(
@@ -293,14 +309,39 @@ pub fn run() {
         published.reached
     ));
     for holder in [0, 1] {
-        delivered("before-the-peer-declares", &mut core, holder);
+        delivered("before-the-peer-declares", &mut core, &arena, holder);
     }
 
     // The peer declares k1 and k3, and the same publication is sent.
-    peer_declares(&mut service, &mut core, &mut peer, 1, KEYS[0], 20);
-    peer_declares(&mut service, &mut core, &mut peer, 2, KEYS[2], 21);
+    peer_declares(
+        &mut service,
+        &mut core,
+        &mut arena,
+        &mut peer,
+        1,
+        KEYS[0],
+        20,
+    );
+    peer_declares(
+        &mut service,
+        &mut core,
+        &mut arena,
+        &mut peer,
+        2,
+        KEYS[2],
+        21,
+    );
     let published = core
-        .publish(&mut service, 0, KEYS[0], 100, 1100, &payload(100), &mut out)
+        .publish(
+            &mut service,
+            0,
+            KEYS[0],
+            100,
+            1100,
+            &payload(100),
+            &mut out,
+            &mut arena,
+        )
         .expect("a granted publication");
     let Peer::Sent { sent } = published.peer else {
         panic!("the peer declared k1")
@@ -308,7 +349,16 @@ pub fn run() {
     line(&format!("published a k1 {} sent", published.reached));
     line(&format!("frame publish-a {}", hex(&out[..sent])));
     let published = core
-        .publish(&mut service, 1, KEYS[2], 101, 1101, &payload(101), &mut out)
+        .publish(
+            &mut service,
+            1,
+            KEYS[2],
+            101,
+            1101,
+            &payload(101),
+            &mut out,
+            &mut arena,
+        )
         .expect("a granted publication");
     let Peer::Sent { sent } = published.peer else {
         panic!("the peer declared k3")
@@ -316,7 +366,7 @@ pub fn run() {
     line(&format!("published b k3 {} sent", published.reached));
     line(&format!("frame publish-b {}", hex(&out[..sent])));
     for holder in [0, 1] {
-        delivered("after-the-peer-declares", &mut core, holder);
+        delivered("after-the-peer-declares", &mut core, &arena, holder);
     }
     line("ok publication-goes-local-and-to-a-subscribed-peer");
 
@@ -329,19 +379,55 @@ pub fn run() {
     );
     refused(
         "publish-without-a-publish-right",
-        core.publish(&mut service, 1, KEYS[0], 7, 1007, &payload(7), &mut out),
+        core.publish(
+            &mut service,
+            1,
+            KEYS[0],
+            7,
+            1007,
+            &payload(7),
+            &mut out,
+            &mut arena,
+        ),
     );
     refused(
         "publish-to-a-key-with-no-row",
-        core.publish(&mut service, 2, KEYS[2], 7, 1007, &payload(7), &mut out),
+        core.publish(
+            &mut service,
+            2,
+            KEYS[2],
+            7,
+            1007,
+            &payload(7),
+            &mut out,
+            &mut arena,
+        ),
     );
     refused(
         "publish-by-an-unknown-holder",
-        core.publish(&mut service, 3, KEYS[0], 7, 1007, &payload(7), &mut out),
+        core.publish(
+            &mut service,
+            3,
+            KEYS[0],
+            7,
+            1007,
+            &payload(7),
+            &mut out,
+            &mut arena,
+        ),
     );
     refused(
         "publish-payload-over-the-sample-size",
-        core.publish(&mut service, 0, KEYS[0], 7, 1007, &[0u8; 13], &mut out),
+        core.publish(
+            &mut service,
+            0,
+            KEYS[0],
+            7,
+            1007,
+            &[0u8; 13],
+            &mut out,
+            &mut arena,
+        ),
     );
     let after = (
         core.held(0).unwrap(),
@@ -359,17 +445,24 @@ pub fn run() {
     for (sequence, key) in [(10, 0), (11, 1)] {
         let frame = put_from_peer(&service, KEYS[key], sequence);
         let body = through_stream(&frame);
-        core.on_batch(&mut service, &body, 30 + sequence as u64, &mut out)
-            .expect("a Put to a key a holder subscribed to");
+        core.on_batch(
+            &mut service,
+            &body,
+            30 + sequence as u64,
+            &mut out,
+            &mut arena,
+        )
+        .expect("a Put to a key a holder subscribed to");
     }
     for holder in [0, 1, 2] {
-        delivered("from-the-peer", &mut core, holder);
+        delivered("from-the-peer", &mut core, &arena, holder);
     }
     let stray = put_from_peer(&service, KEYS[2], 12);
     let body = through_stream(&stray);
     refused(
         "peer-put-to-a-key-nobody-subscribed",
-        core.on_batch(&mut service, &body, 50, &mut out).map(|_| ()),
+        core.on_batch(&mut service, &body, 50, &mut out, &mut arena)
+            .map(|_| ()),
     );
     line("ok delivery-reaches-every-subscribed-holder");
 
@@ -377,9 +470,15 @@ pub fn run() {
     for sequence in 20..26 {
         let frame = put_from_peer(&service, KEYS[0], sequence);
         let body = through_stream(&frame);
-        core.on_batch(&mut service, &body, 60 + sequence as u64, &mut out)
-            .expect("a Put to k1");
-        delivered("while-b-is-full", &mut core, 0);
+        core.on_batch(
+            &mut service,
+            &body,
+            60 + sequence as u64,
+            &mut out,
+            &mut arena,
+        )
+        .expect("a Put to k1");
+        delivered("while-b-is-full", &mut core, &arena, 0);
     }
     let (held, lost) = core.held(1).unwrap();
     line(&format!("held b-full {held} {lost}"));
@@ -387,7 +486,7 @@ pub fn run() {
         panic!("the first take reports the loss")
     };
     line(&format!("lost b-catches-up b {count}"));
-    delivered("b-catches-up", &mut core, 1);
+    delivered("b-catches-up", &mut core, &arena, 1);
     let (held, lost) = core.held(1).unwrap();
     line(&format!("held b-drained {held} {lost}"));
     line("ok a-slow-holder-loses-its-oldest-and-is-told-once");
@@ -434,11 +533,11 @@ pub fn run() {
     );
     refused(
         "grants-with-no-rows",
-        Core::<3, 4, 12, 0>::new(&[], GID, &params()),
+        Core::<3, 4, 0>::new(&[], GID, &params()),
     );
     refused(
         "grants-slot-size-differs-from-the-session",
-        Core::<3, 4, 11, 5>::new(&honest, GID, &params()),
+        Core::<3, 4, 5>::with_cell(&honest, GID, &params(), 11),
     );
     line("ok the-core-refuses-grants-it-cannot-serve");
 }

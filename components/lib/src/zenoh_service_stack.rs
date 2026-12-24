@@ -150,9 +150,12 @@ fn params(payload: usize) -> Params {
     }
 }
 
-/// The size of the arrays that `main` and `read_grants` hold for `holders` holders and `rows` rows.
-fn locals(holders: usize, rows: usize) -> usize {
-    limits_wire::RECORD_LEN
+/// The size of the arrays that `main` and `read_grants` hold for `holders` holders, `rows` rows and samples of `payload`
+/// bytes. The arena is one of them: a cell for each ring slot of each holder, and one more for a publication waiting for
+/// the link, as `ARENA_BYTES` in `main.rs` states it.
+fn locals(holders: usize, rows: usize, payload: usize) -> usize {
+    (holders * SLOTS + 1) * payload
+        + limits_wire::RECORD_LEN
         + grants::HEADER_BYTES
         + rows * grants::ENTRY_BYTES
         + holders * grants::HOLDER_NAME_BYTES
@@ -170,7 +173,7 @@ fn size<const H: usize, const P: usize, const R: usize>(
     rows: [Row<'static>; R],
     peer_rows: usize,
 ) {
-    let sizes = Core::<'static, H, SLOTS, P, R>::sizes();
+    let sizes = Core::<'static, H, SLOTS, R>::sizes();
     let ab = Rc::new(RefCell::new(Pipe::default()));
     let ba = Rc::new(RefCell::new(Pipe::default()));
     let mut io = Io {
@@ -201,9 +204,16 @@ fn size<const H: usize, const P: usize, const R: usize>(
         1,
     )
     .expect("peer");
-    let mut core =
-        Core::<'static, H, SLOTS, P, R>::new(&rows, GID, &params(P)).expect("the grants");
-    let mut over = OverLink::<'static, P>::new();
+    let mut core = Core::<'static, H, SLOTS, R>::new(&rows, GID, &params(P)).expect("the grants");
+    // The sample bytes live in this arena, not in the core. Its length is counted in the `locals` line below, so the stack
+    // judge keeps counting the bytes it counted inside the core before the arena existed.
+    let mut arena = vec![0u8; core.arena_bytes()];
+    assert_eq!(
+        arena.len(),
+        (H * SLOTS + 1) * P,
+        "the arena the core asks for is the one `main` declares"
+    );
+    let mut over = OverLink::new();
     let mut server = Server::<H>::new();
     let (hs, hp): (LinkHandle, LinkHandle) = (svc.handle(), peer.handle());
     let mut page = [0u8; 4096];
@@ -221,11 +231,11 @@ fn size<const H: usize, const P: usize, const R: usize>(
             now += 1;
             measured!({
                 let _ = svc.pump(hs, now);
-                let _ = core.drain_notices(&mut svc);
-                let _ = over.settle(&mut core, &svc);
+                let _ = core.drain_notices(&mut svc, &mut arena);
+                let _ = over.settle(&mut core, &svc, &mut arena);
                 while over.declare_next(&mut core, &mut svc, hs).unwrap_or(false) {
                     let _ = svc.pump(hs, now);
-                    let _ = over.settle(&mut core, &svc);
+                    let _ = over.settle(&mut core, &svc, &mut arena);
                 }
             });
             peer.pump(hp, now).expect("pump the peer");
@@ -260,7 +270,8 @@ fn size<const H: usize, const P: usize, const R: usize>(
     now += 1;
     measured!({
         let _ = server.request(
-            &mut core, &mut over, &mut svc, hs, 0, &publish, &payload, &mut page, 100, now,
+            &mut core, &mut over, &mut svc, hs, 0, &publish, &payload, &mut page, &mut arena, 100,
+            now,
         );
     });
     for _ in 0..4 {
@@ -285,6 +296,7 @@ fn size<const H: usize, const P: usize, const R: usize>(
                 &take,
                 &[],
                 &mut page,
+                &mut arena,
                 100,
                 now,
             );
@@ -302,7 +314,7 @@ fn size<const H: usize, const P: usize, const R: usize>(
         "link {label} {FRAMED}, {ALIASES}, {SUBSCRIBERS}, {KEY_BYTES}, {P}, {NOTICES}, {EVENTS}"
     ));
     line(&format!(
-        "frame {label} record object names name_lens keys key_lens stored page"
+        "frame {label} record object names name_lens keys key_lens stored arena page"
     ));
     line(&format!("size {label} slot {}", sizes.slot));
     line(&format!("size {label} row {}", sizes.row));
@@ -310,7 +322,7 @@ fn size<const H: usize, const P: usize, const R: usize>(
     line(&format!("size {label} fixed {}", sizes.fixed));
     line(&format!(
         "size {label} core {}",
-        size_of::<Core<'static, H, SLOTS, P, R>>()
+        size_of::<Core<'static, H, SLOTS, R>>()
     ));
     line(&format!(
         "size {label} link {}",
@@ -318,10 +330,10 @@ fn size<const H: usize, const P: usize, const R: usize>(
     ));
     line(&format!(
         "size {label} over {}",
-        size_of::<OverLink<'static, P>>()
+        size_of::<OverLink<'static>>()
     ));
     line(&format!("size {label} server {}", size_of::<Server<H>>()));
-    line(&format!("size {label} locals {}", locals(H, R)));
+    line(&format!("size {label} locals {}", locals(H, R, P)));
     line(&format!("depth {label} {depth}"));
 }
 

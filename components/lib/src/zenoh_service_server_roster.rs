@@ -245,8 +245,9 @@ mod tests {
     /// both rings whatever either holder's standing.
     struct World {
         server: Server<2>,
-        core: Core<'static, 2, 4, 12, 2>,
-        over: OverLink<'static, 12>,
+        core: Core<'static, 2, 4, 2>,
+        over: OverLink<'static>,
+        arena: Vec<u8>,
         link: Svc,
         _peer: Far,
         handle: crate::zenoh_link::LinkHandle,
@@ -264,10 +265,13 @@ mod tests {
                 publish: true,
                 subscribe: true,
             });
+            let core = Core::new(&rows, GID, &params()).expect("the grants");
+            let arena = vec![0u8; core.arena_bytes()];
             Self {
                 server: Server::new(),
-                core: Core::new(&rows, GID, &params()).expect("the grants"),
+                core,
                 over: OverLink::new(),
+                arena,
                 link,
                 _peer: peer,
                 handle,
@@ -295,6 +299,7 @@ mod tests {
                     bytes,
                     payload,
                     page,
+                    &mut self.arena,
                     START,
                     self.tick,
                 )

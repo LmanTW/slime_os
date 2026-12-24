@@ -1,7 +1,7 @@
 //! What the core does that the exam's pinned transcript does not show. Each test fails against the
 //! mistake it names, so the claim in the core's documentation is checked and not only written.
 
-use super::exam::{Exam, GID, KEYS, open, params, rows};
+use super::exam::{Exam, GID, KEYS, arena, open, params, rows};
 use super::{Core, Item, Row, ServiceError};
 use crate::zenoh_profile0::session::{Config, Params, Role, SessionError, SessionOf};
 use crate::zenoh_profile0::{MAX_BATCH_BYTES, MAX_KEY_BYTES};
@@ -9,6 +9,7 @@ use crate::zenoh_profile0::{MAX_BATCH_BYTES, MAX_KEY_BYTES};
 #[test]
 fn a_publication_on_a_session_that_is_not_open_is_not_open_and_not_unsubscribed() {
     let mut core = Exam::new(&rows(), GID, &params()).expect("the honest grants");
+    let mut cells = arena(&core);
     let config = Config {
         zid: &[0xb2; 8],
         lease_ms: 10_000,
@@ -19,7 +20,16 @@ fn a_publication_on_a_session_that_is_not_open_is_not_open_and_not_unsubscribed(
         SessionOf::<1, 5, MAX_KEY_BYTES, 4>::with_params(Role::Listener, &config, params())
             .expect("idle");
     let mut out = [0u8; MAX_BATCH_BYTES];
-    let refused = core.publish(&mut idle, 0, KEYS[0], 1, 1, &[1, 2, 3], &mut out);
+    let refused = core.publish(
+        &mut idle,
+        0,
+        KEYS[0],
+        1,
+        1,
+        &[1, 2, 3],
+        &mut out,
+        &mut cells,
+    );
     assert_eq!(
         refused.err(),
         Some(ServiceError::Session(SessionError::NotOpen))
@@ -36,6 +46,7 @@ fn a_publication_on_a_session_that_is_not_open_is_not_open_and_not_unsubscribed(
 fn a_session_declared_with_other_parameters_is_refused_before_anything_changes() {
     let (mut service, _peer) = open();
     let mut core = Exam::new(&rows(), GID, &params()).expect("the honest grants");
+    let mut cells = arena(&core);
     // The same table size, so the type is the same, with a different count on each side.
     let config = Config {
         zid: &[0xb2; 8],
@@ -57,12 +68,22 @@ fn a_session_declared_with_other_parameters_is_refused_before_anything_changes()
         Some(ServiceError::WrongSession)
     );
     assert_eq!(
-        core.publish(&mut different, 0, KEYS[0], 1, 1, &[1, 2, 3], &mut out)
-            .err(),
+        core.publish(
+            &mut different,
+            0,
+            KEYS[0],
+            1,
+            1,
+            &[1, 2, 3],
+            &mut out,
+            &mut cells
+        )
+        .err(),
         Some(ServiceError::WrongSession)
     );
     assert_eq!(
-        core.on_batch(&mut different, &[0x01], 1, &mut out).err(),
+        core.on_batch(&mut different, &[0x01], 1, &mut out, &mut cells)
+            .err(),
         Some(ServiceError::WrongSession)
     );
     assert_eq!(core.declared(), 0, "a refused declaration declares nothing");
@@ -118,12 +139,13 @@ fn a_session_that_reassembles_fragments_is_refused() {
         Exam::new(&rows(), GID, &heap).err(),
         Some(ServiceError::InvalidGrants)
     );
-    let _ = Core::<3, 4, 12, 5>::sizes();
+    let _ = Core::<3, 4, 5>::sizes();
 }
 
 /// Feeds the core one Put from the peer on `key`, written at the sequence number the service expects.
 fn peer_put(
     core: &mut Exam<'_>,
+    cells: &mut [u8],
     service: &mut super::exam::Svc,
     key: usize,
     sequence: i64,
@@ -146,7 +168,7 @@ fn peer_put(
     let length = frame.finish().expect("finish");
     let body = buf[..length].to_vec();
     let mut out = [0u8; MAX_BATCH_BYTES];
-    core.on_batch(service, &body, 40, &mut out)
+    core.on_batch(service, &body, 40, &mut out, cells)
         .expect("a Put to a subscribed key");
 }
 
@@ -155,14 +177,15 @@ fn a_holder_that_subscribes_to_two_keys_tells_their_samples_apart() {
     // Holder a subscribes to k1 (subscription 1) and k2 (subscription 2).
     let (mut service, _peer) = open();
     let mut core = Exam::new(&rows(), GID, &params()).expect("the honest grants");
+    let mut cells = arena(&core);
     let mut out = [0u8; MAX_BATCH_BYTES];
     while core
         .declare_next(&mut service, &mut out)
         .expect("declares")
         .is_some()
     {}
-    peer_put(&mut core, &mut service, 0, 5, 4005);
-    peer_put(&mut core, &mut service, 1, 6, 4006);
+    peer_put(&mut core, &mut cells, &mut service, 0, 5, 4005);
+    peer_put(&mut core, &mut cells, &mut service, 1, 6, 4006);
     let Some(Item::Sample(first)) = core.take(0).unwrap() else {
         panic!("a sample")
     };
@@ -183,14 +206,24 @@ fn a_holder_that_subscribes_to_two_keys_tells_their_samples_apart() {
 fn a_local_publication_carries_the_subscription_of_the_key_and_the_timestamp_it_was_given() {
     let (mut service, _peer) = open();
     let mut core = Exam::new(&rows(), GID, &params()).expect("the honest grants");
+    let mut cells = arena(&core);
     let mut out = [0u8; MAX_BATCH_BYTES];
     while core
         .declare_next(&mut service, &mut out)
         .expect("declares")
         .is_some()
     {}
-    core.publish(&mut service, 0, KEYS[0], 9, 7777, &[9, 2, 3], &mut out)
-        .expect("a granted publication");
+    core.publish(
+        &mut service,
+        0,
+        KEYS[0],
+        9,
+        7777,
+        &[9, 2, 3],
+        &mut out,
+        &mut cells,
+    )
+    .expect("a granted publication");
     let Some(Item::Sample(on_a)) = core.take(0).unwrap() else {
         panic!("a sample")
     };
