@@ -1,5 +1,6 @@
 include:
   - local: .gitlab/ci/slime-env.yml
+  - local: .gitlab/ci/host-jobs.yml
 
 # Proves the job environment: the dev shell starts, the locked crates are
 # present, and a gate that evaluates Zutai reads the restored store.

@@ -1,0 +1,67 @@
+# The jobs that need no seL4 prefix. Each one is the counterpart of the job with
+# the same name in `.github/workflows/ci.yml` and runs the same gates. The tools
+# come from the Nix dev shell, where the GitHub job installs them with actions.
+
+lint:
+  extends: .slime-env
+  script:
+    # Host-capable crates only. The seL4 target crates need the pinned prefix.
+    - nix develop --command just fmt_check_all lint_boot_contracts lint_components_host
+
+sel4_pins:
+  extends: .slime-image
+  variables:
+    GIT_SUBMODULE_STRATEGY: normal
+  script:
+    # Static pins only. The host-tool assertions belong to the machine that
+    # builds and boots the image.
+    - nix develop --command python3 scripts/check/check-sel4-pins.py --skip-host-tools
+
+test_host:
+  extends: .slime-env
+  script:
+    - nix develop --command just test_host
+
+miri_packages:
+  extends: .slime-env
+  parallel:
+    matrix:
+      - RECIPE: [miri_boot_contracts, miri_proto]
+  script:
+    - nix develop --command just $RECIPE
+
+deps:
+  extends: .slime-env
+  script:
+    - nix develop --command just deny machete
+
+scripts:
+  extends: .slime-image
+  script:
+    - nix develop --command just ruff typos
+
+docs_gates:
+  extends: .slime-env
+  script:
+    # `smoltcp_matrix_check` reads the locked smoltcp archive that `.slime-env`
+    # fetched.
+    - >-
+      nix develop --command just x86_portability_check framework_safety_check
+      docs_check root_size_check smoltcp_matrix_check sel4_gate_control_check
+    - nix develop --command python3 scripts/check/check-generation-v5.py --check-controls
+
+work_items:
+  extends: .slime-image
+  script:
+    # The `spec` shell is the one the judge and the closeout bot use.
+    - nix develop .#spec --command just spec_tasks_check
+    - nix develop .#spec --command just spec_e2e
+
+kani_proofs:
+  extends: .slime-image
+  script:
+    # The image does not hold Kani. Its build is apart from the proofs, so that
+    # a broken pin does not read as a broken proof. It is not cached: saving
+    # the closure takes half as long as building it from the pinned bundle.
+    - nix build .#kani --no-link
+    - nix develop .#kani --command just kani_io_proofs kani_virtio_proofs

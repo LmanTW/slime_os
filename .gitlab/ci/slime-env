@@ -62,7 +62,7 @@ enter() {
   local started before
   started="$(mktemp)"
   before="$(mktemp)"
-  mkdir -p "$delta" "$cargo_home"
+  mkdir -p "$delta" "$cargo_home/registry/cache"
   cp -r "$delta/." "$cargo_home/"
   crates > "$before"
   echo "crates: $(wc -l < "$before") present, $(find "$delta" -name '*.crate' | wc -l) of them from the cache"

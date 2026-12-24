@@ -13,9 +13,14 @@
 variables:
   SLIME_CI_IMAGE_TAG: "384e4542"
 
-.slime-env:
+# The image alone, for a job that needs neither a crate nor the Zutai store.
+.slime-image:
   image: $ACR_REGISTRY/slimeos/slime-ci:$SLIME_CI_IMAGE_TAG
   tags: [x86_64]
+  interruptible: true
+
+.slime-env:
+  extends: .slime-image
   variables:
     # First level only: zutai's own submodules serve an editor plugin.
     GIT_SUBMODULE_STRATEGY: normal
@@ -24,6 +29,9 @@ variables:
   # GitLab adds `-protected` to a key when the ref is protected or a Maintainer
   # started the pipeline, and `-non_protected` otherwise. `main` therefore never
   # restores what a Developer's branch saved.
+  #
+  # The runner has no shared cache server, so each of its concurrent job slots
+  # keeps its own caches. A job misses in a slot that has not saved its key.
   cache:
     # The crates the image lacks. The key names the image because the set is
     # relative to it.
