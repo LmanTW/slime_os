@@ -1057,8 +1057,41 @@ Known limits:
 - The exchange crosses loopback. No NIC carries it, no packet is captured and no byte is compared with a router capture.
   `zenoh_router_link_check` compares the handshake bytes on the host.
 - No stock client has run against the router. The reference is still two captures of `rmw_zenohd` 0.6.10-r1.
-- The router forwards nothing and holds one session.
+- The router forwards nothing and holds one session. The router core below forwards a service call between two sessions on the host, and no component carries it.
 - `just zenoh_router_boot_check` is in no aggregate.
+
+### Forwarding a ROS service call
+
+`zenoh_rmw_router::Core` forwards one ROS service call the way `rmw_zenohd` does. It holds one server queryable and one call in
+flight. It holds no session, token or graph, because the router forwarded a call with no token declared. The core takes a
+message from its header byte on and writes a message into a buffer the owner lends. The sessions on each side own the
+handshake, the sequence numbers and the stream.
+
+| Input | What the core writes |
+| --- | --- |
+| A call, with a complete queryable declared | A `REQUEST` for the server. The header is `0x9c`, the id is the one the core issues, counted from 1, and the key is the alias the server declared. Every byte after the key is the caller's. |
+| A call, with no complete queryable declared | The caller gets a `RESPONSE_FINAL` alone, `9a 07 21 0d` for caller id 7. The server gets nothing, and the call is not in flight. |
+| The server's `RESPONSE` and `RESPONSE_FINAL` | Both go to the caller with the id replaced by the caller's. The answer ends the call. |
+
+A queryable is complete when its declaration carries the info extension `21 01`. The core refuses a second queryable, a call
+while one is in flight, an answer with no call, an answer under another id, a call with a scope, and a buffer too small. It
+refuses a caller id, a router id and an alias over 127, because a one-byte LEB128 holds no more. A refused call leaves the
+core as it found it.
+
+`just zenoh_rmw_router_forward_check` judges the core against three captured runs of `rmw_zenohd` 0.6.10-r1 with a
+host-script server and a host-script caller as two sessions. The exam judges 28 cases and 7 refusals, and it refuses 120
+corrupted records. No capture declares an alias other than 1, so the exam builds the request for alias 2 from the captured
+request. The exam judges a caller id over 127. Two tests in `zenoh_rmw_router_tests.rs` cover an alias and a router id over 127, and the exam does not.
+
+What the exam does not show:
+
+- The server and the caller are host scripts, not ROS nodes. No component, boot or QEMU run carries the core.
+- Two calls were seen, each answered before the next was sent. How the router numbers ids with two calls in flight or after
+  an unanswered call is not observed.
+- A call to a key no queryable declared, and a complete queryable under another key, were not observed. The exam judges the
+  queryable declared without the info extension.
+- The core judges one request form: the key in full behind a scope of 0. It passes every byte after the key on.
+- A router-role session cannot yet read a service `REQUEST` or a queryable's info extension, so no session feeds the core.
 
 ## Scouting
 
