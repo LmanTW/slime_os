@@ -1,0 +1,102 @@
+#!/usr/bin/env bash
+# The two ends of a `.slime-env` job (`.gitlab/ci/slime-env.yml`).
+#
+#   slime-env enter   start the dev shell once and fetch every locked crate
+#   slime-env leave   prune the Zutai evaluation store before GitLab saves it
+#   slime-env fetch   the crate fetch; `enter` runs it inside the dev shell
+set -euo pipefail
+
+cargo_home="${CARGO_HOME:-$HOME/.cargo}"
+delta=build/ci-cargo
+store=build/zutai-cache
+# Outside the checkout. `leave` runs in a new shell of the same container.
+prune_flag=/tmp/slime-zutai-prune
+
+crates() { find "$cargo_home/registry/cache" -name '*.crate' 2>/dev/null | sort; }
+
+# Every restored entry gets atime 0. Under `relatime` the first read moves it
+# past its mtime, so `leave` keeps exactly the entries this job read or wrote.
+# Where reads do not update atime, nothing is pruned.
+mark_unread() {
+  mkdir -p "$store"
+  local probe
+  probe="$(mktemp -p build)"
+  echo probe > "$probe"
+  touch -a -d @0 "$probe"
+  cat "$probe" > /dev/null
+  if [ "$(stat -c %X "$probe")" -gt 0 ]; then
+    find "$store" -type f -exec touch -a -d @0 {} +
+    touch "$prune_flag"
+  else
+    echo "reads do not update atime here; the Zutai store is saved unpruned"
+  fi
+  rm -f "$probe"
+  echo "Zutai store: restored $(find "$store" -type f | wc -l) evaluations"
+}
+
+# `build-sel4.py` builds `--locked --offline`, so the crate cache is part of the
+# environment. `cargo fetch` resolves one manifest at a time: the two top-level
+# workspaces, the root fixture's child, the two platform loaders, and, for
+# `-Z build-std`, the standard library's own workspace of each toolchain.
+fetch() {
+  local pinned toolchain manifest library
+  pinned="$(python3 -c "import pathlib,tomllib; print(tomllib.loads(pathlib.Path('sel4/pins.toml').read_text())['rust_sel4']['toolchain'])")"
+  # The dev shell exports the workspace toolchain as RUSTUP_TOOLCHAIN.
+  for toolchain in "$RUSTUP_TOOLCHAIN" "$pinned"; do
+    library="$(RUSTUP_TOOLCHAIN="$toolchain" rustc --print sysroot)/lib/rustlib/src/rust/library"
+    for manifest in \
+      Cargo.toml \
+      components/root-child/Cargo.toml \
+      deps/rust-sel4/Cargo.toml \
+      deps/rust-sel4-bcm2712-rpi5/Cargo.toml \
+      deps/rust-sel4-cv1800b-duo/Cargo.toml \
+      "$library/Cargo.toml" \
+    ; do
+      echo "cargo fetch ($toolchain) $manifest"
+      RUSTUP_TOOLCHAIN="$toolchain" cargo fetch --locked --manifest-path "$manifest"
+    done
+  done
+}
+
+enter() {
+  local started before
+  started="$(mktemp)"
+  before="$(mktemp)"
+  mkdir -p "$delta" "$cargo_home"
+  cp -r "$delta/." "$cargo_home/"
+  crates > "$before"
+  echo "crates: $(wc -l < "$before") present, $(find "$delta" -name '*.crate' | wc -l) of them from the cache"
+
+  nix develop --command bash "$0" fetch
+  echo "crates: $(crates | comm -13 "$before" - | wc -l) downloaded"
+
+  # What the image lacks: every file restored above or written by the fetch.
+  # `registry/src` is left out, because Cargo unpacks it from `registry/cache`.
+  rm -rf "$delta"
+  mkdir -p "$delta"
+  local part
+  for part in registry/cache registry/index git/db; do
+    [ -d "$cargo_home/$part" ] || continue
+    (cd "$cargo_home" && find "$part" -type f -newer "$started" -print0) |
+      tar -C "$cargo_home" --null --files-from=- -cf - | tar -C "$delta" -xf -
+  done
+
+  mark_unread
+}
+
+leave() {
+  [ -d "$store" ] || return 0
+  local before
+  before="$(find "$store" -type f | wc -l)"
+  # A failed job never read the entries its unrun checks need, so only a
+  # passing job prunes.
+  if [ -e "$prune_flag" ] && [ "${CI_JOB_STATUS:-}" = success ]; then
+    find "$store" -type f ! -newerat @1 -delete
+  fi
+  echo "Zutai store: $before evaluations, $(find "$store" -type f | wc -l) kept, $(du -sh "$store" | cut -f1)"
+}
+
+case "${1:-}" in
+  enter | leave | fetch) "$1" ;;
+  *) echo "usage: slime-env enter|leave|fetch" >&2; exit 2 ;;
+esac

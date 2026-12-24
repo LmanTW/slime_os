@@ -1,0 +1,42 @@
+# The Slime OS job environment on GitLab. A job that extends `.slime-env` runs
+# its commands as `nix develop --command just <target>`. It is the counterpart
+# of `.github/actions/slime-env`.
+#
+# The image is `.github/docker/slime-dev.Dockerfile` at the commit its tag
+# names. It holds the dev shell's closure, both pinned Rust toolchains and that
+# commit's locked crates, so a job caches only what the image lacks. A later
+# lockfile still works, and the crate cache then holds the difference.
+#
+# Two CI/CD variables come from the GitLab settings, not from this repository:
+# `ACR_REGISTRY`, the registry host, and `DOCKER_AUTH_CONFIG`, its pull-only
+# credential.
+variables:
+  SLIME_CI_IMAGE_TAG: "384e4542"
+
+.slime-env:
+  image: $ACR_REGISTRY/slimeos/slime-ci:$SLIME_CI_IMAGE_TAG
+  tags: [x86_64]
+  variables:
+    # First level only: zutai's own submodules serve an editor plugin.
+    GIT_SUBMODULE_STRATEGY: normal
+    # Jobs that make the same evaluations may name one partition.
+    SLIME_ZUTAI_PARTITION: $CI_JOB_NAME_SLUG
+  # GitLab adds `-protected` to a key when the ref is protected or a Maintainer
+  # started the pipeline, and `-non_protected` otherwise. `main` therefore never
+  # restores what a Developer's branch saved.
+  cache:
+    # The crates the image lacks. The key names the image because the set is
+    # relative to it.
+    - key: slime-cargo-v1-x86_64-$SLIME_CI_IMAGE_TAG
+      paths: [build/ci-cargo]
+      when: always
+    # The Zutai evaluation store is content-addressed
+    # (`scripts/lib/zutai_cli.py`): a stale restore costs misses, not results.
+    # Only zero-exit evaluations are stored, so a failed job saves it too.
+    - key: slime-zutai-v1-x86_64-$SLIME_ZUTAI_PARTITION
+      paths: [build/zutai-cache]
+      when: always
+  before_script:
+    - bash .gitlab/ci/slime-env enter
+  after_script:
+    - bash .gitlab/ci/slime-env leave

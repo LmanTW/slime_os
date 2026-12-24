@@ -1,0 +1,9 @@
+include:
+  - local: .gitlab/ci/slime-env.yml
+
+# Proves the job environment: the dev shell starts, the locked crates are
+# present, and a gate that evaluates Zutai reads the restored store.
+slime_env:
+  extends: .slime-env
+  script:
+    - nix develop --command just component_spec_validation_check
