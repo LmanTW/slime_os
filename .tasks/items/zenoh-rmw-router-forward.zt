@@ -1,0 +1,88 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a729-f96c-7535-bbfc-9288d31f87d2" "zenoh-rmw-router-forward" "zenoh-transport"
+  "A router core forwards a ROS service call between two sessions"
+  "The Slime router node keeps one session and forwards nothing, so a ROS service call cannot pass through it. A host probe of `rmw_zenohd` 0.6.10-r1 with a host-script server and a host-script caller as two sessions shows what a router does to a call. This item adds a pure host core that writes a server and a caller the same bytes.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_rmw_router.rs";
+      "components/lib/src/zenoh_rmw_router_tests.rs";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A session, a link, a component, a composition, a system spec or a QEMU gate. The core takes message bytes and writes message bytes, and the sessions on each side own the handshake, the sequence numbers and the stream." h.agentDefault;
+      h.nonGoal "The router-role decoder. A router-role session cannot yet read a service REQUEST or a queryable's info extension, and a later item changes `zenoh_profile0` for that. The stock refusals of a session with no router role stay." h.agentDefault;
+      h.nonGoal "Tokens and the graph. The router forwarded with no token declared, so the core holds none." h.agentDefault;
+      h.nonGoal "More than one queryable, more than one call in flight, a timeout, a server that answers twice, and a server or a caller that disconnects. The core refuses the first two, and the runs show none of the rest." h.agentDefault;
+      h.nonGoal "A request id over one byte and an alias over one byte. The core refuses them." h.agentDefault;
+    };
+    requirements = {
+      h.req "router-forwards-a-call-to-a-complete-queryable"
+        "The core writes the server a REQUEST under the id it issues, counted from 1, with the key replaced by the alias the server declared and every other byte the caller's. It writes the REQUEST of each captured call, and the request for a queryable under alias 2 built from the captured request."
+        { "zenoh_rmw_router_forward_check"; };
+      h.req "router-returns-the-reply-under-the-callers-id"
+        "The core writes the caller the server's RESPONSE and RESPONSE_FINAL with the id replaced by the caller's, and every other byte the server's. The answer ends the call."
+        { "zenoh_rmw_router_forward_check"; };
+      h.req "router-ends-an-unmatched-call"
+        "A call to a queryable declared without the info extension is answered to the caller with a RESPONSE_FINAL alone under the caller's id, and the server is written nothing. The call is not in flight."
+        { "zenoh_rmw_router_forward_check"; };
+      h.req "router-refuses-what-it-does-not-hold"
+        "The core refuses a second queryable, a call while one is in flight, an answer with no call, an answer under another id, a call with an id over one byte, a call with a scope, and a call into a buffer too small, each as its own class, and a refused call is not in flight."
+        { "zenoh_rmw_router_forward_check"; };
+      h.req "defaults-unchanged"
+        "No session, decoder or link changes. The router, router-link, caller, queries, stock and session exams are reproduced unchanged."
+        { "zenoh_router_check"; "zenoh_router_link_check"; "zenoh_rmw_caller_check"; "zenoh_queries_check"; "zenoh_stock_check"; "zenoh_session_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 107 corrupted records before it judges the real run: transcript mutations and corrupted captures."
+        { "zenoh_rmw_router_forward_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_router_forward_check" {
+        h.count "casesObserved" 35;
+        h.count "negativeControlsRefused" 107;
+      };
+      h.observed "zenoh_router_check";
+      h.observed "zenoh_router_link_check";
+      h.observed "zenoh_rmw_caller_check";
+      h.observed "zenoh_queries_check";
+      h.observed "zenoh_stock_check";
+      h.observed "zenoh_session_check";
+    };
+    decisions = {
+      h.decided "a-core-on-bytes"
+        "The core takes a message from its header byte on and writes a message into a buffer the owner lends."
+        "a new Network variant breaks seven exhaustive matches in six files, four of them exams outside this item's owns, and a core on bytes needs no decoder change"
+        h.agentDefault
+        { "router-forwards-a-call-to-a-complete-queryable"; };
+      h.decided "forward-only-to-a-complete-queryable"
+        "The core forwards only to a queryable declared complete, and ends every other call with a RESPONSE_FINAL."
+        "the router forwarded to a queryable with the info extension 21 01 and wrote the server nothing for one without it, and the exam derives the case from the declaration bytes"
+        h.agentDefault
+        { "router-ends-an-unmatched-call"; };
+      h.decided "an-alias-the-runs-do-not-show"
+        "The exam builds the request for alias 2 from the captured request with the alias byte changed."
+        "every captured server declared alias 1, so a core with the alias fixed at 1 would pass the captures, and a sabotage showed it"
+        h.agentDefault
+        { "router-forwards-a-call-to-a-complete-queryable"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the capture, the host exam and this item land in a planning pull request, and the implementation pull request changes only the paths in owns."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "router-forwards-a-call-to-a-complete-queryable"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_rmw_router_forward_check"
+        "The server and the caller in all three runs are host scripts on `zenoh_wire`, not ROS nodes, against `rmw_zenohd` 0.6.10-r1 on one host. No component, boot or QEMU run is checked in."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_router_forward_check"
+        "Only two calls were seen, each answered before the next was sent. How the router numbers ids with two calls in flight or after an unanswered call is not observed. A call to a key no queryable declared and a complete queryable under another key were not observed, and the exam judges only the case without the info extension."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_router_forward_check"
+        "The core judges one request form: the caller's REQUEST of the service call, with the key in full behind a scope of 0. It passes every byte after the key on and cannot tell another target or header from this one."
+        h.agentDefault;
+    };
+  };
+
+item
