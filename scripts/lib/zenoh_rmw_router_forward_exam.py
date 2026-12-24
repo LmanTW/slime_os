@@ -97,7 +97,7 @@ def check_runs() -> None:
         for number, sent in enumerate(server[4][:3]):
             sn, _ = frame_parts(bytes.fromhex(sent))
             _need(sn == data.INITIAL_SN + number, f"{name}: the server's declaration {number} is not at sequence number {data.INITIAL_SN + number}")
-    for name, server, caller_side in data.RUNS:
+    for name, _server, caller_side in data.RUNS:
         for number, sent in enumerate(caller_side[4]):
             sn, _ = frame_parts(bytes.fromhex(sent))
             _need(sn == data.INITIAL_SN + number, f"{name}: the caller's call {number} is not at sequence number {data.INITIAL_SN + number}")
@@ -192,7 +192,7 @@ def reply_message(run, number: int) -> bytes:
 def queryable_of(run) -> tuple[int, bool]:
     """The alias of the queryable the server declared and whether it carried the info extension, read from its first frame.
 
-    The frame holds two DECLAREs: the key alias, then the queryable on it. The queryable's sub-header has the extension flag set
+    The frame holds two DECLARE messages: the key alias, then the queryable on it. The queryable's sub-header has the extension flag set
     when the info extension `21 01` follows it. The walk must end exactly where the frame ends."""
     message = frame_parts(bytes.fromhex(run[1][4][0]))[1]
     at = 0
