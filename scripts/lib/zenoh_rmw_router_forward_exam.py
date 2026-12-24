@@ -242,7 +242,7 @@ def good_lines() -> list[str]:
                 lines.append(f"{KIND} replied {name} {number} caller-id={request_id(reply)} bytes={hexed(reply)}")
             else:
                 reply = reply_message(run, number)
-                lines.append(f"{KIND} ended {name} {number} caller-id={request_id(reply)} bytes={hexed(reply)} server=nothing")
+                lines.append(f"{KIND} ended {name} {number} caller-id={request_id(reply)} bytes={hexed(reply)} flight=none server=nothing")
         lines.append(f"{KIND} ok {name}")
     run = runs()[0]
     other = bytes([0x9C, request_id(forwarded_message(run, 0)), OTHER_ALIAS]) + forwarded_message(run, 0)[3:]
@@ -406,6 +406,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a second run that does not restart the id at 1", replaced(third_run, good[third_run].replace("router-id=2", "router-id=3", 1).replace("bytes=9c0201", "bytes=9c0301", 1))),
         ("a reply that keeps the server's id", replaced(kinds["replied"][0], good[kinds["replied"][0]].replace("caller-id=7", "caller-id=1", 1).replace("bytes=fb07", "bytes=fb01", 1))),
         ("the second reply under the first call's id", replaced(kinds["replied"][1], good[kinds["replied"][1]].replace("caller-id=9", "caller-id=7", 1).replace("bytes=fb09", "bytes=fb07", 1))),
+        ("an unmatched call left in flight", replaced(kinds["ended"][0], good[kinds["ended"][0]].replace("flight=none", "flight=7", 1))),
         ("an unmatched call that reached the server", replaced(kinds["ended"][0], good[kinds["ended"][0]].replace("server=nothing", "server=forwarded", 1))),
         ("an unmatched call ended with a RESPONSE", replaced(kinds["ended"][0], good[kinds["ended"][0]].replace("bytes=9a07210d", "bytes=fb07210d", 1))),
         ("an unmatched call ended under the router's id", replaced(kinds["ended"][0], good[kinds["ended"][0]].replace("caller-id=7", "caller-id=1", 1).replace("bytes=9a07", "bytes=9a01", 1))),
@@ -449,7 +450,7 @@ def all_controls() -> int:
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
 PINNED_CASES = 35
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 119
+PINNED_CONTROLS = 120
 
 
 def item_pins() -> tuple[int, int]:
