@@ -90,6 +90,7 @@ zenoh_service_client_abort_check = 3
 zenoh_service_client_check = 0
 zenoh_service_client_io_check = 4
 zenoh_service_client_v2_check = 0
+zenoh_service_client_v2_wire_check = 1
 zenoh_service_client_wire_check = 1
 zenoh_service_component_check = 0
 zenoh_service_grants_builder_check = 1
