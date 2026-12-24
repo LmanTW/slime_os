@@ -353,6 +353,18 @@ Each holder has a ring of fixed slots. A holder that does not take never blocks 
 keeps its newest samples and counts what it dropped, and the next take reports the count once. The core
 serves whole-frame samples only, so a session that reassembles fragments is refused.
 
+The core holds no payload bytes. A ring slot holds a sample's length and where its cell starts, and the bytes
+live in an arena that the caller lends on each call that stores or reads a sample. A cell is as long as the
+session's payload bound. `Core::new` builds the core with that length, and `Core::with_cell` refuses another cell
+length as `invalid-grants`.
+The arena is one cell for each slot of each holder, then one more cell for a publication that waits for the
+link, so `Core::arena_bytes` is `(holders * slots + 1) * cell`. An arena shorter than that is refused as
+`arena-too-small` before any ring changes, on every call that stores a sample. The size of the core therefore
+does not depend on the payload bound: at 4 holders and 6 rows it is 824 bytes at a 12-byte cell and at a 64-byte
+cell. A sample taken from a ring is read from the arena with `Sample::payload`, which returns an empty slice for
+an arena that does not cover the cell. The server half's take does not check the arena first, so a caller must
+lend the length the core asks for.
+
 ## Grants path and the service component
 
 The grants reach the service in four steps. A system spec declares them with the keys `zenohGrants` and `zenohGrantsObject`,
@@ -369,8 +381,9 @@ object `zenoh-limits` from that declaration, so it has no flag. The builder enco
 a number of rows. `graph_runtime/services.rs` has its own branch for it, because the row branch would slice a count of
 168-byte rows. The caller gate and the record's own checks are the same as for rows, and a record that does not decode is
 not served. The service reads the record before the rows and refuses to start when a limit is above what it was built to
-hold, or when the ring depth or the sample size is below it, because the core fixes both in its types and cannot enforce a
-smaller declaration. The builder checks each limit against its bound and does not check the stack against the rows. The service checks the
+hold, or when the ring depth or the sample size is below it. The ring depth is a constant of the core's type. The sample
+size is the session's payload bound, which the link configuration `SERVICE` and the `Link` type fix, and the core's cells
+must equal it, so a smaller declaration cannot be enforced. The builder checks each limit against its bound and does not check the stack against the rows. The service checks the
 declared stack against its own, and `zenoh-service-grants/v1` is not a generation input.
 
 The server half (`components/lib/src/zenoh_service_server.rs`) answers the client protocol of
