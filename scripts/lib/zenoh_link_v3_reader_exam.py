@@ -21,6 +21,7 @@ import re
 import zenoh_facts as facts
 import zenoh_link_v3_limits_exam as v3
 import zenoh_links_exam as links
+import zenoh_stack_exam as stack_exam
 from harness import ROOT
 
 MAIN = "components/services/zenoh-service/src/main.rs"
@@ -28,7 +29,9 @@ LIB = "components/lib/src/lib.rs"
 NAME = "service"
 # The configuration the service's link is built from: the name, mode, batch, payload, key, attachment, keys, subscribers,
 # local subscriptions, runs, outstanding samples, stack, timeout and heap. The batch is the framed 514 bytes of the link type.
-CONFIG = (NAME, "fixed", 514, 12, 129, 33, 2, 2, 3, 0, 4, 32768, 0, 0)
+# The stack is the one `main.rs` declares as `STACK_BYTES`, so the line the Rust prints from `SERVICE` must equal it, and a
+# `SERVICE` that drifts from the component refuses here.
+CONFIG = (NAME, "fixed", 514, 12, 129, 33, 2, 2, 3, 0, 4, stack_exam.declared_stack(), 0, 0)
 FIELDS = (
     "name", "mode", "batchBytes", "payloadBytes", "keyBytes", "attachmentBytes", "maxKeys", "maxSubscribers",
     "localSubscriptions", "maxRuns", "outstandingSamples", "stackBytes", "reassemblyTimeoutMs", "heapBytes",

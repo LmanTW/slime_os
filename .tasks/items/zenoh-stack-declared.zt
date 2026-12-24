@@ -1,0 +1,92 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2a87a-1e90-77e6-bc10-5f010054c379" "zenoh-stack-declared" "zenoh-service-core"
+  "The Zenoh service declares a stack that covers its need, and its exams read it from main.rs"
+  "The service declares a stack of 32768 bytes as `STACK_BYTES` in `main.rs`, and its measured need is 37304 bytes, so `zenoh_service_stack_check` fails. It has failed since #1408 and every later ROS service feature added to it. Three exams also write the number 32768 as text: the stack boot exam, the four-holder exam and the version 3 reader exam, and the stack compositions exam judges through the first. A raise of the stack would need a planning change for each of them, and each time it moves. This item does two things. In the planning pull request the three exams read `STACK_BYTES` from `main.rs` through `zenoh_stack_exam.declared_stack`, with no value changed. In the implementation pull request the service declares 49152 bytes, which covers the need with room and stays below the 65536 bytes the runtime reserves.")
+  with {
+    supersedes = {
+      "01a2169b-24fe-7081-af19-d16e67b2a535/the-service-prints-one-line";
+      "01a2169b-24fe-7081-af19-d16e67b2a535/the-run-fits-the-declared-stack";
+      "01a22be4-8488-740b-b419-dc3e09095875/the-plain-boot-is-judged";
+      "01a22be4-8488-740b-b419-dc3e09095875/the-fault-boot-is-judged";
+      "01a20854-dd6d-7325-a645-1853023d6ec4/the-service-configuration-is-a-v3-configuration";
+      "01a203cb-3b7f-7306-8a75-ad22e5c3b015/component-is-built-for-four-holders";
+    };
+    owns = {
+      "components/services/zenoh-service/src/main.rs";
+      "components/lib/src/zenoh_link_limits_v3.rs";
+      "contracts/component-spec/v1/components/zenoh-service.zti";
+      "contracts/system-spec/v1/systems/sel4-zenoh-service.zti";
+      "contracts/system-spec/v1/systems/sel4-zenoh-service-four.zti";
+      "contracts/system-spec/v1/systems/sel4-zenoh-service-fault.zti";
+      "contracts/system-spec/v1/systems/sel4-zenoh-service-hostile.zti";
+    };
+    nonGoals = {
+      h.nonGoal "Making the service need less stack. The session's change journal holds a whole `Queries` sixteen times, and three ROS service features grew the call path. This item raises the declared stack and shrinks nothing." h.agentDefault;
+      h.nonGoal "More than 65536 bytes, which the runtime reserves for one component thread." h.agentDefault;
+      h.nonGoal "The booted exam of the guest's own stack line as the guest prints it. `zenoh_stack_boot_check` and `zenoh_stack_compositions_check` still boot the service and judge the line, now against the declared stack that `main.rs` states." h.agentDefault;
+      h.nonGoal "The synthetic stack in `zenoh_limits_exam` and `zenoh_limits_builder_exam`. Their 32768 is a fixture for a valid record and does not follow the service." h.agentDefault;
+      h.nonGoal "The stack of the other components, `serial-link-node` and `io-tcp-buffers-probe`, which declare 32768 for themselves." h.agentDefault;
+      h.nonGoal "A requirement that the service declares 49152 bytes. The value is a decision of this item and not a clause: the exams judge that the declared stack covers the need and that every spec carries the number `main.rs` states, and they accept any such number." h.agentDefault;
+      h.nonGoal "The comments of `zenoh_stack_boot_check` and `zenoh_stack_compositions_check` in `just/hardware.just`, which still say 32768. The file is not under this item's `owns`, and a process pull request corrects them." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-boot-line-declares-the-stack-main-states"
+        "After its last line the service prints `[zenoh-service] stack used=<n> span=61440 above=<a> declared=<d>` once, where `<d>` is the `STACK_BYTES` of `main.rs`. `used` is more than `above` and at most `<d>`. A `used` one byte above `<d>`, a `used` of 61440 or of `above`, and a `declared` that is not `<d>` are refused. The component spec declares the same `stackBytes`."
+        { "zenoh_stack_boot_check"; };
+      h.req "the-two-compositions-fit-the-declared-stack"
+        "In `sel4-zenoh-service` and in `sel4-zenoh-service-fault` the service prints one stack line, after its last other line. `used` exceeds `above` and is at most the `STACK_BYTES` of `main.rs`. The transcripts also pass `zenoh_service_peer_exam` and `zenoh_service_fault_exam`."
+        { "zenoh_stack_compositions_check"; };
+      h.req "the-service-configuration-carries-the-declared-stack"
+        "The service holds one configuration, named `service`. It is a fixed link with a batch of 514 bytes and 12-byte samples. It has 2 keys, 2 subscribers, 3 local subscriptions, no run and 4 outstanding samples. Its stack is the `STACK_BYTES` of `main.rs`. The contract's decoder accepts a record that carries it."
+        { "zenoh_link_v3_reader_check"; };
+      h.req "every-composition-spec-carries-the-declared-stack"
+        "The system specs of `sel4-zenoh-service`, `sel4-zenoh-service-fault` and `sel4-zenoh-service-hostile` declare, in the limits of the service, a stack equal to the `STACK_BYTES` of `main.rs`, as the component spec does. A spec that declares another stack is refused by name."
+        { "zenoh_stack_boot_check"; };
+      h.req "the-four-holder-spec-carries-the-declared-stack"
+        "`HOLDERS` is 4 and `ROWS` is 6 in the component. The system spec of the composition declares limits of 4 holders and a stack equal to the `STACK_BYTES` of `main.rs`. The stack exam binds the component to 2 holders until a separate item moves it."
+        { "zenoh_service_four_check"; };
+      h.req "controls-are-refused"
+        "The four-holder exam keeps its 68 controls and the version 3 reader exam its 41. The stack boot exam refuses 35: the 32 it refused before and three more, one for each of the three system specs above. A service that declares another stack than its spec, or a spec that declares another than the service, is refused by name."
+        { "zenoh_stack_boot_check"; "zenoh_service_four_check"; "zenoh_link_v3_reader_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_stack_boot_check" {
+        h.count "casesObserved" 15;
+        h.count "negativeControlsRefused" 35;
+      };
+      h.observedWhere "zenoh_service_four_check" {
+        h.count "negativeControlsRefused" 68;
+      };
+      h.observedWhere "zenoh_link_v3_reader_check" {
+        h.count "casesObserved" 14;
+        h.count "negativeControlsRefused" 41;
+      };
+      h.observed "zenoh_stack_compositions_check";
+    };
+    decisions = {
+      h.decided "read-the-declared-stack-from-main"
+        "The three exams that pin the stack read `STACK_BYTES` from `main.rs` and write no number of it."
+        "three exams write 32768 as text, so the stack could not rise without a planning change for each, and `zenoh_service_stack_check` already reads the value from `main.rs`"
+        (h.fromHuman "Let's go with not hard coding it" "Claude Code conversation, 2026-12-24, choosing to derive the declared stack from `main.rs` over writing 49152 in each exam")
+        { "the-boot-line-declares-the-stack-main-states"; "the-service-configuration-carries-the-declared-stack"; };
+      h.decided "forty-nine-thousand-one-hundred-fifty-two"
+        "The service declares 49152 bytes."
+        "the need on main is 37304 bytes against 32768, three ROS service features grew it by 6144 of 7136 bytes, and 49152 covers the need with about 11 KiB over while staying below the 65536 the runtime reserves"
+        (h.fromHuman "Raise STACK_BYTES to 49152" "Claude Code board question \"Stack gate: raise STACK_BYTES, shrink the session, or both?\", answered 2026-12-24, choosing it over shrinking the session first and over both in two pull requests")
+        { "the-boot-line-declares-the-stack-main-states"; "every-composition-spec-carries-the-declared-stack"; };
+      h.decided "no-control-is-lost"
+        "Each exam keeps its control count, and a control that wrote the literal now writes the derived value."
+        "a lower count would be a lowered negative-control floor, which V8 refuses without an approval"
+        h.agentDefault
+        { "controls-are-refused"; };
+      h.decided "grader-first"
+        "The exams and this item land in a planning pull request, and the implementation pull request raises the value."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "controls-are-refused"; };
+    };
+  };
+
+item

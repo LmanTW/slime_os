@@ -18,6 +18,7 @@ import re
 
 import zenoh_facts as facts
 import zenoh_service_arm as arm
+import zenoh_stack_exam as stack_exam
 from harness import ROOT
 
 SYSTEM = arm.FOUR_CLOSURE
@@ -29,14 +30,16 @@ HOLDERS = ("alpha", "beta", "delta", "gamma")
 EXCHANGE = arm.EXCHANGE
 COMMAND = arm.COMMAND
 SAMPLES = arm.SAMPLES
+# The stack the component declares, read from `STACK_BYTES` in `main.rs`. No number of the stack is written in this module.
+DECLARED = stack_exam.declared_stack()
 
 FACTS: tuple[facts.Fact, ...] = (
     ("component-holders", MAIN, r"^pub const HOLDERS: usize = 4;$", "pub const HOLDERS: usize = 4;"),
     ("component-rows", MAIN, r"^pub const ROWS: usize = 6;$", "pub const ROWS: usize = 6;"),
     ("spec-name", SPEC, rf'^\s*name = "{SYSTEM}";$', f'  name = "{SYSTEM}";'),
     ("spec-generation", SPEC, rf"^\s*generation = {arm.FOUR_GENERATION};$", f"  generation = {arm.FOUR_GENERATION};"),
-    ("spec-limits", SPEC, r"\bzenohLimits = \{ holders = 4; ringSlots = 4; sampleBytes = 12; keyBytes = 129; localSubscriptions = 3; stackBytes = 32768; \}",
-     '    { name = "zenoh-service"; zenohLimits = { holders = 4; ringSlots = 4; sampleBytes = 12; keyBytes = 129; localSubscriptions = 3; stackBytes = 32768; }; };'),
+    ("spec-limits", SPEC, r"\bzenohLimits = \{ holders = 4; ringSlots = 4; sampleBytes = 12; keyBytes = 129; localSubscriptions = 3; stackBytes = " + f"{DECLARED}" + r"; \}",
+     '    { name = "zenoh-service"; zenohLimits = { holders = 4; ringSlots = 4; sampleBytes = 12; keyBytes = 129; localSubscriptions = 3; stackBytes = ' + f"{DECLARED}" + '; }; };'),
     ("spec-pages", SPEC, r"\bbufferBytePages = 8; bufferCount = 8; mappingCount = 10; loanCount = 8;",
      '    { name = "zenoh-service"; bufferBytePages = 8; bufferCount = 8; mappingCount = 10; loanCount = 8; };'),
     ("spec-gamma", SPEC, r'\bname = "gamma"; executable = "zenoh-holder-gamma";', '    { name = "gamma"; executable = "zenoh-holder-gamma"; };'),
