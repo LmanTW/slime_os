@@ -24,6 +24,7 @@ from __future__ import annotations
 import re
 
 import zenoh_queries_exam as queries
+import zenoh_rmw_service_exam as zenoh_service
 import zenoh_rmw_router_forward_data as data
 import zenoh_rmw_router_forward_exam as forward
 import zenoh_wire
@@ -35,8 +36,6 @@ KIND = "routerdec"
 # The id of the queryable every captured server declared.
 QUERYABLE_ID = 1
 TIMEOUT_MS = 600_000
-INFO = bytes([0x21, 0x01])
-PLAIN = bytes([0xC4, 0x01, 0x01])
 
 # How many declaration frames the server of each run wrote: the service and its two tokens, or the service alone.
 DECLARED = {"forward-2": 3, "forward-notoken": 1, "unmatched": 3}
@@ -46,6 +45,8 @@ REFUSALS = (
     ("plain-session-refuses-the-complete-queryable", "unsupported-extension"),
     ("plain-session-refuses-the-service-request", "unsupported-extension"),
     ("router-refuses-another-queryable-extension", "unsupported-extension"),
+    ("router-refuses-another-extension-header", "unsupported-extension"),
+    ("router-refuses-a-call-under-an-unknown-alias", "invalid-keyexpr"),
     ("router-refuses-a-second-call", "request-limit"),
     ("router-refuses-a-release-with-no-call", "unexpected-message"),
     ("plain-session-refuses-a-release", "invalid-config"),
@@ -89,11 +90,16 @@ def timeout_of(run, number: int) -> int:
     return zenoh_wire.read_leb128(rest, 5)[0]
 
 
-def plain_queryable_frame(run) -> bytes:
-    """The first server frame with the queryable declared without the info extension, the form a plain session reads."""
-    frame = forward.frame_parts(bytes.fromhex(run[1][4][0]))[1]
-    _need(frame.count(bytes([0xC4, 0x01, 0x01, 0x21, 0x01])) == 1, "the first server frame does not hold one complete queryable")
-    return frame
+UNKNOWN_ALIAS = 9
+
+
+def call_body(run) -> bytes:
+    """The CDR body of the first call of a run, read from the caller's bytes."""
+    return forward.caller.parse_call(bytes.fromhex(run[2][4][0]))["body"]
+
+
+def call_attachment(run) -> bytes:
+    return forward.caller.parse_call(bytes.fromhex(run[2][4][0]))["attachment"]
 
 
 def withdraw_batch(run) -> bytes:
@@ -101,23 +107,38 @@ def withdraw_batch(run) -> bytes:
     return zenoh_wire.frame(data.INITIAL_SN + declared(run), queries.undeclare_queryable(QUERYABLE_ID))
 
 
+def at_server_sequence(run, call: bytes) -> bytes:
+    """The caller's call, its message untouched, in a FRAME at the sequence number the router used for the server's first
+    forwarded frame, so a session that opened with that router takes the frame and only the queryable is missing."""
+    sequence, _ = forward.frame_parts(bytes.fromhex(run[1][5][0]))
+    return zenoh_wire.frame(sequence, forward.frame_parts(call)[1])
+
+
 def refused_inputs() -> tuple[tuple[str, str, bytes], ...]:
     """(label, class, batch). Each input keeps every part the check it names needs and breaks only that part."""
     run = data.RUNS[0]
     declare = bytes.fromhex(run[1][4][0])
-    call = bytes.fromhex(run[2][4][1])
+    first_call = bytes.fromhex(run[2][4][0])
     second = bytes.fromhex(run[2][4][1])
     other = declare.replace(bytes([0xC4, 0x01, 0x01, 0x21, 0x01]), bytes([0xC4, 0x01, 0x01, 0x21, 0x02]), 1)
-    _need(other != declare, "the other extension did not change the declaration")
+    other_header = declare.replace(bytes([0xC4, 0x01, 0x01, 0x21, 0x01]), bytes([0xC4, 0x01, 0x01, 0x22, 0x01]), 1)
+    _need(other != declare and other_header != declare and other != other_header, "an other extension did not change the declaration")
+    # The captured call with its key replaced by an alias nobody declared: the REQUEST names alias 9 and keeps every other part.
+    unknown_alias = zenoh_service.build_request(
+        data.INITIAL_SN, 7, UNKNOWN_ALIAS, zenoh_service.TARGET_ALL_COMPLETE, call_body(run), call_attachment(run)
+    )
     return (
         ("plain-session-refuses-the-complete-queryable", "unsupported-extension", declare),
         ("plain-session-refuses-the-service-request", "unsupported-extension", bytes.fromhex(run[2][4][0])),
         ("router-refuses-another-queryable-extension", "unsupported-extension", other),
+        ("router-refuses-another-extension-header", "unsupported-extension", other_header),
+        ("router-refuses-a-call-under-an-unknown-alias", "invalid-keyexpr", unknown_alias),
+        # The first call is held, and this is the second: the first is the run's call 0, printed on its `call` line.
         ("router-refuses-a-second-call", "request-limit", second),
-        ("router-refuses-a-release-with-no-call", "unexpected-message", call),
-        ("plain-session-refuses-a-release", "invalid-config", call),
-        # The FRAME the router forwarded to the server, fed to a client-role session that declared no queryable.
-        ("client-session-refuses-a-call-with-no-queryable", "undeclared-key", bytes.fromhex(run[1][5][0])),
+        ("router-refuses-a-release-with-no-call", "unexpected-message", b""),
+        ("plain-session-refuses-a-release", "invalid-config", b""),
+        # The captured call, its key in full, fed to a client-role session that declared no queryable: only the queryable is missing.
+        ("client-session-refuses-a-call-with-no-queryable", "undeclared-key", at_server_sequence(run, first_call)),
     )
 
 
@@ -125,6 +146,7 @@ def check_runs() -> None:
     """What the captures say, so the transcript is about the router and not about the exam's own bytes."""
     forward.check_runs()
     for run in data.RUNS:
+        _need(forward.queryable_of(run)[1] == (run[0] != "unmatched"), f"{run[0]}: the queryable's info extension does not match whether the router forwarded the call")
         _need(declared(run) == DECLARED[run[0]], f"{run[0]}: the server wrote {declared(run)} declaration frames, the item says {DECLARED[run[0]]}")
         for number in range(len(run[2][4])):
             _need(timeout_of(run, number) == TIMEOUT_MS, f"{run[0]}: call {number} does not carry the timeout {TIMEOUT_MS}")
@@ -139,7 +161,7 @@ def good_lines() -> list[str]:
         alias, complete = forward.queryable_of(run)
         lines.append(f"{KIND} fed {name} server={run[1][1]} caller={run[2][1]}")
         lines.append(f"{KIND} queryable {name} alias={alias} complete={'yes' if complete else 'no'}")
-        lines.append(f"{KIND} withdrawn {name} alias=none complete=no")
+        lines.append(f"{KIND} withdrawn {name} batch={hexed(withdraw_batch(run))} alias=none complete=no")
         if not complete:
             # A session with no router role takes the declaration without the extension and keeps neither the alias nor the flag.
             lines.append(f"{KIND} plain-queryable {name} alias=none complete=no")
@@ -174,6 +196,17 @@ def judge(lines: list[str]) -> tuple[int, int]:
 # ------------------------------------------------------------------------------------------------ the controls
 
 
+def both_frames_of_first(saved):
+    """The first run's server frame with its queryable written without the info extension."""
+    runs_ = [list(run) for run in saved]
+    server_side = list(runs_[0][1])
+    frames = list(server_side[4])
+    frames[0] = frames[0].replace("c401012101", "440101", 1)
+    server_side[4] = tuple(frames)
+    runs_[0][1] = tuple(server_side)
+    return tuple(tuple(run) for run in runs_)
+
+
 def reference_controls() -> int:
     """The captures corrupted in turn: each corruption must be refused by `check_runs` for the reason named."""
     check_runs()
@@ -200,6 +233,23 @@ def reference_controls() -> int:
         ("a call with another timeout", both_sides(lambda h: h.replace("26c0cf24", "26c0cf25", 1)), "does not carry the timeout"),
         ("a call with another target", both_sides(lambda h: h.replace("b40226", "b50226", 1)), "does not open with"),
     ]
+
+    def unmatched_declared(change):
+        """The unmatched run's first server frame changed, and nothing else."""
+        runs_ = [list(run) for run in saved]
+        server_side = list(runs_[2][1])
+        frames = list(server_side[4])
+        frames[0] = change(frames[0])
+        server_side[4] = tuple(frames)
+        runs_[2][1] = tuple(server_side)
+        return tuple(tuple(run) for run in runs_)
+
+    cases += [
+        # The unmatched run's queryable gains the extension, so it would be forwarded to.
+        ("an unmatched queryable that gained the info extension", unmatched_declared(lambda h: h.replace("9e2108440101", "9e2108c401012101", 1)), "does not match whether the router forwarded"),
+        # The matched run's queryable loses it.
+        ("a matched queryable that lost the info extension", both_frames_of_first(saved), "does not match whether the router forwarded"),
+    ]
     refused = 0
     try:
         for label, runs_, reason in cases:
@@ -211,6 +261,7 @@ def reference_controls() -> int:
                 refused += 1
                 continue
             raise RouterDecoderExamError(f"control: the reference check accepted {label}")
+        data.RUNS = saved
         DECLARED["forward-2"] = 2
         try:
             check_runs()
@@ -288,6 +339,8 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     ]
     for index in kinds["refused"]:
         fields = good[index].split(" ")
+        if fields[-1] == "-":
+            continue
         out.append((f"the {fields[2]} refusal with no input bytes", [*good[:index], " ".join([*fields[:-1], "-"]), *good[index + 1 :]]))
     return out
 
@@ -318,9 +371,9 @@ def all_controls() -> int:
 
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
-PINNED_CASES = 30
+PINNED_CASES = 32
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 77
+PINNED_CONTROLS = 82
 
 
 def item_pins() -> tuple[int, int]:

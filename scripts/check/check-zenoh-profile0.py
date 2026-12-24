@@ -2915,7 +2915,7 @@ def run_rmw_router_decoder() -> list[str]:
         server, caller_side = run[1], run[2]
         fields = [run[0], str(exam.declared(run)), *server[:4], *server[4][: exam.declared(run)], exam.withdraw_batch(run).hex(), *caller_side[:4], *caller_side[4]]
         rows.append(" ".join(fields))
-    refused = "\n".join(f"{label} {cls} {raw.hex()}" for label, cls, raw in exam.refused_inputs())
+    refused = "\n".join(f"{label} {cls} {raw.hex() or '-'}" for label, cls, raw in exam.refused_inputs())
     stdout, output = cargo_tests((RMW_ROUTER_DECODER_FILTER,), {**_os.environ, "ZENOH_RMW_ROUTERDEC_RUNS": "\n".join(rows), "ZENOH_RMW_ROUTERDEC_REFUSED": refused})
     passed = tests_passed(output)
     missing = [name for name in RMW_ROUTER_DECODER_TESTS if name not in passed]

@@ -19,10 +19,10 @@ item :: s.Item = (h.task "01a2a8a8-a002-77c9-ad15-0c5ac0c1063a" "zenoh-rmw-route
     };
     requirements = {
       h.req "router-reads-a-complete-queryable"
-        "A session with the router role takes the declaration of a queryable with the info extension `21 01` and reports the alias of its key and that it is complete. It takes the declaration without the extension and reports it incomplete. It refuses an info extension other than `21 01`."
+        "A session with the router role takes the declaration of a queryable with the info extension `21 01` and reports the alias of its key and that it is complete. It takes the declaration without the extension and reports it incomplete. It refuses an info extension other than `21 01`: another value under the header `21`, and another header. The info extension agrees with the run: a queryable the router forwarded to carries it, and the one it did not forward to does not."
         { "zenoh_rmw_router_decoder_check"; };
       h.req "router-reads-a-service-call"
-        "A session with the router role takes the service REQUEST of each captured call without a queryable of its own, and reports the request id, the timeout and the bytes after the key as the caller wrote them. The key must still resolve."
+        "A session with the router role takes the service REQUEST of each captured call without a queryable of its own, and reports the request id, the timeout and the bytes after the key as the caller wrote them. The key must still resolve: a call under an alias nobody declared is refused as `invalid-keyexpr`."
         { "zenoh_rmw_router_decoder_check"; };
       h.req "router-releases-a-call"
         "A router-role session forgets a call it held when the owner releases it, so the next call is taken. A release with no call held is refused, and so is a release by a session with no router role."
@@ -31,19 +31,19 @@ item :: s.Item = (h.task "01a2a8a8-a002-77c9-ad15-0c5ac0c1063a" "zenoh-rmw-route
         "After the server withdraws its queryable, the session reports no alias and no complete flag."
         { "zenoh_rmw_router_decoder_check"; };
       h.req "refusals-stay-for-other-sessions"
-        "A session with no router role refuses the info extension of a queryable and the service form of a REQUEST as unsupported extensions, and a client-role session with no queryable of its own refuses the forwarded call. A router-role session refuses a second call while one is held."
+        "A session with no router role refuses the info extension of a queryable and the service form of a REQUEST as unsupported extensions, and a client-role session with no queryable of its own refuses the captured call, whose key is in full, as `undeclared-key`. A router-role session refuses a second call while one is held as `request-limit`. The release with no call is refused as `unexpected-message`, and a release by a session with no router role as `invalid-config`. The exam fixes these classes, and the transcript prints the bytes each refusal was fed, except the two releases, which read none."
         { "zenoh_rmw_router_decoder_check"; };
       h.req "defaults-unchanged"
         "A session built as before decodes and encodes exactly as before. The queries, stock, session, router, router-link, caller, service, service-link, link-caller and router-forward exams are reproduced unchanged."
         { "zenoh_queries_check"; "zenoh_stock_check"; "zenoh_session_check"; "zenoh_router_check"; "zenoh_router_link_check"; "zenoh_rmw_caller_check"; "zenoh_rmw_service_check"; "zenoh_rmw_service_link_check"; "zenoh_rmw_link_caller_check"; "zenoh_rmw_router_forward_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 77 corrupted records before it judges the real run: transcript mutations and corrupted captures."
+        "The judge refuses 82 corrupted records before it judges the real run: transcript mutations and corrupted captures."
         { "zenoh_rmw_router_decoder_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_router_decoder_check" {
-        h.count "casesObserved" 30;
-        h.count "negativeControlsRefused" 77;
+        h.count "casesObserved" 32;
+        h.count "negativeControlsRefused" 82;
       };
       h.observed "zenoh_queries_check";
       h.observed "zenoh_stock_check";
@@ -84,6 +84,12 @@ item :: s.Item = (h.task "01a2a8a8-a002-77c9-ad15-0c5ac0c1063a" "zenoh-rmw-route
         h.agentDefault;
       h.knownLimit "zenoh_rmw_router_decoder_check"
         "The bound of 96 bytes after the key is never reached. The decoder admits at most 81, and a compile-time assert pins that sum, so no input the exam can feed shows a truncation. A mutation that truncates at 96 passes the slice."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_router_decoder_check"
+        "The guard that refuses a call to a session with no queryable of its own is redundant with the check that follows it, which needs the queryable too and refuses with the same class. A mutation that drops the guard passes the slice, and no input can tell the two apart."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_router_decoder_check"
+        "Every captured queryable is under alias 1, and every captured call has the timeout 600000 ms. A session that hardcodes either passes the exam, because no capture shows another value."
         h.agentDefault;
       h.knownLimit "zenoh_rmw_router_decoder_check"
         "The exam judges a call with the key in full and a queryable under an alias, the forms the captures hold. A call under an alias and a queryable that names its key in full are not observed."
