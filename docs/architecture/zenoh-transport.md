@@ -1155,6 +1155,57 @@ What the exam does not show:
   the two apart. The 96-byte bound is never reached.
 - The router node still keeps one connection and forwards nothing. The session and the core are not yet joined.
 
+### Writing a forwarded call and taking the answer
+
+A session with the router role writes the messages the core builds and takes the answer of the server. Each side of a router counts
+its own sequence number from its OPEN_ACK, so the session numbers a FRAME and the core does not.
+
+| Call | What the session does |
+| --- | --- |
+| `send_routed(message, out)` | Writes one FRAME that holds `message` as the owner built it, at the session's next sequence number, and spends the number. A session with no router role refuses it as `invalid-config`, a session that is not open as `not-open`, and an empty message as `encode`. |
+| `forwarded_request()` | Reports the id of the `REQUEST` the session wrote with `send_routed` and has not seen end. |
+
+When the message is a `REQUEST`, `send_routed` reads its id and holds it as the forwarded id. A router-role session takes the
+`RESPONSE` of a service call, whose put carries the attachment, and its `RESPONSE_FINAL`, under that id and no other. It
+resolves the key of the `RESPONSE`, makes no request of its own, and raises the `ReplyDelivered` and `QueryFinished` events a
+stock query raises. The end clears the forwarded id. The owner reads the bytes of the answer from the batch it received, so the
+`Response` and `ResponseFinal` variants carry no raw field.
+
+| Input to a router-role session | Result |
+| --- | --- |
+| A `RESPONSE` or an end, with no call forwarded | `unexpected-message` |
+| A `RESPONSE` or an end under another id than the forwarded one | `unexpected-message` |
+| A second `RESPONSE` after the end | `unexpected-message` |
+| A `RESPONSE` with no attachment | `unexpected-message` |
+| A `RESPONSE` under a key the session cannot resolve | `invalid-keyexpr` |
+
+A session with no router role refuses the `RESPONSE` of a service call as `unsupported-message` and an end with no request
+outstanding as `unexpected-message`. A frame that is refused after it changed the forwarded id undoes the change. An end under
+an id the session did not forward falls through to the check of the session's own question, so a router-role session that asked
+a question with `send_request` still takes the end of it. An id that does not fit 32 bits is not held.
+
+A first design took an answer under any id. That made a router raise `QueryFinished` for a call it never forwarded, and the
+decoder exam's Rust test stopped refusing a stray end, so the session holds the forwarded id.
+
+`just zenoh_rmw_router_session_check` judges this. It opens a router-role listener for the server and one for the caller of each
+of the three runs of `zenoh_rmw_router_forward_data`, from the router's own INIT_ACK and OPEN_ACK, so each session's first FRAME
+is at the sequence number the router used. The exam judges 19 cases and 12 refusals, and it refuses 113 corrupted records. The
+FRAMEs, the sequence numbers, the event counts, the payload and the state after each refusal come from the session. A router that
+asked its own question, the undo of a refused frame and an id over 32 bits are judged by assertions in the Rust test, not by the
+exam.
+
+What the exam does not show:
+
+- The server and the caller are host scripts, not ROS nodes. No component, boot or QEMU run carries the session.
+- The `response=` and `final=` fields of the `answered` line are the checker's own bytes, split in the test and printed back, so
+  nothing the session produces judges that the messages equal the server's. The payload, the ids and the event counts do come
+  from the session.
+- The guard that refuses the answer of a service call in a session with no router role repeats the decoder, which refuses it
+  first, so no input tells the two apart.
+- How a side's sequence numbers interleave with its own keep-alives and declarations is not observed.
+- The router node still keeps one connection, and the link still ignores query events. The session, the core and the link are not
+  yet joined.
+
 ## Scouting
 
 `components/lib/src/zenoh_scouting.rs` reads and writes the two datagrams of Zenoh scouting. A SCOUT asks which nodes are on a
