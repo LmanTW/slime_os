@@ -275,6 +275,8 @@ pub enum Event<'a> {
     /// A fragmented Put joined into the lent storage: its payload is `len` bytes at the end of the
     /// `offset + len` bytes the storage holds.
     SampleStored {
+        /// The id of the subscription this side declared on the key, which matched the Put.
+        subscription: u32,
         sequence: i64,
         timestamp: i64,
         offset: usize,
@@ -2046,7 +2048,17 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         };
         let view = decode_put(message, &rules)?;
         let offset = (view.payload.as_ptr() as usize).saturating_sub(message.as_ptr() as usize);
+        // `decode_put` refused a key this side did not subscribe to, so both lookups below succeed.
+        let key = match view.key {
+            Some(raw) => raw,
+            None => self
+                .aliases
+                .key_of(u64::from(view.scope))
+                .ok_or(SessionError::UndeclaredKey)?,
+        };
+        let subscription = subscription_on(subs, key).ok_or(SessionError::UndeclaredKey)?;
         Ok(Event::SampleStored {
+            subscription,
             sequence: view.attachment.sequence,
             timestamp: view.attachment.timestamp,
             offset,

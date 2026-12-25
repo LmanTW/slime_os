@@ -168,6 +168,8 @@ impl<const P: usize> Sample<P> {
 /// there until a later message is joined over its cell, which is not before the next one completes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StoredSample {
+    /// The id of the subscription that matched the Put.
+    pub subscription: u32,
     pub sequence: i64,
     pub timestamp: i64,
     /// The byte of the heap the payload starts at.
@@ -959,6 +961,7 @@ impl<
                     continue;
                 }
                 Event::SampleStored {
+                    subscription,
                     sequence,
                     timestamp,
                     offset,
@@ -969,6 +972,7 @@ impl<
                     self.cell_next = cell + 1;
                     self.stored += 1;
                     Notice::SampleStored(StoredSample {
+                        subscription,
                         sequence,
                         timestamp,
                         start,
@@ -976,6 +980,7 @@ impl<
                     })
                 }
                 Event::SampleDelivered {
+                    subscription,
                     sequence,
                     timestamp,
                     payload,
@@ -992,6 +997,7 @@ impl<
                     self.cell_next = cell + 1;
                     self.stored += 1;
                     Notice::SampleStored(StoredSample {
+                        subscription,
                         sequence,
                         timestamp,
                         start,

@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2ac52-099b-741d-a7a3-272989096698" "zenoh-stored-su
   "A sample a session joins from fragments names the subscription that matched"
   "A session that reassembles fragments reports a joined Put as `Event::SampleStored`, and a link reports it as `StoredSample`. Neither carries the id of the subscription that matched the key, although the session finds that id to accept the Put. A whole-frame sample carries it, and the Zenoh service core routes a sample to its holders by it. So the core cannot route a joined sample, and the next step of the configurable service, a core that accepts a heap-mode link, cannot start. This item adds the id to both.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0/session.rs";
       "components/lib/src/zenoh_link.rs";

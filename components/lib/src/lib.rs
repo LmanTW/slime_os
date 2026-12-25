@@ -98,6 +98,8 @@ mod zenoh_service_stack;
 #[cfg(test)]
 mod zenoh_stock;
 #[cfg(test)]
+mod zenoh_stored_subscription;
+#[cfg(test)]
 mod zenoh_subscribers;
 #[cfg(test)]
 mod zenoh_tokens;
