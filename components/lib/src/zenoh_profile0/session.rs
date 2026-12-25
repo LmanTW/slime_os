@@ -1802,7 +1802,10 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     parameters,
                     passed_on,
                 } => {
+                    // The arm writes two journal entries, the query state and the bytes of the call it holds, so it claims two
+                    // slots before it changes either.
                     room(used)?;
+                    room(&(*used + 1))?;
                     // A session with the router role takes a ROS service call as a call to forward. It holds no queryable of its own,
                     // so the call is not checked against one. Any other REQUEST is judged as it always was.
                     let routed = self.router && call.is_some();

@@ -308,6 +308,69 @@ fn a_refused_frame_leaves_no_call(run: &Run) {
     );
 }
 
+/// A FRAME that fills the journal before a call, so the call's two journal entries do not both fit, is refused before the
+/// call changes anything. The session has 16 alias slots, so 15 declarations take 15 journal slots. The test prints nothing.
+fn a_full_journal_refuses_the_call(run: &Run) {
+    type Many = SessionOf<16, 2, KEY_BOUND, 4, 1>;
+    let side = &run.caller;
+    let mut session = {
+        // The listener of `listener`, built with 16 alias slots in place of the one the exam uses.
+        let zid_len = usize::from(side.ack[2] >> 4) + 1;
+        let zid = side.ack[3..3 + zid_len].to_vec();
+        let rest = &side.ack[3 + zid_len..];
+        let cookie = rest[4..4 + usize::from(rest[3])].to_vec();
+        let (lease, at) = leb(&side.open_ack, 1);
+        let (initial_sn, _) = leb(&side.open_ack, at);
+        let lease_ms = if side.open_ack[0] & 0x40 != 0 {
+            lease * 1000
+        } else {
+            lease
+        };
+        let config = Config {
+            zid: &zid,
+            lease_ms,
+            initial_sn: u32::try_from(initial_sn).expect("a 32-bit sequence number"),
+            cookie: &cookie,
+        };
+        let mut many = params();
+        many.aliases = 16;
+        Many::with_params(Role::Listener, &config, many)
+            .expect("a listener")
+            .with_router_role()
+            .expect("the router role")
+    };
+    let mut out = [0u8; MAX_BATCH_BYTES];
+    session
+        .on_batch(&side.syn, 1, &mut out)
+        .expect("the INIT_SYN is taken");
+    session
+        .on_batch(&side.open_syn, 1, &mut out)
+        .expect("the OPEN_SYN is taken");
+    assert_eq!(session.state(), State::Open);
+    let call = &run.caller.batches[0];
+    let (_, after_sn) = leb(call, 1);
+    let mut batch = call[..after_sn].to_vec();
+    for id in 1..=15u8 {
+        // DECLARE with the network QoS, then a key alias `id` for the key "k<id>".
+        batch.extend_from_slice(&[0x9E, 0x21, 0x08, 0x20, id, 0x00, 2, b'k', b'a' + id]);
+    }
+    batch.extend_from_slice(&call[after_sn..]);
+    batch.extend_from_slice(&[0x9A, 0x63, 0x21, 0x0D]);
+    assert!(batch.len() <= MAX_BATCH_BYTES, "the frame fits a batch");
+    session
+        .on_batch(&batch, 1, &mut out)
+        .expect_err("a response for a request nobody made");
+    assert_eq!(
+        session.peer_request(),
+        None,
+        "the refused frame left a call"
+    );
+    assert!(
+        session.peer_passed_on().is_none(),
+        "the refused frame left the bytes of a call"
+    );
+}
+
 #[test]
 fn the_router_decoder_exam() {
     let Some(runs) = runs() else {
@@ -317,6 +380,7 @@ fn the_router_decoder_exam() {
     reads_the_runs(&runs);
     let first = &runs[0];
     a_refused_frame_leaves_no_call(first);
+    a_full_journal_refuses_the_call(first);
     for (label, want, batch) in refused_rows() {
         let got = match label.as_str() {
             "plain-session-refuses-the-complete-queryable" => {
