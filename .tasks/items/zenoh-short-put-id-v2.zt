@@ -1,0 +1,79 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.bug "01a2ad6c-58d3-7488-a040-789744a5d8c1" "zenoh-short-put-id-v2" "zenoh-transport"
+  "A client-role link takes a forwarded Put whose timestamp ID is shorter than 16 bytes"
+  "Zenoh drops the trailing zero bytes of an ID, so about one ID in 256 is shorter than 16 bytes. The client decoder reads the ID of a forwarded Put's timestamp and refuses any length but 16 as `malformed-message`. A live run of `zenoh_rmw_live_check` met a Put whose ID length byte was 15 and ended with `Session(Decode(MalformedMessage))`. It failed 1 run in 172, and 1 in 31 and 1 in 27 earlier. The router-link exam pins the refusal, so the exam and the decoder agree on a wrong rule.")
+  with {
+    intent = #planned;
+    supersedes = { "01a20200-959c-702b-b450-13ce7e0dbece"; };
+    owns = {
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_link/router_tests.rs";
+    };
+    nonGoals = {
+      h.nonGoal "The graph decoder, which takes an ID of 16 bytes or fewer, and the fragment decoder, which refuses the timestamp." h.agentDefault;
+      h.nonGoal "The 16-byte GID of the attachment. It is a ROS GID and not a Zenoh ID, and the decoder keeps requiring 16 bytes." h.agentDefault;
+      h.nonGoal "Delivering the Put's time or ID. The decoder reads both and delivers neither." h.agentDefault;
+      h.nonGoal "The live router run. `zenoh_rmw_live_check` is an operator target and its flake is a finding this item fixes at the decoder, not a new gate." h.agentDefault;
+      h.nonGoal "The update of docs/architecture/zenoh-transport.md. The devloop judge gives docs/ the process class, so a documentation PR after the implementation carries it." h.agentDefault;
+    };
+    requirements = {
+      h.req "client-decoder-takes-a-short-id"
+        "The client decoder takes the timestamp of a forwarded Put whose ID is 1 to 16 bytes long. The exam builds the first forwarded batch with its ID cut to 1 byte and to 15 bytes, and the Rust test is fed those bytes. Each `short-id` line carries the batch and the sample the link delivered from it, equal to the sample of the 16-byte batch."
+        { "zenoh_rmw_router_link_check"; };
+      h.req "client-decoder-refuses-a-bad-id-length"
+        "The client decoder refuses an ID length of 0 and of 17 as `malformed-message`."
+        { "zenoh_rmw_router_link_check"; };
+      h.req "other-decoders-unchanged"
+        "The plain decoder with no client role and the fragment decoder still refuse the timestamp as `unsupported-message`. The graph decoder still takes it. The client decoder still refuses the encoding flag as `unsupported-message`."
+        { "zenoh_rmw_router_link_check"; "zenoh_session_check"; "zenoh_stock_check"; };
+      h.req "client-link-subscribes-through-a-router"
+        "A link with the client role writes the client INIT_SYN and takes the router's INIT_ACK. It then writes an OPEN_SYN that echoes the cookie and declares one subscription on the chatter key. It restates the requirement of `zenoh-rmw-router-link` of the same id."
+        { "zenoh_rmw_router_link_check"; };
+      h.req "client-link-delivers-the-forwarded-samples"
+        "Each captured run is written to the link whole, one byte at a time and all at once. Each way leaves 4 samples in the queue, in order, with sequence numbers 3 to 6 and the router's strings. The link counts no push as dropped. It restates the requirement of `zenoh-rmw-router-link` of the same id."
+        { "zenoh_rmw_router_link_check"; };
+      h.req "client-link-closes-on-request"
+        "A local close writes a CLOSE of reason 0. The transcript prints the queue as empty and the subscription as none, and the judge refuses any other value. It restates the requirement of `zenoh-rmw-router-link` of the same id."
+        { "zenoh_rmw_router_link_check"; };
+      h.req "listener-link-refuses-the-role"
+        "A link built as a listener and asked for the client role is `invalid-config`. It restates the requirement of `zenoh-rmw-router-link` of the same id."
+        { "zenoh_rmw_router_link_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 120 corrupted records before it judges the real run: 109 mutated transcripts and 11 corrupted captures. It replaces the 113 of `zenoh-rmw-router-link`."
+        { "zenoh_rmw_router_link_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_router_link_check" {
+        h.count "casesObserved" 57;
+        h.count "negativeControlsRefused" 120;
+      };
+      h.observed "zenoh_session_check";
+      h.observed "zenoh_stock_check";
+    };
+    decisions = {
+      h.decided "supersede-the-whole-router-link-item"
+        "This item supersedes the whole item `zenoh-rmw-router-link` and restates the requirements that still hold. It does not supersede `timestamp-is-taken-only-with-the-role` alone."
+        "the terminal item's acceptance fixes 54 cases and 113 controls. If it stayed bound, a run with 57 cases and 120 controls would fail its promise"
+        h.agentDefault
+        { "client-decoder-takes-a-short-id"; "controls-are-refused"; };
+      h.decided "replace-zenoh-short-put-id"
+        "This item replaces `zenoh-short-put-id`, which a later PR cancels. It carries the same fix and adds what the review of that item found: the four requirements it left out, a `short-id` line that carries the batch the test is fed, and a client-decoder-only encoding claim. The exam holds 57 cases and 120 controls."
+        "the exam grades promises, so the devloop judge refuses a change to it from an item that is already on main, and the merged item is `#planned` with no requirement for the bytes of the short-ID line"
+        h.agentDefault
+        { "client-decoder-takes-a-short-id"; "controls-are-refused"; };
+      h.decided "the-id-is-one-to-sixteen-bytes"
+        "The client decoder takes an ID of 1 to 16 bytes and refuses 0 and 17 or more. `MAX_ZID_BYTES` is the bound."
+        "the graph decoder bounds it by 16 and the session handshake already holds a ZID to 1 to 16 bytes with no trailing zero. The decoder needs no rule on trailing zeros, because a router forwards the ID as the sender stamped it"
+        h.agentDefault
+        { "client-decoder-takes-a-short-id"; "client-decoder-refuses-a-bad-id-length"; };
+      h.decided "two-short-lengths-and-two-bad-lengths"
+        "The exam runs the first sample with an ID of 1 byte and of 15 bytes, and refuses an ID of 0 and of 17 bytes."
+        "15 is the length a live run met, and 1 is the shortest. 0 and 17 are the two lengths next to the bounds"
+        h.agentDefault
+        { "client-decoder-takes-a-short-id"; "client-decoder-refuses-a-bad-id-length"; };
+    };
+  };
+
+item

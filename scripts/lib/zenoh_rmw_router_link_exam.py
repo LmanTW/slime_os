@@ -17,8 +17,9 @@ module builds the whole transcript from the captured bytes and `zenoh_wire`, and
   The Put's own timestamp is checked and not delivered;
 * the CLOSE the link wrote when the owner closed it, and that the queue is then empty and the link holds no
   subscription;
-* the first sample again, from a Put whose ID is 1 byte and 15 bytes, because Zenoh drops the trailing zero bytes of an
-  ID and about one ID in 256 is shorter than 16 bytes;
+* the first forwarded batch again with its Put's timestamp ID cut to 1 byte and to 15 bytes, because Zenoh drops the
+  trailing zero bytes of an ID and about one ID in 256 is shorter than 16 bytes. Each line carries the batch the test
+  fed and the sample the link delivered from it;
 * five refusals, each with the class it is refused as.
 
 Like the other judges, this one is trusted only after it refuses a mutation of an honest transcript.
@@ -32,7 +33,7 @@ import zenoh_rmw_router_data as router
 import zenoh_wire
 from harness import ROOT
 
-ITEM = ROOT / ".tasks" / "items" / "zenoh-short-put-id.zt"
+ITEM = ROOT / ".tasks" / "items" / "zenoh-short-put-id-v2.zt"
 
 MODES = ("whole", "bytewise", "coalesced")
 LEASE_MS = 10_000
@@ -98,6 +99,15 @@ def read_wide_leb128(data: bytes, at: int) -> tuple[int, int]:
             _need(count == 0 or byte != 0, "a LEB128 that is not canonical")
             return value, at
     raise RouterLinkExamError("a LEB128 over 64 bits")
+
+
+def short_id_batch(batch: bytes, length: int) -> bytes:
+    """The forwarded batch with the Put's timestamp ID cut to `length` bytes and its length byte rewritten, as a router
+    forwards an ID whose trailing zero bytes the sender dropped. The Rust test is fed these bytes."""
+    at = batch.index(router.KEY.encode()) + len(router.KEY) + 1
+    _, at = read_wide_leb128(batch, at)
+    _need(batch[at] == MAX_ID_BYTES, "a forwarded batch whose timestamp ID is not 16 bytes, so it cannot be cut")
+    return batch[:at] + bytes([length]) + batch[at + 1 : at + 1 + length] + batch[at + 1 + MAX_ID_BYTES :]
 
 
 def parse_forwarded(batch: bytes) -> dict:
@@ -189,9 +199,11 @@ def good_lines() -> list[str]:
             lines.append(f"routerlink pushes {name} {mode} dropped=0")
             lines.append(f"routerlink closed {name} {mode} reason=0 wrote={hexed(framed(zenoh_wire.close(0, True)))} queue=0 subscription=none")
             lines.append(f"routerlink ok {name}-{mode}")
-    first = samples(router.RUNS[0][4])[0]
+    forwarded = bytes.fromhex(router.RUNS[0][4][0])
     for length in SHORT_IDS:
-        lines.append(f"routerlink short-id {length} {first['sequence']} {first['timestamp']} {first['text'].replace(' ', '_')}")
+        cut = short_id_batch(forwarded, length)
+        sample = parse_forwarded(cut)
+        lines.append(f"routerlink short-id {length} {cut.hex()} {sample['sequence']} {sample['timestamp']} {sample['text'].replace(' ', '_')}")
     for refused, cls in REFUSALS:
         lines.append(f"routerlink refused {refused} {cls}")
     return lines
@@ -296,6 +308,12 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         index = next(i for i in kinds["refused"] if good[i].split(" ")[3] == cls)
         other = next(c for c in classes if c != cls)
         out.append((f"the {good[index].split(' ')[2]} refusal reported as {other}", [*good[:index], good[index].replace(f" {cls}", f" {other}", 1), *good[index + 1 :]]))
+    short = kinds["short-id"][0]
+    fields = good[short].split(" ")
+    unchanged = router.RUNS[0][4][0]
+    out.append(("a short-id line fed the unchanged 16-byte batch", [*good[:short], " ".join([*fields[:3], unchanged, *fields[4:]]), *good[short + 1 :]]))
+    out.append(("a short-id line with one byte of its batch changed", [*good[:short], " ".join([*fields[:3], fields[3][:-2] + ("00" if fields[3][-2:] != "00" else "01"), *fields[4:]]), *good[short + 1 :]]))
+    out.append(("a short-id line with another length than its batch", [*good[:short], " ".join([*fields[:2], "14", *fields[3:]]), *good[short + 1 :]]))
     out.append(("a sample delivered after the close", [*good, "routerlink sample router-data-1 whole 1 7 1 Hello_World:_7"]))
     out.append(("a sample queue left full after the close", [good[i].replace("queue=0", "queue=4", 1) if i == kinds["closed"][0] else good[i] for i in range(len(good))]))
     out.append(("a subscription kept after the close", [good[i].replace("subscription=none", "subscription=1", 1) if i == kinds["closed"][0] else good[i] for i in range(len(good))]))
@@ -331,7 +349,7 @@ def all_controls() -> int:
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
 PINNED_CASES = 57
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 117
+PINNED_CONTROLS = 120
 
 
 def item_pins() -> tuple[int, int]:
