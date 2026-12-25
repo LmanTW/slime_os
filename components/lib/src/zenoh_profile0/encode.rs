@@ -972,6 +972,15 @@ impl<'a> FrameEncoder<'a> {
         self.message(|writer| declare_queryable_alias(writer, id, alias))
     }
 
+    /// One network message the owner built, written as it is. The router core builds the REQUEST it forwards and the reply it
+    /// returns, and the session numbers the FRAME they travel in.
+    pub fn routed_message(&mut self, message: &[u8]) -> Result<(), EncodeError> {
+        if message.is_empty() {
+            return Err(EncodeError::EmptyFrame);
+        }
+        self.message(|writer| writer.put(message))
+    }
+
     /// The withdrawal of the queryable `id`.
     pub fn undeclare_queryable(&mut self, id: u32) -> Result<(), EncodeError> {
         self.message(|writer| undeclare_queryable(writer, id))

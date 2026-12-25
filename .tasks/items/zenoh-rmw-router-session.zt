@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2ac59-f9cd-7137-acaa-6ab88bfbe1ad" "zenoh-rmw-route
   "A router-role session writes a forwarded call and takes a server's answer"
   "The router core builds the REQUEST it forwards to a server and the reply it returns to a caller as message bytes, and a router-role session reads a call and a complete queryable. Neither session can yet write the core's output as a FRAME at its own sequence number, and a router-role session refuses the answer of a server, because the session made no request. This item lets a router-role session write a message the owner built and take the RESPONSE and RESPONSE_FINAL of a server it forwarded a call to.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";
