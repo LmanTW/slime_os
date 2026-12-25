@@ -34,6 +34,10 @@ mod router_tests;
 mod router_role_tests;
 
 #[cfg(test)]
+#[path = "zenoh_link/router_forward_tests.rs"]
+mod router_forward_tests;
+
+#[cfg(test)]
 #[path = "zenoh_link/put_tests.rs"]
 mod put_tests;
 
@@ -767,6 +771,29 @@ impl<
         let outcome = self.session.send_service_call(call, &mut body)?;
         let batch = outcome.batch(&body);
         self.queue(batch)
+    }
+
+    /// Queues one FRAME that holds a message the router core built: the REQUEST it forwards to a server, or the reply it
+    /// returns to a caller. The FRAME takes the session's next sequence number. Only a link with the router role forwards.
+    /// The owner reads the call it holds, the queryable's route and the forwarded id from the session after a pump, and the
+    /// link raises no notice for them.
+    pub fn send_routed(&mut self, handle: LinkHandle, message: &[u8]) -> Result<(), Error> {
+        self.check(handle)?;
+        if self.full() {
+            return Err(Error::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self.session.send_routed(message, &mut body)?;
+        let batch = outcome.batch(&body);
+        self.queue(batch)
+    }
+
+    /// Forgets the call the session held for forwarding, once the owner has written its reply. Only a link with the router
+    /// role holds one.
+    pub fn release_routed_call(&mut self, handle: LinkHandle) -> Result<(), Error> {
+        self.check(handle)?;
+        self.session.release_routed_call()?;
+        Ok(())
     }
 
     /// Queues the answer to the ROS service request the session holds: a RESPONSE whose put carries the attachment that

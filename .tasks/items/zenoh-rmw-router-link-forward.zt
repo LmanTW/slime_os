@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2ad67-2813-7408-bc28-03d5bf6cc516" "zenoh-rmw-route
   "A router-role link queues a forwarded call and its reply"
   "A router-role session writes the FRAME of a forwarded call and its reply and takes the answer of a server, but the link that carries a session over a byte stream has no way to ask it to. This item adds two methods to the link: `send_routed` queues one forwarded message behind the 2-byte stream prefix, and `release_routed_call` frees the call the session holds. The link raises no notice for either, and the owner reads the held call and the forwarded id from the session after a pump.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_link.rs";
       "components/lib/src/zenoh_link/router_forward_tests.rs";
