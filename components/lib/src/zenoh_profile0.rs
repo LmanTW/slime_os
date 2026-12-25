@@ -1592,10 +1592,12 @@ fn push<'a>(
     }
     if stamped {
         reader.leb64()?;
-        if usize::from(reader.u8()?) != GID_BYTES {
+        // A Zenoh ID drops its trailing zero bytes, so a router forwards one of 1 to 16 bytes.
+        let id = usize::from(reader.u8()?);
+        if id == 0 || id > p::MAX_ZID_BYTES {
             return Err(Refusal::MalformedMessage);
         }
-        reader.take(GID_BYTES)?;
+        reader.take(id)?;
     }
     if body & FLAG_Z == 0 {
         return Err(Refusal::MalformedMessage);

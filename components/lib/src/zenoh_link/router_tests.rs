@@ -335,6 +335,49 @@ fn run_session(run: &Run, mode_name: &str, mode: Mode) {
     line(&std::format!("ok {}-{mode_name}", run.name));
 }
 
+/// The forwarded FRAME with its Put's timestamp ID cut to `length` bytes and its length byte rewritten, as a router
+/// forwards an ID whose trailing zero bytes the sender dropped.
+fn with_short_id(frame: &[u8], length: usize) -> Vec<u8> {
+    let (_, at) = put_offsets(frame);
+    assert_eq!(frame[at], 16, "the capture carries a 16-byte ID");
+    let mut out = frame[..at].to_vec();
+    out.push(length as u8);
+    out.extend_from_slice(&frame[at + 1..at + 1 + length]);
+    out.extend_from_slice(&frame[at + 1 + 16..]);
+    out
+}
+
+/// A client-role link opened against a run, fed one forwarded FRAME, and the sample it delivered.
+fn deliver_one(run: &Run, frame: &[u8]) -> (i64, i64, String) {
+    let (mut rig, role) = Rig::new(Role::Connector, &[]);
+    role.expect("a connector takes the client role");
+    let handle = rig.link.handle();
+    rig.link.open(handle, 0).expect("the INIT_SYN is queued");
+    rig.settle();
+    rig.feed(&framed(&run.ack));
+    rig.settle();
+    rig.feed(&framed(&run.open_ack));
+    rig.settle();
+    rig.link
+        .declare_subscriber(handle, SUBSCRIPTION, KEY)
+        .expect("the subscription is queued");
+    rig.settle();
+    rig.feed(&framed(frame));
+    rig.settle();
+    let mut delivered = None;
+    while let Some(notice) = rig.link.next_notice() {
+        if let Notice::SampleDelivered(sample) = notice {
+            assert!(delivered.is_none(), "one FRAME yields one sample");
+            delivered = Some((
+                sample.sequence,
+                sample.timestamp,
+                text(sample.payload()).replace(' ', "_"),
+            ));
+        }
+    }
+    delivered.expect("the link delivers the sample of a short ID")
+}
+
 /// Where a forwarded FRAME's Put header lies, and where its timestamp's ID length lies.
 fn put_offsets(frame: &[u8]) -> (usize, usize) {
     let key = KEY.as_bytes();
@@ -375,6 +418,16 @@ fn the_router_link_exam() {
     let bounds: Bounds = params().bounds;
     let frame = &runs[0].forwarded[0];
 
+    // The link takes a timestamp ID of 1 to 16 bytes and delivers the same sample.
+    for length in [1usize, 15] {
+        let cut = with_short_id(&runs[0].forwarded[0], length);
+        let (sequence, timestamp, text) = deliver_one(&runs[0], &cut);
+        line(&std::format!(
+            "short-id {length} {} {sequence} {timestamp} {text}",
+            hex(&cut)
+        ));
+    }
+
     // The plain decoder, with no client role, refuses the timestamp of a Put.
     let refusal =
         decode_batch_with(frame, &bounds).expect_err("a plain decoder takes no timestamp");
@@ -383,13 +436,22 @@ fn the_router_link_exam() {
         refusal.name()
     ));
 
-    // The client decoder takes the timestamp only with a 16-byte ID.
+    // The client decoder takes a timestamp ID of 1 to 16 bytes, and refuses a length of 0 and of 17.
     let (put, id_length) = put_offsets(frame);
-    let mut short = frame.clone();
-    short[id_length] = 15;
-    let refusal = decode_batch_client(&short, &bounds, false).expect_err("a short ID is malformed");
+    let mut empty = frame.clone();
+    empty[id_length] = 0;
+    let refusal =
+        decode_batch_client(&empty, &bounds, false).expect_err("an empty ID is malformed");
     line(&std::format!(
-        "refused client-decoder-takes-a-short-id {}",
+        "refused client-decoder-takes-an-empty-id {}",
+        refusal.name()
+    ));
+    let mut long = frame.clone();
+    long[id_length] = 17;
+    let refusal =
+        decode_batch_client(&long, &bounds, false).expect_err("a 17-byte ID is malformed");
+    line(&std::format!(
+        "refused client-decoder-takes-a-17-byte-id {}",
         refusal.name()
     ));
 
