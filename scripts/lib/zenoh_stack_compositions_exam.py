@@ -95,7 +95,7 @@ def _mutations(good: list[str]) -> list[tuple[str, list[str]]]:
         ("the stack line before the last detach", [*body[:last_detach], line, *body[last_detach:]]),
         ("the stack line first", [line, *body]),
         ("used equal to the span", [*good[:at], boot.honest_line(used=boot.PAINT_DEPTH), *good[at + 1 :]]),
-        ("used one byte above the declared stack", [*good[:at], boot.honest_line(used=32769), *good[at + 1 :]]),
+        ("used one byte above the declared stack", [*good[:at], boot.honest_line(used=boot.DECLARED + 1), *good[at + 1 :]]),
         ("used equal to the unpainted part", [*good[:at], boot.honest_line(used=14177), *good[at + 1 :]]),
         ("a declared stack of 65536", [*good[:at], boot.honest_line(declared=65536), *good[at + 1 :]]),
         ("a span of 40448", [*good[:at], boot.honest_line(span=40448), *good[at + 1 :]]),

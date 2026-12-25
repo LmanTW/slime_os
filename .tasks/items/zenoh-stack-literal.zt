@@ -1,0 +1,38 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2ab91-6e8b-70d8-9f65-981c70406c02" "zenoh-stack-literal" "zenoh-service-core"
+  "The compositions exam refuses a used stack one above the declared stack, whatever it is"
+  "`zenoh_stack_compositions_exam.py` builds its control 'used one byte above the declared stack' with the literal `used=32769`. That is one above the stack the service declared when the control was written, and it stops being one above once the declared stack rises. At 49152 the judge accepts the line, so the control fails. `zenoh-stack-declared` made the exams read the declared stack from `main.rs` and missed this literal. This item writes the value as `boot.DECLARED + 1`, so the control is one above the declared stack at any value. No count changes.")
+  with {
+    depends = { "01a2a87a-1e90-77e6-bc10-5f010054c379"; };
+    owns = {
+      "scripts/lib/zenoh_stack_compositions_exam.py";
+    };
+    nonGoals = {
+      h.nonGoal "An activation before the raise. At 32768 `boot.DECLARED + 1` is 32769, the literal it replaces, so the exam cannot tell the two lines apart and an activation would sign a done witness for a clause the run did not observe. The item depends on `zenoh-stack-declared`, and a pull request that changes only `intent` follows the implementation of that item, which declares 49152. At that value the old literal fails the target." h.agentDefault;
+      h.nonGoal "A new value of the stack or a change to any other exam. The service still declares 32768 and the raise is the implementation of `zenoh-stack-declared`." h.agentDefault;
+      h.nonGoal "A change to a count. The compositions exam still refuses 22 corrupted records and observes 2 cases." h.agentDefault;
+      h.nonGoal "A search for other literals of the old stack in other graders. The sweep of `scripts/` found `zenoh_links_exam.py`, whose 32768 is an alias scope and a key length of the wire, and the two limits fixtures, whose 32768 stands for a valid record." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-control-is-one-above-the-declared-stack"
+        "The control 'used one byte above the declared stack' of the compositions exam writes a stack line whose `used` is the `STACK_BYTES` of `main.rs` plus one, and the judge refuses it. The exam refuses 22 corrupted records for a declared stack from 19840 to 61438 bytes. Below 19840 the honest run is refused, at 61439 two controls write the same line, and from 61440 the judge accepts `used` equal to the span. Each of those fails closed, and the service declares 49152 bytes."
+        { "zenoh_stack_compositions_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_stack_compositions_check" {
+        h.count "casesObserved" 2;
+        h.count "negativeControlsRefused" 22;
+      };
+    };
+    decisions = {
+      h.decided "a-planning-pull-request-before-the-raise"
+        "The literal is corrected in a planning pull request of its own, before the implementation pull request raises the stack."
+        "the compositions exam is a grader of a promise, so V3 keeps it out of the implementation pull request, and the implementation fails the control until the literal is corrected"
+        (h.fromHuman "Small planning PR first, then the implementation" "Claude Code board question \"A missed literal in a grader blocks the stack PR. How to fix it?\", answered 2026-12-25, choosing it over putting the fix in the implementation pull request and over dropping the control")
+        { "the-control-is-one-above-the-declared-stack"; };
+    };
+  };
+
+item
