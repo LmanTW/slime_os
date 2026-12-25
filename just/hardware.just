@@ -282,6 +282,18 @@ zenoh_rmw_client_put_check:
 zenoh_rmw_graph_put_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-graph-put
 
+# Judges the INTEREST a Profile 0 graph link with the client role writes. A router tells a client which liveliness tokens exist
+# only if the client asks, and a stock client asks for @ros2_lv/<domain>/** first. The graph link wrote no INTEREST, and a graph
+# session takes only a DeclareFinal after an interest id, so a link that wrote one would close on the router's answer. The Rust
+# tests drive the link through the capture in scripts/lib/zenoh_rmw_graph_interest_data.py, which rmw_zenohd wrote to a client of
+# the same shape while a stock talker held its tokens: the link writes the INTEREST, and the session holds the tokens and key
+# aliases the router answers with. A graph session with no client role still refuses them. The expectation is
+# scripts/lib/zenoh_rmw_graph_interest_exam.py. Nothing here needs a registry or a ROS install. The recipe fails until the link
+# asks for the tokens.
+[group('hardware')]
+zenoh_rmw_graph_interest_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-graph-interest
+
 # Judges the liveliness tokens a Profile 0 graph link with the client role writes. A graph link that opened with a router could
 # subscribe and receive, and it wrote no token, so ros2 did not list its node. A graph link with the role declares the node
 # token and the publisher token of slime_node, withdraws the publisher token and closes, and a graph link with no role still

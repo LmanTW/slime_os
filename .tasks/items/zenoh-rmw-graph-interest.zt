@@ -1,0 +1,84 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2ab93-fbe0-7222-972d-16d796c59670" "zenoh-rmw-graph-interest" "zenoh-transport"
+  "A client-role graph link asks a router for the liveliness tokens"
+  "A router tells a client which liveliness tokens exist only when the client asks with an INTEREST. A stock client asks for `@ros2_lv/<domain>/**` before anything else. The graph link with the client role writes none, so it never learns of a node that declared its tokens before it connected. A graph session also refuses what a router answers. After an interest id it takes a DeclareFinal and no token. A graph link ends on any session refusal, so a link that wrote the INTEREST would close on the first answer. A host client announcing 512 bytes wrote the INTEREST at a live `rmw_zenohd` while a stock `talker` held its tokens. The router wrote seven FRAMEs of 17 to 478 bytes, with 11 key aliases, 11 tokens and one DeclareFinal. This item has the link write the INTEREST and the session hold what the router answers.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_profile0/graph.rs";
+      "components/lib/src/zenoh_rmw_link.rs";
+      "components/lib/src/zenoh_rmw_link/**";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "The INTEREST of the mode current, which the router answered with the full key under the id 0 in a run that wrote both INTERESTs. A stock client writes both, and this link writes the current-and-future one, whose answer carries every token once under a distinct id." h.agentDefault;
+      h.nonGoal "An INTEREST for subscribers, which a stock client writes for each topic, and a token declared after the answer. The session holds the tokens of the answer. It does not track a node that appears or leaves later." h.agentDefault;
+      h.nonGoal "A node list. The session counts the tokens and the key aliases it holds. A later item reads a node out of a token's key." h.agentDefault;
+      h.nonGoal "A frame with the extension flag, which a router writes only to a client that offered the QoS extension in its handshake. The graph link offers none, and the graph session refuses that frame as it does today." h.agentDefault;
+      h.nonGoal "A router that answers a client announcing another batch than 512, and a router with a configuration other than its default." h.agentDefault;
+      h.nonGoal "The plain session, the plain link and the listener. They keep every refusal they have." h.agentDefault;
+      h.nonGoal "A live ROS run, a component, a composition, a system spec or a QEMU gate. This item judges the link on the host over the captured bytes." h.agentDefault;
+    };
+    requirements = {
+      h.req "graph-interest-is-written"
+        "A graph link with the client role queues, after the OPEN_SYN, one FRAME at the next sequence number with one INTEREST. Its id is 4 and its mode is current and future. Its options byte is `0x79`. Its key is `@ros2_lv/0/**` in the global scope, behind the network QoS extension. The bytes equal the FRAME the host client wrote, in both feeding modes."
+        { "zenoh_rmw_graph_interest_check"; };
+      h.req "graph-interest-takes-the-answer"
+        "The graph session takes the seven FRAMEs the router answered with, fed whole and one byte at a time. It holds 11 key aliases and 11 tokens, takes the one DeclareFinal, and leaves no INTEREST outstanding. A token that carries the interest id and names its key by one of the aliases is held under that key."
+        { "zenoh_rmw_graph_interest_check"; };
+      h.req "graph-interest-refuses-what-must-stay-refused"
+        "A graph link with no client role refuses the INTEREST as `invalid-config`. A client-role graph link refuses it before the session is open as `not-open`, and while the send slot holds a batch as `send-busy`. A graph session with no client role still refuses a token that carries an interest id as `unsupported-message`. Each refusal that is a call wrote no byte of its own to the stream."
+        { "zenoh_rmw_graph_interest_check"; };
+      h.req "defaults-unchanged"
+        "A graph session and a graph link built as before decode and encode exactly as before. The graph client, Put and token exams are reproduced unchanged. So are the plain client role, token, Put and service link exams, and the stock-peer exam."
+        { "zenoh_rmw_graph_client_check"; "zenoh_rmw_graph_put_check"; "zenoh_rmw_graph_token_check"; "zenoh_rmw_client_check"; "zenoh_rmw_token_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_service_link_check"; "zenoh_stock_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 65 corrupted records before it judges the real run: 51 mutated transcripts and 14 corrupted captures. No two of them are the same record."
+        { "zenoh_rmw_graph_interest_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_graph_interest_check" {
+        h.count "casesObserved" 14;
+        h.count "negativeControlsRefused" 65;
+      };
+      h.observed "zenoh_rmw_graph_client_check";
+      h.observed "zenoh_rmw_graph_put_check";
+      h.observed "zenoh_rmw_graph_token_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_token_check";
+      h.observed "zenoh_rmw_client_put_check";
+      h.observed "zenoh_rmw_service_link_check";
+      h.observed "zenoh_stock_check";
+    };
+    decisions = {
+      h.decided "decoder-and-interest-together"
+        "One item has the graph link write the INTEREST and the graph session take the router's answer."
+        "a link that wrote the INTEREST alone would close on the first answer. The human chose to plan the decoder and the INTEREST together when asked"
+        (h.fromHuman "Plan decoder and INTEREST together" "Claude Code board question \"Graph INTEREST: plan the decoder change with it, or stop here?\", answered 2026-12-24, choosing one item over the decoder first and over stopping")
+        { "graph-interest-takes-the-answer"; };
+      h.decided "behind-the-client-role"
+        "Only a graph session with the client role takes a token that carries an interest id. Only a graph link with the client role writes the INTEREST."
+        "a graph session with no client role refuses it today. The graph exams pin that refusal. Admitting the form for every session would retire what they hold"
+        h.agentDefault
+        { "graph-interest-refuses-what-must-stay-refused"; };
+      h.decided "one-interest-the-current-and-future-one"
+        "The link writes the INTEREST of the mode current and future with the id 4, and no INTEREST of the mode current."
+        "two live runs showed the answer to the current-and-future INTEREST carries each token once under a distinct id. The answer to the current one carries the same tokens in full under the id 0. The session's table keys by id and would hold one"
+        h.agentDefault
+        { "graph-interest-is-written"; };
+      h.decided "the-capture-is-a-host-client"
+        "The router's bytes come from a host script on `zenoh_wire` that announced 512 bytes, not from a stock client."
+        "a stock client announces 65480 bytes and offers the QoS extension. A router writes it batches over 511 bytes and frames with the extension flag. A graph session refuses both on its bound and on its decoder. A Slime graph client announces 512"
+        h.agentDefault
+        { "graph-interest-takes-the-answer"; };
+      h.decided "grader-first"
+        "The capture, the host exam, the checker slice, the recipe and this item land in a planning pull request. The implementation pull request changes only the paths in owns"
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "graph-interest-is-written"; };
+    };
+  };
+
+item
