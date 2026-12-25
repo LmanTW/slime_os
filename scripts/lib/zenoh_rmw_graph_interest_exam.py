@@ -28,7 +28,9 @@ from __future__ import annotations
 import re
 
 import zenoh_rmw_graph_interest_data as data
+import zenoh_rmw_entity_exam as entity
 import zenoh_rmw_router_link_exam as link
+import zenoh_rmw_token_exam as token
 import zenoh_wire
 from harness import ROOT
 
@@ -46,7 +48,7 @@ D_KEYEXPR = 0x00
 D_TOKEN = 0x06
 D_FINAL = 0x1A
 
-# (label, class). The first two are refused by a call and have no batch. The third is fed the answer's first batch to a decoder
+# (label, class). The first two are refused by a call and have no batch. The third is fed the answer's last batch to a decoder
 # with no client role. The fourth is refused by a link that has no free send slot.
 REFUSALS = (
     ("interest-with-no-client-role", "invalid-config"),
@@ -57,8 +59,11 @@ REFUSALS = (
 UNTOUCHED = (
     "interest-with-no-client-role",
     "interest-before-the-session-is-open",
-    "interest-while-the-send-slot-is-busy",
 )
+BUSY = "interest-while-the-send-slot-is-busy"
+# The busy refusal leaves a node token waiting in the send slot, declared before the link wrote an INTEREST, so it takes the first
+# sequence number. Once the stream is free it takes that batch and no byte more.
+BUSY_TOKEN_ID = token.NODE_ID
 
 
 class GraphInterestExamError(Exception):
@@ -191,6 +196,12 @@ def written(step: str, ack_hex: str) -> bytes:
 STEPS = ("init-syn", "open-syn", "interest")
 
 
+def filler_bytes() -> bytes:
+    """The batch the busy refusal left waiting in the send slot: the node token under the id the test gave it, behind its stream
+    length."""
+    return framed(zenoh_wire.frame(INITIAL_SN, token.declare_bytes(BUSY_TOKEN_ID, entity.keys()[entity.NODE_ID])))
+
+
 def sent_bytes(ack_hex: str) -> bytes:
     return b"".join(framed(written(step, ack_hex)) for step in STEPS)
 
@@ -209,6 +220,17 @@ def refused_batches() -> tuple[tuple[str, str, bytes], ...]:
     return (("no-role-graph-session-refuses-an-interest-token", "unsupported-message", bytes.fromhex(data.ANSWER[-1])),)
 
 
+def decoded_line() -> str:
+    """What a decoder with no client role does with each answer batch, in order. The exam reads the answer from the capture and
+    never from the product: a batch that holds a token carrying an interest id is refused as `unsupported-message`, and a batch
+    of key expressions alone is taken. A decoder that refuses every batch, or takes every one, prints another line."""
+    results = []
+    for raw in data.ANSWER:
+        _sn, messages = parse_answer(bytes.fromhex(raw))
+        results.append("unsupported-message" if any(m["kind"] == "token" for m in messages) else "accepted")
+    return f"{KIND} decoded no-role-graph-session {' '.join(f'{index}={result}' for index, result in enumerate(results))}"
+
+
 def good_lines() -> list[str]:
     check_capture()
     lines = [f"{KIND} fed {NAME} {data.INIT_ACK} {data.OPEN_ACK} {data.INTEREST_FRAME} {' '.join(data.ANSWER)}"]
@@ -219,9 +241,15 @@ def good_lines() -> list[str]:
         lines.append(f"{KIND} ok {NAME}-{mode}")
     batches = {label: batch for label, _cls, batch in refused_batches()}
     for refused, cls in REFUSALS:
-        lines.append(f"{KIND} refused {refused} {cls} {hexed(batches.get(refused, b''))}")
+        # A refusal fed bytes prints them, so the judge compares the input and not only the label. A refusal made by a call has no
+        # batch, and its line ends at the class.
+        lines.append(f"{KIND} refused {refused} {cls}" + (f" {hexed(batches[refused])}" if refused in batches else ""))
         if refused in UNTOUCHED:
             lines.append(f"{KIND} untouched {refused} wrote=none")
+        if refused == BUSY:
+            lines.append(f"{KIND} untouched {refused} wrote={hexed(filler_bytes())}")
+        if refused == "no-role-graph-session-refuses-an-interest-token":
+            lines.append(decoded_line())
     return lines
 
 
@@ -300,7 +328,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     def replaced(index: int, text: str) -> list[str]:
         return [text if i == index else line for i, line in enumerate(good)]
 
-    kinds = {kind: [i for i, line in enumerate(good) if line.startswith(f"{KIND} {kind} ")] for kind in ("fed", "sent", "answered", "held", "ok", "refused", "untouched")}
+    kinds = {kind: [i for i, line in enumerate(good) if line.startswith(f"{KIND} {kind} ")] for kind in ("fed", "sent", "answered", "held", "ok", "refused", "untouched", "decoded")}
     out: list[tuple[str, list[str]]] = [
         ("an empty transcript", []),
         ("a line that is not a graph interest exam line", [*good, "graphtoken ok interest-1-whole"]),
@@ -360,9 +388,24 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a held line in bytewise mode that lost a key", replaced(kinds["held"][1], good[kinds["held"][1]].replace("," + keys[5], "", 1))),
         ("a bytewise answer that differs from the whole one", replaced(kinds["answered"][1], good[kinds["answered"][1]].replace(f"tokens={data.TOKENS}", f"tokens={data.TOKENS - 1}", 1))),
     ]
-    for index in kinds["untouched"]:
+    for index in (i for i in kinds["untouched"] if good[i].endswith("wrote=none")):
         out.append((f"the {good[index].split(' ')[2]} refusal that wrote bytes", replaced(index, good[index].replace("wrote=none", "wrote=d4", 1))))
     no_role = next(i for i in kinds["refused"] if " no-role-graph-session-refuses-an-interest-token " in good[i])
+    busy = next(i for i in kinds["untouched"] if f" {BUSY} " in good[i])
+    decoded = kinds["decoded"][0]
+    out += [
+        ("a busy INTEREST that left a byte behind the held batch", replaced(busy, good[busy] + "d4")),
+        ("a busy INTEREST that took the held batch away", replaced(busy, good[busy].rsplit("=", 1)[0] + "=none")),
+        ("a busy INTEREST whose held batch was another token", replaced(busy, good[busy][:-1] + ("0" if good[busy][-1] != "0" else "1"))),
+        ("a busy INTEREST whose held batch skipped a sequence number", replaced(busy, good[busy].replace(filler_bytes().hex(), framed(zenoh_wire.frame(INITIAL_SN + 1, token.declare_bytes(BUSY_TOKEN_ID, entity.keys()[entity.NODE_ID]))).hex(), 1))),
+        ("a no-role decoder that refused every answer batch", replaced(decoded, good[decoded].replace("=accepted", "=unsupported-message"))),
+        ("a no-role decoder that took every answer batch", replaced(decoded, good[decoded].replace("=unsupported-message", "=accepted"))),
+        ("a no-role decoder that refused the first batch of key expressions", replaced(decoded, good[decoded].replace("0=accepted", "0=unsupported-message", 1))),
+        ("a no-role decoder that took the last batch", replaced(decoded, good[decoded].replace(f"{len(data.ANSWER) - 1}=unsupported-message", f"{len(data.ANSWER) - 1}=accepted", 1))),
+        ("a no-role decoder that took the batch with the first token", replaced(decoded, good[decoded].replace("5=unsupported-message", "5=accepted", 1))),
+        ("a decoded line that lost a batch", replaced(decoded, good[decoded].rsplit(" ", 1)[0])),
+        ("a decoded line that names another class", replaced(decoded, good[decoded].replace("=unsupported-message", "=malformed-message", 1))),
+    ]
     out.append(("the decoder refusal with its bytes dropped", replaced(no_role, good[no_role].rsplit(" ", 1)[0] + " -")))
     out.append(("the decoder refusal fed a batch of key expressions only", replaced(no_role, good[no_role].rsplit(" ", 1)[0] + " " + data.ANSWER[1])))
     out.append(("the decoder refusal fed the first batch", replaced(no_role, good[no_role].rsplit(" ", 1)[0] + " " + data.ANSWER[0])))
@@ -396,9 +439,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 16
+PINNED_CASES = 17
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 75
+PINNED_CONTROLS = 86
 
 
 def item_pins() -> tuple[int, int]:

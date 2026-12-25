@@ -31,19 +31,19 @@ item :: s.Item = (h.task "01a2ab93-fbe0-7222-972d-16d796c59670" "zenoh-rmw-graph
         "The graph session takes the seven FRAMEs the router answered with, fed whole and one byte at a time. It holds 11 key aliases and 11 tokens, takes the one DeclareFinal, and leaves no INTEREST outstanding. Each token that carries the interest id and names its key by an alias is held under that alias and its own suffix joined. The exam prints the 11 keys the link's graph holds, sorted, and they equal the keys the capture names."
         { "zenoh_rmw_graph_interest_check"; };
       h.req "graph-interest-refuses-what-must-stay-refused"
-        "A graph link with no client role refuses the INTEREST as `invalid-config`. A client-role graph link refuses it before the session is open as `not-open`, and while the send slot holds a batch as `send-busy`. A graph session with no client role still refuses the last answer batch, which holds a token that carries an interest id, as `unsupported-message`. It takes the batches of key expressions alone, as it does today. Each refusal that is a call wrote no byte of its own to the stream."
+        "A graph link with no client role refuses the INTEREST as `invalid-config`. A client-role graph link refuses it before the session is open as `not-open`, and while the send slot holds a batch as `send-busy`. A graph session with no client role still refuses the last answer batch, which holds a token that carries an interest id, as `unsupported-message`. The exam prints what that decoder did with each of the seven answer batches. It takes the five batches of key expressions alone, as it does today, and refuses the two that hold a token. Each refusal that is a call wrote no byte of its own to the stream. The busy refusal leaves the batch already waiting in the send slot, and the stream takes that batch and no byte more."
         { "zenoh_rmw_graph_interest_check"; };
       h.req "defaults-unchanged"
         "A graph session and a graph link built as before decode and encode exactly as before. The graph client, Put and token exams are reproduced unchanged. So are the plain client role, token, Put and service link exams, and the stock-peer exam."
         { "zenoh_rmw_graph_client_check"; "zenoh_rmw_graph_put_check"; "zenoh_rmw_graph_token_check"; "zenoh_rmw_client_check"; "zenoh_rmw_token_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_service_link_check"; "zenoh_stock_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 75 corrupted records before it judges the real run: 61 mutated transcripts and 14 corrupted captures. No two of them are the same record."
+        "The judge refuses 86 corrupted records before it judges the real run: 72 mutated transcripts and 14 corrupted captures. No two of them are the same record."
         { "zenoh_rmw_graph_interest_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_graph_interest_check" {
-        h.count "casesObserved" 16;
-        h.count "negativeControlsRefused" 75;
+        h.count "casesObserved" 17;
+        h.count "negativeControlsRefused" 86;
       };
       h.observed "zenoh_rmw_graph_client_check";
       h.observed "zenoh_rmw_graph_put_check";
