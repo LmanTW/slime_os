@@ -98,6 +98,16 @@ def reads(mode: str, fed: bytes) -> int:
     return 1
 
 
+def declared_reads(mode: str, batches: list[bytes]) -> int:
+    """How many pumps read a byte while the server's declaration batches reach the link in `mode`. A whole feed writes one batch at a
+    time, a coalesced feed writes them all at once, and a bytewise feed writes one byte at a time."""
+    if mode == "bytewise":
+        return sum(len(batch) for batch in batches)
+    if mode == "coalesced":
+        return 1
+    return len(batches)
+
+
 def forwarding_runs() -> tuple[tuple, ...]:
     """The two runs in which the router forwarded a call. The third has no complete queryable and forwards nothing."""
     return tuple(run for run in data.RUNS if run[0] != "unmatched")
@@ -133,7 +143,8 @@ def good_lines() -> list[str]:
         name = run[0]
         lines.append(f"{KIND} fed {name} server={run[1][1]} caller={run[2][1]}")
         for mode in MODES:
-            lines.append(f"{KIND} declared {name} {mode} count={session.declared(run)} state=open")
+            declarations = [framed(bytes.fromhex(h)) for h in run[1][4][: session.declared(run)]]
+            lines.append(f"{KIND} declared {name} {mode} count={session.declared(run)} reads={declared_reads(mode, declarations)} state=open")
             for number in range(len(run[2][4])):
                 call = bytes.fromhex(run[2][4][number])
                 lines.append(f"{KIND} called {name} {mode} {number} held={forward.request_id(forward.frame_parts(call)[1])} reads={reads(mode, framed(call))} fed={hexed(framed(call))}")

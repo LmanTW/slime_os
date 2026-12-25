@@ -8,7 +8,7 @@ item :: s.Item = (h.task "01a2ad67-2813-7408-bc28-03d5bf6cc516" "zenoh-rmw-route
     intent = #planned;
     owns = {
       "components/lib/src/zenoh_link.rs";
-      "components/lib/src/zenoh_link/**";
+      "components/lib/src/zenoh_link/router_forward_tests.rs";
     };
     nonGoals = {
       h.nonGoal "The router node, a component, a composition and a second link. A router with two connections holds two links, and joining them to the router core is a later item." h.agentDefault;
@@ -18,7 +18,7 @@ item :: s.Item = (h.task "01a2ad67-2813-7408-bc28-03d5bf6cc516" "zenoh-rmw-route
     };
     requirements = {
       h.req "link-queues-a-routed-message"
-        "A link with the router role queues one batch for a message the owner built: the FRAME the session writes at its next sequence number, behind the 2-byte length prefix of the stream. For each captured run in which the router forwarded a call, which is two of the three, it queues the batch the router wrote the server for each forwarded call and the batch it wrote the caller for each reply. The third run forwarded nothing, so the link has no call to carry for it, in each of three ways the stream reaches the link: whole, a byte at a time and coalesced."
+        "A link with the router role queues one batch for a message the owner built: the FRAME the session writes at its next sequence number, behind the 2-byte length prefix of the stream. For each of the two captured runs in which the router forwarded a call, it queues the batch the router wrote the server for each forwarded call and the batch it wrote the caller for each reply, in each of three ways the stream reaches the link: whole, a byte at a time and coalesced. The three ways differ in what the link reads: the server's declaration batches arrive one write each, one byte each, or all in one write, and the exam fixes how many pumps read for each. The third run forwarded nothing, so the link has no call to carry for it and the exam does not judge it."
         { "zenoh_rmw_router_link_forward_check"; };
       h.req "link-takes-the-call-and-the-answer"
         "A router-role link holds the call it reads from the stream under the caller's id, and the answer of a server it forwarded a call to ends the forwarded id. After the owner writes the reply and releases the call, the link holds none and takes the next call."
@@ -30,7 +30,7 @@ item :: s.Item = (h.task "01a2ad67-2813-7408-bc28-03d5bf6cc516" "zenoh-rmw-route
         "A link with no router role refuses a write and a release as `invalid-config`. A link that is not open refuses a write as `not-open`, and a link with a batch waiting as `send-busy`. A write and a release with a handle of another generation are `stale-handle`. A release with no call held is `unexpected-message`, and an answer nobody forwarded is refused as `unexpected-message`. The exam fixes these classes and the bytes each refusal was fed."
         { "zenoh_rmw_router_link_forward_check"; };
       h.req "defaults-unchanged"
-        "A link built as before queues exactly what it queued. The router-role link, the service link, the link caller, the session, the decoder, the router core, the queries, stock, session and router exams are reproduced unchanged."
+        "A link built as before queues exactly what it queued. The router-role link, the service link, the link caller, the router session, the router-role decoder, the router core, the queries, stock, plain session and router exams, and the exams of the caller and of the service, are reproduced unchanged."
         { "zenoh_router_link_check"; "zenoh_rmw_service_link_check"; "zenoh_rmw_link_caller_check"; "zenoh_rmw_router_session_check"; "zenoh_rmw_router_decoder_check"; "zenoh_rmw_router_forward_check"; "zenoh_queries_check"; "zenoh_stock_check"; "zenoh_session_check"; "zenoh_router_check"; "zenoh_rmw_caller_check"; "zenoh_rmw_service_check"; };
       h.req "controls-are-refused"
         "The judge refuses 156 corrupted records before it judges the real run: transcript mutations and corrupted captures."
