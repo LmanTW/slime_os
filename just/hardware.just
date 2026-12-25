@@ -740,6 +740,16 @@ zenoh_service_ranges_check:
 zenoh_stored_subscription_check:
     python3 scripts/check/check-zenoh-profile0.py --slice stored-subscription
 
+# Judges how the Zenoh service core receives from a heap-mode link. A link that reassembles fragments joins a peer's Put in a
+# heap the owner lends and reuses that heap for the next message, so the core copies the payload into the arena cell of each
+# subscribed holder when it takes the notice. The Rust test sends a Put in fragments for each of two keys and prints what each
+# holder took. A heap that does not cover a sample routes nothing, and a publication above the frame is refused. The judge
+# writes the payloads from a seed and compares digests. The expectation is scripts/lib/zenoh_service_receive_exam.py. The recipe
+# is in no aggregate. It fails until the core accepts a heap-mode link.
+[group('hardware')]
+zenoh_service_receive_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice service-receive
+
 # Judges the stack the Zenoh service needs at a stated size of 4 holders, 6 rows and 64-byte samples, and at the size the
 # component is built for. A Rust test prints the `size_of` of each part and the depth of the call path, which it measures
 # by painting free stack. The judge requires each part within the overhead of contracts/zenoh-service-grants/v1 and the

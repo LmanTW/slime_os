@@ -1,0 +1,52 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2acc6-7782-76ab-8720-3aeb3c9f93bd" "zenoh-service-receive" "zenoh-service-core"
+  "The Zenoh service core takes a joined sample from a heap-mode link"
+  "The Zenoh service core refuses a session that reassembles fragments, and `drain_notices` ignores a stored sample. A link that reassembles joins a peer's Put in a heap the owner lends and reuses that heap cell for a later message, so a payload above the whole-frame size cannot reach a holder. The stored sample names its subscription since `zenoh-stored-subscription`. This item makes the core accept such a session and copy each joined sample into the arena cell of every subscribed holder when it takes the notice. Sending a large publication is another item.")
+  with {
+    depends = { "01a2ac52-099b-741d-a7a3-272989096698"; };
+    owns = {
+      "components/lib/src/zenoh_service.rs";
+      "components/lib/src/zenoh_service/**";
+      "components/lib/src/zenoh_service_receive.rs";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "Sending a large publication. A publication above the whole-frame size is refused as a link error that needs fragments, and the rings are unchanged. A later item sends it in fragments." h.agentDefault;
+      h.nonGoal "The service component. `main.rs` still builds a fixed link of 12-byte payloads, so the booted service does not use this path. Wiring it belongs to a later item." h.agentDefault;
+      h.nonGoal "A change to the server, the holder wire or `holders.rs`. `drain_notices` keeps its signature, and the new call takes the heap as a parameter." h.agentDefault;
+      h.nonGoal "A change to any existing exam, judge or count. One unit test pins the refusal this item removes, `a_session_that_reassembles_fragments_is_refused`. It sits under `components/lib/src/zenoh_service/**`, which this item owns, and no exam reads it." h.agentDefault;
+      h.nonGoal "A judge that reads the core. The judge reads what the Rust test prints and compares digests of payloads it writes from a seed, so a test that printed the expected lines without driving the core would pass. The judge also does not see the size of the heap. The implementation review checks that each sample goes through a link and the core, and that the heap lent to the link holds one message cell." h.agentDefault;
+      h.nonGoal "A payload above 3000 bytes, more than two keys, a best-effort lane, or a second run in flight. The exam sends two Puts of 3000 bytes on the reliable lane." h.agentDefault;
+      h.nonGoal "The stack the service needs. The test runs on the host, and `main.rs` does not build this path yet." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-heap-session-is-accepted"
+        "A core declared for a session that reassembles fragments, over a heap-mode link, is built. It is the same core `with_cell` refuses today for such a session, with the arena the core needs for its holders and ring slots."
+        { "zenoh_service_receive_check"; };
+      h.req "a-joined-sample-reaches-every-subscribed-holder"
+        "A Put sent in at least two fragments for each of two keys reaches the holders with a subscribe row on that key and no others. Each holder takes the sample with the subscription id the core numbered for the key, the sequence the peer wrote, and the length and digest the judge computes from its seed."
+        { "zenoh_service_receive_check"; };
+      h.req "a-sample-survives-the-link-reusing-its-heap-cell"
+        "The link is lent a heap of exactly one message cell, so the second Put is joined over the cell that held the first, after the core took the first notice. The holders still take the first sample with its own bytes after the second is joined."
+        { "zenoh_service_receive_check"; };
+      h.req "a-heap-that-does-not-cover-a-sample-routes-nothing"
+        "A stored sample is joined into a full heap, and the core is then lent an empty heap when it takes the notice. The core routes no sample, changes no ring and counts no loss."
+        { "zenoh_service_receive_check"; };
+      h.req "a-publication-above-the-frame-is-refused-and-changes-nothing"
+        "A publication above the whole-frame size is refused with the class `link-needs-fragments`. It leaves every ring as it was, and no loss is counted."
+        { "zenoh_service_receive_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 65 corrupted records before it judges the real run. No two of them are the same record, and each differs from the honest transcript."
+        { "zenoh_service_receive_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_receive_check" {
+        h.count "casesObserved" 17;
+        h.count "negativeControlsRefused" 65;
+      };
+    };
+  };
+
+item
