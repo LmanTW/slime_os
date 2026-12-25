@@ -728,13 +728,18 @@ fn count_events<const E: usize>(frame: &Frame<'_>) -> (usize, usize) {
 
 /// The id of a REQUEST message, read from the byte after its header, or `None` for any other message.
 fn routed_request_id(message: &[u8]) -> Option<u32> {
-    const ID_REQUEST: u8 = 0x1C;
-    if message.first()? & 0x1F != ID_REQUEST {
+    if message.first()? & 0x1F != p::ID_REQUEST as u8 {
         return None;
     }
     let mut value = 0u32;
     for (index, byte) in message.get(1..)?.iter().take(5).enumerate() {
-        value |= u32::from(byte & 0x7F).checked_shl(7 * index as u32)?;
+        let shift = 7 * index as u32;
+        let part = u32::from(byte & 0x7F);
+        // The fifth byte holds the top four bits of a 32-bit value, so any bit above them is an id that does not fit.
+        if shift == 28 && part > 0x0F {
+            return None;
+        }
+        value |= part << shift;
         if byte & 0x80 == 0 {
             return Some(value);
         }
@@ -1991,10 +1996,10 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                 }
                 Network::ResponseFinal { id } => {
                     room(used)?;
-                    if self.router {
-                        if self.forwarded != Some(id) {
-                            return Err(SessionError::UnexpectedMessage);
-                        }
+                    // An end under the id this session forwarded ends the forwarded call. Any other end falls through to the
+                    // check of its own question, as it does in every session, so a router that asked a question of its own
+                    // still takes the end of it.
+                    if self.router && self.forwarded == Some(id) {
                         note(journal, used, Change::Forwarded(self.forwarded));
                         self.forwarded = None;
                         events.push(Event::QueryFinished { request: id })?;

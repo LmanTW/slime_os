@@ -324,6 +324,57 @@ fn writes_each_frame(runs: &[Run]) {
     }
 }
 
+/// A session with the router role that asked a question of its own still takes the end of that question. The end is a stock
+/// RESPONSE_FINAL under the id of the request the session wrote with `send_request`, and the session forwarded nothing, so only
+/// the forwarded-id check can tell it from an end nobody asked for. The test prints no line, so the exam does not judge it.
+fn a_router_that_asked_takes_its_own_end(run: &Run) {
+    let mut session = open(&run.server, true);
+    let mut out = [0u8; MAX_BATCH_BYTES];
+    session
+        .send_request(7, super::encode::QueryTarget::Full("k"), 1000, &mut out)
+        .expect("the router asks a question of its own");
+    assert_eq!(session.own_request(), Some(7));
+    // The server's FRAME at the initial sequence number its OPEN_SYN announced, 7, holding a RESPONSE_FINAL under id 7.
+    let (_, after_lease) = leb(&run.server.open_syn, 1);
+    let (initial_sn, _) = leb(&run.server.open_syn, after_lease);
+    let mut frame = std::vec![
+        0x25,
+        u8::try_from(initial_sn).expect("a one-byte sequence number")
+    ];
+    frame.extend_from_slice(&[0x9A, 0x07, 0x21, 0x0D]);
+    session
+        .on_batch(&frame, 1, &mut out)
+        .expect("the end of the router's own question is taken");
+    assert_eq!(session.own_request(), None, "the end clears the request");
+    session
+        .send_request(8, super::encode::QueryTarget::Full("k"), 1000, &mut out)
+        .expect("a second question is not refused as a request limit");
+}
+
+/// An id that does not fit 32 bits is not held as a truncated one. A REQUEST whose id has bits above the low four in its fifth
+/// byte is written, because the owner built it, and the session holds no forwarded id for it. The test prints no line, so the
+/// exam does not judge it.
+fn an_id_over_32_bits_is_not_held(run: &Run) {
+    let mut session = open(&run.server, true);
+    let mut out = [0u8; MAX_BATCH_BYTES];
+    // A REQUEST header, then an id of five bytes whose last byte is 0x7f: its top bits do not fit.
+    let message = [0x9C, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F, 0x01];
+    session
+        .send_routed(&message, &mut out)
+        .expect("the owner's message is written as it is");
+    assert_eq!(
+        session.forwarded_request(),
+        None,
+        "an id that does not fit 32 bits was held as another id"
+    );
+    // The largest id that fits, `ff ff ff ff 0f`, is held whole.
+    let fits = [0x9C, 0xFF, 0xFF, 0xFF, 0xFF, 0x0F, 0x01];
+    session
+        .send_routed(&fits, &mut out)
+        .expect("the owner's message is written as it is");
+    assert_eq!(session.forwarded_request(), Some(u32::MAX));
+}
+
 #[test]
 fn the_router_session_exam() {
     let Some(runs) = runs() else {
@@ -332,6 +383,8 @@ fn the_router_session_exam() {
     assert!(!runs.is_empty(), "the checker handed over no run");
     writes_each_frame(&runs);
     let first = &runs[0];
+    a_router_that_asked_takes_its_own_end(first);
+    an_id_over_32_bits_is_not_held(first);
     for (label, want, bytes) in refused_rows() {
         let (got, session): (SessionError, Wide) = match label.as_str() {
             "plain-session-cannot-send-a-routed-message" => {
