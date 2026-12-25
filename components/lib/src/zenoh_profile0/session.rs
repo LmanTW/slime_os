@@ -474,6 +474,8 @@ enum Change {
     PeerTokens(IdSet<MAX_PEER_TOKENS>),
     /// The bytes of the routed call before the message that changed them.
     PassedOn(PassedOn),
+    /// The id of the forwarded request before the message that changed it.
+    Forwarded(Option<u32>),
 }
 
 /// One call of a ROS service, as its owner states it. The session writes every field and numbers nothing: `sequence`,
@@ -685,6 +687,9 @@ pub struct SessionOf<
     queries: Queries,
     /// The bytes after the key of the call in `queries.peer_request`, held only by a session with the router role.
     passed_on: PassedOn,
+    /// The id of the REQUEST this session wrote with `send_routed` and has not yet seen end. A session with the router role
+    /// takes the answer of a server under this id and no other.
+    forwarded: Option<u32>,
     /// The ids of the liveliness tokens the peer declared and has not withdrawn.
     peer_tokens: IdSet<MAX_PEER_TOKENS>,
 }
@@ -719,6 +724,22 @@ fn count_events<const E: usize>(frame: &Frame<'_>) -> (usize, usize) {
         }
     }
     (events.min(E), samples.min(E))
+}
+
+/// The id of a REQUEST message, read from the byte after its header, or `None` for any other message.
+fn routed_request_id(message: &[u8]) -> Option<u32> {
+    const ID_REQUEST: u8 = 0x1C;
+    if message.first()? & 0x1F != ID_REQUEST {
+        return None;
+    }
+    let mut value = 0u32;
+    for (index, byte) in message.get(1..)?.iter().take(5).enumerate() {
+        value |= u32::from(byte & 0x7F).checked_shl(7 * index as u32)?;
+        if byte & 0x80 == 0 {
+            return Some(value);
+        }
+    }
+    None
 }
 
 /// The first release's session.
@@ -825,6 +846,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
             router: false,
             queries: Queries::default(),
             passed_on: None,
+            forwarded: None,
             peer_tokens: IdSet::new(),
         })
     }
@@ -1156,6 +1178,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.token_keys.clear();
         self.queries = Queries::default();
         self.passed_on = None;
+        self.forwarded = None;
         self.peer_tokens.clear();
         self.aliases.clear();
         for run in &mut self.run_table {
@@ -1522,6 +1545,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                         Change::Queries(before) => self.queries = before,
                         Change::PeerTokens(before) => self.peer_tokens = before,
                         Change::PassedOn(before) => self.passed_on = before,
+                        Change::Forwarded(before) => self.forwarded = before,
                     }
                 }
                 Err(error)
@@ -1681,6 +1705,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                 Change::Queries(before) => self.queries = before,
                 Change::PeerTokens(before) => self.peer_tokens = before,
                 Change::PassedOn(before) => self.passed_on = before,
+                Change::Forwarded(before) => self.forwarded = before,
             }
         }
     }
@@ -1922,6 +1947,19 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     attachment,
                 } => {
                     room(used)?;
+                    // A session with the router role takes the answer of a server to a call it forwarded. It made no request, so
+                    // the owner matches the answer to the call, and reads the bytes of the message from the batch it received.
+                    if self.router && attachment.is_some() {
+                        if self.forwarded != Some(id) {
+                            return Err(SessionError::UnexpectedMessage);
+                        }
+                        self.query_key(key, mapping)?;
+                        events.push(Event::ReplyDelivered {
+                            request: id,
+                            payload,
+                        })?;
+                        continue;
+                    }
                     if self.queries.own_request != Some(id) {
                         return Err(SessionError::UnexpectedMessage);
                     }
@@ -1953,6 +1991,15 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                 }
                 Network::ResponseFinal { id } => {
                     room(used)?;
+                    if self.router {
+                        if self.forwarded != Some(id) {
+                            return Err(SessionError::UnexpectedMessage);
+                        }
+                        note(journal, used, Change::Forwarded(self.forwarded));
+                        self.forwarded = None;
+                        events.push(Event::QueryFinished { request: id })?;
+                        continue;
+                    }
                     if self.queries.own_request != Some(id) {
                         return Err(SessionError::UnexpectedMessage);
                     }
@@ -2523,6 +2570,12 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.queries.peer_attachment.as_ref()
     }
 
+    /// The id of the REQUEST a session with the router role wrote with `send_routed` and has not seen end, or `None`. A session
+    /// with no router role forwards nothing.
+    pub const fn forwarded_request(&self) -> Option<u32> {
+        self.forwarded
+    }
+
     /// The request this side asked that the peer has not yet finished.
     pub const fn own_request(&self) -> Option<u32> {
         self.queries.own_request
@@ -2586,6 +2639,25 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.queries.own_sequence = Some(call.sequence);
         self.queries.reply_sequence = None;
         self.queries.reply_payload = None;
+        Ok(outcome)
+    }
+
+    /// Writes a FRAME that holds one network message the router core built, as the core wrote it: the REQUEST it forwards to
+    /// a server, or the reply it returns to a caller. The FRAME takes this session's next sequence number. Only a session
+    /// with the router role forwards, so any other session refuses with `InvalidConfig`.
+    pub fn send_routed<'a>(
+        &mut self,
+        message: &[u8],
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        if !self.router {
+            return Err(SessionError::InvalidConfig);
+        }
+        let outcome = self.send_frame(out, |frame| frame.routed_message(message))?;
+        // A REQUEST the core forwards names the id its answer returns under, so the session takes the answer under that id.
+        if let Some(id) = routed_request_id(message) {
+            self.forwarded = Some(id);
+        }
         Ok(outcome)
     }
 

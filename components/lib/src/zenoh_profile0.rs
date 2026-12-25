@@ -29,6 +29,9 @@ mod router_decoder_tests;
 #[cfg(test)]
 #[path = "zenoh_profile0/router_role_tests.rs"]
 mod router_role_tests;
+#[cfg(test)]
+#[path = "zenoh_profile0/router_session_tests.rs"]
+mod router_session_tests;
 
 pub mod encode;
 pub mod fragment;
@@ -1453,6 +1456,7 @@ fn response<'a>(
     header: u8,
     bounds: &Bounds,
     client: bool,
+    router: bool,
 ) -> Result<Network<'a>, Refusal> {
     let id = reader.leb(p::LEB128_MAX_BITS)?;
     let mapping = Mapping::from_flag(header & FLAG_BIT6 != 0);
@@ -1484,7 +1488,7 @@ fn response<'a>(
     // A session with the client role reads the put of a ROS service reply, whose only extension is the attachment. Every
     // other session, and every other put, is read as it always was.
     let put = reader.u8()?;
-    let attachment = if client && put == ID_PUT | FLAG_Z {
+    let attachment = if (client || router) && put == ID_PUT | FLAG_Z {
         service_reply_attachment(reader)?
     } else if put == ID_PUT {
         None
@@ -1735,7 +1739,7 @@ fn parse_message<'a>(
         ID_PUSH => push(reader, header, bounds, client),
         ID_OAM => oam(reader, header),
         ID_REQUEST => request(reader, header, bounds, client, router),
-        ID_RESPONSE => response(reader, header, bounds, client),
+        ID_RESPONSE => response(reader, header, bounds, client, router),
         ID_RESPONSE_FINAL => response_final(reader, header),
         _ => Err(Refusal::UnsupportedMessage),
     }
