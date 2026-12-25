@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2a8a8-a002-77c9-ad15-0c5ac0c1063a" "zenoh-rmw-route
   "A router-role session reads a ROS service call and a complete queryable"
   "The router core forwards a call, but no session can feed it. A session with the router role refuses the info extension `21 01` of a queryable declaration and the service form of a REQUEST, and its REQUEST arm refuses any call unless the session declared a queryable of its own. This item lets a router-role session read both forms and hold what the core needs, and keeps every refusal for a session with no router role.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0.rs";
       "components/lib/src/zenoh_profile0/**";

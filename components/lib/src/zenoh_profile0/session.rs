@@ -28,9 +28,9 @@ use super::reassembly::{Progress, Run};
 use super::tables::{IdSet, InsertError, Keys, SlotTable};
 use super::{
     Bounds, Frame, InterestMode, MAX_ATTACHMENT_BYTES, MAX_BATCH_BYTES, MAX_CALL_BODY_BYTES,
-    MAX_COOKIE_BYTES, MAX_KEY_BYTES, MAX_REPLY_BYTES, Mapping, Message, Network, Qos, QueryKey,
-    Refusal, STREAM_LENGTH_BYTES, decode_batch_admitting, decode_batch_client, decode_batch_qos,
-    decode_batch_with, frame_of,
+    MAX_COOKIE_BYTES, MAX_KEY_BYTES, MAX_PASSED_ON_BYTES, MAX_REPLY_BYTES, Mapping, Message,
+    Network, Qos, QueryKey, Refusal, STREAM_LENGTH_BYTES, decode_batch_admitting,
+    decode_batch_client, decode_batch_qos, decode_batch_router, decode_batch_with, frame_of,
 };
 use slime_proto::zenoh_profile as p;
 
@@ -470,6 +470,8 @@ enum Change {
     Queries(Queries),
     /// The peer's tokens before the message that changed them, restored whole.
     PeerTokens(IdSet<MAX_PEER_TOKENS>),
+    /// The bytes of the routed call before the message that changed them.
+    PassedOn(PassedOn),
 }
 
 /// One call of a ROS service, as its owner states it. The session writes every field and numbers nothing: `sequence`,
@@ -509,7 +511,15 @@ struct Queries {
     /// The queryable this side declared, and the alias of its key. A received frame never changes them.
     own_queryable: Option<u32>,
     own_alias: u32,
+    /// The alias a session with the router role read in the queryable `peer_queryable` names, and whether that queryable
+    /// was declared complete. A session with no router role leaves them as they were.
+    peer_queryable_alias: Option<u32>,
+    peer_queryable_complete: bool,
 }
+
+/// The bytes after the key of the ROS service call a session with the router role holds, as the caller wrote them, and their
+/// length. It is not part of `Queries`, which a journal entry copies whole.
+type PassedOn = Option<([u8; MAX_PASSED_ON_BYTES], usize)>;
 
 /// The alias a reference names, or the refusal a reference to an alias nobody declared draws. The alias
 /// resolves to the declared key and no other. The peer declared it, so it lives in the sender's mapping;
@@ -665,6 +675,8 @@ pub struct SessionOf<
     /// This listener answers an INIT_SYN as a router, and takes the INIT_SYN of a peer and of a client.
     router: bool,
     queries: Queries,
+    /// The bytes after the key of the call in `queries.peer_request`, held only by a session with the router role.
+    passed_on: PassedOn,
     /// The ids of the liveliness tokens the peer declared and has not withdrawn.
     peer_tokens: IdSet<MAX_PEER_TOKENS>,
 }
@@ -804,6 +816,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
             admit_clients: false,
             router: false,
             queries: Queries::default(),
+            passed_on: None,
             peer_tokens: IdSet::new(),
         })
     }
@@ -1094,6 +1107,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.token_n = 0;
         self.token_keys.clear();
         self.queries = Queries::default();
+        self.passed_on = None;
         self.peer_tokens.clear();
         self.aliases.clear();
         for run in &mut self.run_table {
@@ -1186,6 +1200,8 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
     fn decode<'a>(&self, batch: &'a [u8]) -> Result<Message<'a>, Refusal> {
         if self.client {
             decode_batch_client(batch, &self.params.bounds, self.offers_qos())
+        } else if self.router {
+            decode_batch_router(batch, &self.params.bounds, self.offers_qos())
         } else if self.admit_clients {
             decode_batch_admitting(batch, &self.params.bounds, self.offers_qos())
         } else if self.offers_qos() {
@@ -1457,6 +1473,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                         }
                         Change::Queries(before) => self.queries = before,
                         Change::PeerTokens(before) => self.peer_tokens = before,
+                        Change::PassedOn(before) => self.passed_on = before,
                     }
                 }
                 Err(error)
@@ -1615,6 +1632,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                 }
                 Change::Queries(before) => self.queries = before,
                 Change::PeerTokens(before) => self.peer_tokens = before,
+                Change::PassedOn(before) => self.passed_on = before,
             }
         }
     }
@@ -1724,7 +1742,12 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     note(journal, used, Change::Alias(at));
                 }
                 Network::Oam | Network::DeclareFinal => {}
-                Network::DeclareQueryable { id, mapping, key } => {
+                Network::DeclareQueryable {
+                    id,
+                    mapping,
+                    key,
+                    complete,
+                } => {
                     room(used)?;
                     self.query_key(key, mapping)?;
                     if self.queries.peer_queryable.is_some() {
@@ -1732,6 +1755,13 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     }
                     note(journal, used, Change::Queries(self.queries));
                     self.queries.peer_queryable = Some(id);
+                    if self.router {
+                        self.queries.peer_queryable_alias = match key {
+                            QueryKey::Alias(alias) => Some(alias),
+                            _ => None,
+                        };
+                        self.queries.peer_queryable_complete = complete;
+                    }
                     events.push(Event::QueryableDeclared { id })?;
                 }
                 Network::UndeclareQueryable { id } => {
@@ -1741,6 +1771,8 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     }
                     note(journal, used, Change::Queries(self.queries));
                     self.queries.peer_queryable = None;
+                    self.queries.peer_queryable_alias = None;
+                    self.queries.peer_queryable_complete = false;
                     events.push(Event::QueryableUndeclared { id })?;
                 }
                 Network::DeclareToken { id, .. } => {
@@ -1768,21 +1800,31 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     timeout_ms,
                     call,
                     parameters,
+                    passed_on,
                 } => {
                     room(used)?;
-                    if self.queries.own_queryable.is_none() {
+                    // A session with the router role takes a ROS service call as a call to forward. It holds no queryable of its own,
+                    // so the call is not checked against one. Any other REQUEST is judged as it always was.
+                    let routed = self.router && call.is_some();
+                    if !routed && self.queries.own_queryable.is_none() {
                         return Err(SessionError::UndeclaredKey);
                     }
                     let mut joined = [0u8; B];
-                    let answered = match key {
-                        QueryKey::AliasSuffix(alias, suffix) => {
-                            let expression =
-                                self.history_expression(alias, mapping, suffix, &mut joined)?;
-                            self.answers_wildcard(expression)
-                        }
-                        _ => {
-                            let named = self.query_key(key, mapping)?;
-                            self.answers(named)
+                    let answered = if routed {
+                        // The key must still resolve and fit the bounds, as every key a session reads does.
+                        self.query_key(key, mapping)?;
+                        true
+                    } else {
+                        match key {
+                            QueryKey::AliasSuffix(alias, suffix) => {
+                                let expression =
+                                    self.history_expression(alias, mapping, suffix, &mut joined)?;
+                                self.answers_wildcard(expression)
+                            }
+                            _ => {
+                                let named = self.query_key(key, mapping)?;
+                                self.answers(named)
+                            }
                         }
                     };
                     if !answered {
@@ -1793,6 +1835,17 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
                     }
                     note(journal, used, Change::Queries(self.queries));
                     self.queries.peer_request = Some(id);
+                    note(journal, used, Change::PassedOn(self.passed_on));
+                    self.passed_on = match passed_on {
+                        Some(bytes) => {
+                            let mut kept = [0u8; MAX_PASSED_ON_BYTES];
+                            kept.get_mut(..bytes.len())
+                                .ok_or(SessionError::Decode(Refusal::OverBound))?
+                                .copy_from_slice(bytes);
+                            Some((kept, bytes.len()))
+                        }
+                        None => None,
+                    };
                     self.queries.peer_attachment = call.and_then(|call| {
                         <[u8; MAX_ATTACHMENT_BYTES]>::try_from(call.attachment).ok()
                     });
@@ -2375,6 +2428,15 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.queries.peer_queryable
     }
 
+    /// The alias of the key the peer's queryable names, and whether the peer declared it complete. Both are read only by a
+    /// session with the router role: any other session reports `None` and `false`.
+    pub const fn peer_queryable_route(&self) -> (Option<u32>, bool) {
+        (
+            self.queries.peer_queryable_alias,
+            self.queries.peer_queryable_complete,
+        )
+    }
+
     /// The request the peer asked that this side has not yet finished.
     pub const fn peer_request(&self) -> Option<u32> {
         self.queries.peer_request
@@ -2386,6 +2448,13 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.queries.peer_attachment.as_ref()?;
         let (body, length) = self.queries.peer_call.as_ref()?;
         body.get(..*length)
+    }
+
+    /// The bytes of the ROS service call after its key, as the caller wrote them, or `None` for a session with no router
+    /// role and while no call is held.
+    pub fn peer_passed_on(&self) -> Option<&[u8]> {
+        let (bytes, length) = self.passed_on.as_ref()?;
+        bytes.get(..*length)
     }
 
     /// The 33-byte attachment of that request, which its reply repeats.
@@ -2510,7 +2579,25 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.queries.peer_request = None;
         self.queries.peer_attachment = None;
         self.queries.peer_call = None;
+        self.passed_on = None;
         Ok(outcome)
+    }
+
+    /// Forgets the call this session routed, once the owner has forwarded the answer to it. Only a session with the router
+    /// role holds a call it does not answer itself, so any other session refuses with `InvalidConfig`, and a router with no
+    /// call held refuses with `UnexpectedMessage`.
+    pub fn release_routed_call(&mut self) -> Result<(), SessionError> {
+        if !self.router {
+            return Err(SessionError::InvalidConfig);
+        }
+        if self.queries.peer_request.is_none() {
+            return Err(SessionError::UnexpectedMessage);
+        }
+        self.queries.peer_request = None;
+        self.queries.peer_attachment = None;
+        self.queries.peer_call = None;
+        self.passed_on = None;
+        Ok(())
     }
 
     /// Writes a FRAME that ends the replies to the request the peer asked.
@@ -2526,6 +2613,7 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         self.queries.peer_request = None;
         self.queries.peer_attachment = None;
         self.queries.peer_call = None;
+        self.passed_on = None;
         Ok(outcome)
     }
 

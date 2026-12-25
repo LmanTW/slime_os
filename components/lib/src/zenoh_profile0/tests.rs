@@ -92,6 +92,7 @@ fn network_summary(message: &Network<'_>) -> String {
             id,
             mapping: m,
             key,
+            ..
         } => {
             format!(
                 "DECLARE_QUERYABLE:id={id},mapping={},key={key:?}",
