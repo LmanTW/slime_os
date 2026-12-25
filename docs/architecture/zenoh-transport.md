@@ -1091,7 +1091,7 @@ What the exam does not show:
 - A call to a key no queryable declared, and a complete queryable under another key, were not observed. The exam judges the
   queryable declared without the info extension.
 - The core judges one request form: the key in full behind a scope of 0. It passes every byte after the key on.
-- No component feeds the core from two sessions yet. The router node below keeps one connection.
+- No component feeds the core from two sessions yet. The router node above keeps one connection.
 
 ### Reading a service call as a router
 
