@@ -1670,8 +1670,9 @@ answers an INIT_ACK and an OPEN_ACK. `just zenoh_serial_acceptor_check` judges i
 requires the bytes the guest wrote to equal the three frames and the answer to equal the two. It pins no count of executables,
 grants or slots for the root.
 
-The evidence branch holds two signed records of `sel4_serial_link_graph_check`, both from CI with `passed = true`. Each counts 3
-cases and 110 bytes, so the booted node wrote the three frames and read the two answers. The stack of 32768 bytes comes from the
+The evidence branch holds signed CI records of `sel4_serial_link_graph_check` with `passed = true`, the first observed on 2026-12-24.
+Each counts 3 cases and 110 bytes, so the booted node wrote the three frames and read the two answers. The branch keys a record by
+closure digest, so a later change to a closure input adds another record. The stack of 32768 bytes comes from the
 host sizes of the link and the adapter and is not measured on seL4. The runs passed with it, and no run measures the margin. The
 arm does not show that the node is running when the shell answers.
 
@@ -1766,7 +1767,7 @@ arm does not show that the node is running when the shell answers.
 - `just zenoh_serial_acceptor_check` — the host acceptor of the serial link plane reads an honest connector in 5 chunkings and refuses
   79 corrupted ones. They include a flip of every byte of the three frames, a CLOSE of another reason, and a frame after the CLOSE;
 - `just sel4_serial_link_graph_check` — boots `sel4-serial-link` and judges the node's four lines and both ends of the second serial
-  port: 3 frames read and 110 bytes verified. The gate-control suite refuses 12 corrupted records of that evidence. Two signed CI
+  port: 3 frames read and 110 bytes verified. The gate-control suite refuses 12 corrupted records of that evidence. Signed CI
   records show it passing;
 - `just zenoh_serial_device_check` — 35 lines a Rust test prints from the device binding: 16 writes, 15 reads and 4 end lines. One
   write and one read send no byte. The first end line runs a connector link, and the second runs the adapter, both over
