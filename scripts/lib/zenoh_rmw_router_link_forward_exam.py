@@ -42,10 +42,30 @@ REFUSALS = (
     ("router-link-cannot-forward-while-a-batch-waits", "send-busy"),
     ("router-link-refuses-an-answer-nobody-forwarded", "unexpected-message"),
     ("router-link-refuses-a-stale-handle", "stale-handle"),
+    ("router-link-refuses-a-stale-handle-while-a-batch-waits", "stale-handle"),
+    ("router-link-refuses-a-stale-handle-before-it-is-open", "stale-handle"),
     ("router-link-cannot-release-with-a-stale-handle", "stale-handle"),
     ("router-link-cannot-release-with-no-call", "unexpected-message"),
     ("plain-link-cannot-release", "invalid-config"),
 )
+
+
+# For each refusal, whether a batch is queued after it (1 or 0) and the id of the call the link still holds. A refusal of a write or a
+# release writes no byte of its own and frees nothing: the busy write leaves the first batch waiting, and a stale release leaves the
+# call held. A refusal of the stream is different: it ends the link, which queues a CLOSE.
+REFUSAL_STATE = {
+    "plain-link-cannot-forward": ("0", "none"),
+    "router-link-cannot-forward-before-it-is-open": ("0", "none"),
+    "router-link-cannot-forward-while-a-batch-waits": ("1", "none"),
+    # A refusal of the stream ends the link, and the link queues a CLOSE that waits for the next pump (`fail` in the link).
+    "router-link-refuses-an-answer-nobody-forwarded": ("1", "none"),
+    "router-link-refuses-a-stale-handle": ("0", "none"),
+    "router-link-refuses-a-stale-handle-while-a-batch-waits": ("1", "none"),
+    "router-link-refuses-a-stale-handle-before-it-is-open": ("0", "none"),
+    "router-link-cannot-release-with-a-stale-handle": ("0", "7"),
+    "router-link-cannot-release-with-no-call": ("0", "none"),
+    "plain-link-cannot-release": ("0", "none"),
+}
 
 
 class RouterLinkForwardExamError(Exception):
@@ -70,6 +90,14 @@ def runs() -> tuple[tuple, ...]:
     return data.RUNS
 
 
+def reads(mode: str, fed: bytes) -> int:
+    """How many pumps read a byte while `fed` reaches the link in `mode`. A byte-at-a-time feed is one pump per byte. A whole or
+    coalesced feed is read in one pump: the link reads the prefix and the body of a batch together."""
+    if mode == "bytewise":
+        return len(fed)
+    return 1
+
+
 def forwarding_runs() -> tuple[tuple, ...]:
     """The two runs in which the router forwarded a call. The third has no complete queryable and forwards nothing."""
     return tuple(run for run in data.RUNS if run[0] != "unmatched")
@@ -85,6 +113,8 @@ def refused_inputs() -> tuple[tuple[str, str, bytes], ...]:
         ("router-link-cannot-forward-while-a-batch-waits", "send-busy", message),
         ("router-link-refuses-an-answer-nobody-forwarded", "unexpected-message", session.at_first_sequence(run)),
         ("router-link-refuses-a-stale-handle", "stale-handle", message),
+        ("router-link-refuses-a-stale-handle-while-a-batch-waits", "stale-handle", message),
+        ("router-link-refuses-a-stale-handle-before-it-is-open", "stale-handle", message),
         ("router-link-cannot-release-with-a-stale-handle", "stale-handle", b""),
         ("router-link-cannot-release-with-no-call", "unexpected-message", b""),
         ("plain-link-cannot-release", "invalid-config", b""),
@@ -106,21 +136,23 @@ def good_lines() -> list[str]:
             lines.append(f"{KIND} declared {name} {mode} count={session.declared(run)} state=open")
             for number in range(len(run[2][4])):
                 call = bytes.fromhex(run[2][4][number])
-                lines.append(f"{KIND} called {name} {mode} {number} held={forward.request_id(forward.frame_parts(call)[1])} fed={hexed(framed(call))}")
+                lines.append(f"{KIND} called {name} {mode} {number} held={forward.request_id(forward.frame_parts(call)[1])} reads={reads(mode, framed(call))} fed={hexed(framed(call))}")
                 request = bytes.fromhex(run[1][5][number])
                 lines.append(f"{KIND} forwarded {name} {mode} {number} held=none wrote={hexed(framed(request))}")
                 lines.append(f"{KIND} forwarding {name} {mode} {number} forwarded={forward.request_id(forward.frame_parts(request)[1])}")
                 answer = bytes.fromhex(run[1][4][session.declared(run) + number])
-                lines.append(f"{KIND} answered {name} {mode} {number} forwarded=none fed={hexed(framed(answer))}")
+                lines.append(f"{KIND} answered {name} {mode} {number} forwarded=none reads={reads(mode, framed(answer))} fed={hexed(framed(answer))}")
                 reply = bytes.fromhex(run[2][5][number])
                 lines.append(f"{KIND} replied {name} {mode} {number} wrote={hexed(framed(reply))}")
                 lines.append(f"{KIND} released {name} {mode} {number} held=none")
         lines.append(f"{KIND} ok {name}")
     # A write refused as busy spends no sequence number: the write that follows it takes the number after the first.
     first = forward.frame_parts(bytes.fromhex(data.RUNS[0][1][5][0]))[0]
-    lines.append(f"{KIND} retried sn={first + 1}")
+    retried = forward.frame_parts(bytes.fromhex(data.RUNS[0][1][5][0]))[1]
+    lines.append(f"{KIND} retried sn={first + 1} wrote={hexed(framed(session.zenoh_wire.frame(first + 1, retried)))}")
     for label, cls, raw in refused_inputs():
-        lines.append(f"{KIND} refused {label} {cls} {hexed(raw)}")
+        queued, held = REFUSAL_STATE[label]
+        lines.append(f"{KIND} refused {label} {cls} queued={queued} held={held} {hexed(raw)}")
     return lines
 
 
@@ -276,9 +308,9 @@ def all_controls() -> int:
 
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
-PINNED_CASES = 91
+PINNED_CASES = 93
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 152
+PINNED_CONTROLS = 156
 
 
 def item_pins() -> tuple[int, int]:
