@@ -191,6 +191,7 @@ import zenoh_rmw_service_exam
 import zenoh_rmw_service_link_exam
 import zenoh_rmw_durability_link_exam
 import zenoh_rmw_graph_client_exam
+import zenoh_rmw_graph_interest_exam
 import zenoh_rmw_graph_put_exam
 import zenoh_rmw_graph_token_exam
 import zenoh_rmw_data_link_exam
@@ -3283,6 +3284,65 @@ def rmw_graph_put_main(controls_only: bool) -> int:
     print(f"[zenoh-profile0] slice=rmw-graph-put cases={cases} refusals={refusals} controls={refused_controls}")
     devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
     print("zenoh profile 0 rmw-graph-put check: a graph link with the client role wrote Puts on the chatter key with no declaration from its peer, and a graph link with no role still refused an undeclared key")
+    return 0
+
+
+RMW_GRAPH_INTEREST_FILTER = "zenoh_rmw_link::interest_tests::"
+# The exam's own Rust tests, by name: a filter that matches nothing passes silently.
+RMW_GRAPH_INTEREST_TESTS = tuple(f"zenoh_rmw_link::interest_tests::{name}" for name in (
+    "the_graph_interest_exam",
+))
+
+
+def exam_lines_graph_interest(output: str) -> list[str]:
+    """The `[zenoh-exam] graphinterest ...` lines of a run, with the marker removed."""
+    return [line for line in exam_lines(output) if line.startswith("graphinterest ")]
+
+
+def run_rmw_graph_interest() -> list[str]:
+    # The capture reaches the Rust test only through this variable, one run to a line: name, INIT_ACK, OPEN_ACK, the INTEREST
+    # FRAME the client wrote and the FRAMEs the router answered with. The one batch the refusal that is fed bytes gets follows,
+    # one to a line: label, class, hex.
+    exam = zenoh_rmw_graph_interest_exam
+    rows = " ".join((exam.NAME, exam.data.INIT_ACK, exam.data.OPEN_ACK, exam.data.INTEREST_FRAME, *exam.data.ANSWER))
+    refused = "\n".join(f"{label} {cls} {batch.hex()}" for label, cls, batch in exam.refused_batches())
+    stdout, output = cargo_tests((RMW_GRAPH_INTEREST_FILTER,), {**_os.environ, "ZENOH_RMW_GRAPH_INTEREST_RUNS": rows, "ZENOH_RMW_GRAPH_INTEREST_REFUSED": refused})
+    passed = tests_passed(output)
+    missing = [name for name in RMW_GRAPH_INTEREST_TESTS if name not in passed]
+    if missing:
+        fail(f"rmw-graph-interest: the exam's tests did not run and pass ({len(missing)} of {len(RMW_GRAPH_INTEREST_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines_graph_interest(stdout)
+
+
+def rmw_graph_interest_main(controls_only: bool) -> int:
+    sample = "\n".join(f"test {name} ... ok" for name in RMW_GRAPH_INTEREST_TESTS[1:])
+    if all(name in tests_passed(sample) for name in RMW_GRAPH_INTEREST_TESTS):
+        fail("control: a run with an rmw-graph-interest exam test missing was read as complete")
+    exam = zenoh_rmw_graph_interest_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        positive, refusals = exam.judge(exam.good_lines())
+    except exam.GraphInterestExamError as error:
+        fail(str(error))
+    if positive + refusals != exam.PINNED_CASES:
+        fail(f"rmw-graph-interest: an honest transcript is {positive + refusals} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-graph-interest: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"rmw-graph-interest: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-graph-interest: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 rmw-graph-interest judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = exam.judge(run_rmw_graph_interest())
+    except exam.GraphInterestExamError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=rmw-graph-interest cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 rmw-graph-interest check: a graph link with the client role asked a router for the liveliness tokens, held the tokens and key aliases it answered with, and a graph session with no client role still refused them")
     return 0
 
 
@@ -6461,7 +6521,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -6510,6 +6570,8 @@ def main() -> int:
         return rmw_durability_link_main(arguments.controls_only)
     if arguments.slice == "rmw-graph-token":
         return rmw_graph_token_main(arguments.controls_only)
+    if arguments.slice == "rmw-graph-interest":
+        return rmw_graph_interest_main(arguments.controls_only)
     if arguments.slice == "rmw-graph-put":
         return rmw_graph_put_main(arguments.controls_only)
     if arguments.slice == "rmw-client-put":
