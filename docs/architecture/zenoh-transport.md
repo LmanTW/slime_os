@@ -350,8 +350,19 @@ subscription that matched, and `Event::SampleDelivered` names that subscription.
 subscription holds is refused as `undeclared-key`.
 
 Each holder has a ring of fixed slots. A holder that does not take never blocks another. A full ring
-keeps its newest samples and counts what it dropped, and the next take reports the count once. The core
-serves whole-frame samples only, so a session that reassembles fragments is refused.
+keeps its newest samples and counts what it dropped, and the next take reports the count once.
+
+A session that reassembles fragments is served too. A link built from a heap configuration joins a peer's Put
+in a heap the owner lends, and reports it as a stored sample that names the subscription that matched and where
+it lies in the heap. `Event::SampleStored` and `StoredSample` carry that subscription, and a Put for a key no
+subscription holds is refused as `undeclared-key` before any event. The link reuses a heap cell for a later
+message once the core has taken the notice, so `Core::drain_notices_with(link, heap, arena)` copies each stored
+sample from the heap into the arena cell of every holder with a subscribe row on its subscription, before it
+reads the next notice. A stored sample the lent heap does not cover is taken off the link and reaches no holder.
+`Core::drain_notices` is the same call with an empty heap, so a link of whole-frame samples is drained as before.
+A publication above the whole-frame size is refused as the link's `needs-fragments`, and no ring changes. The
+core does not send it in fragments yet. The service component still builds a link of whole-frame samples, so no
+booted composition uses this path. `just zenoh_service_receive_check` judges it on the host.
 
 The core holds no payload bytes. A ring slot holds a sample's length and where its cell starts, and the bytes
 live in an arena that the caller lends on each call that stores or reads a sample. A cell is as long as the
