@@ -1091,7 +1091,48 @@ What the exam does not show:
 - A call to a key no queryable declared, and a complete queryable under another key, were not observed. The exam judges the
   queryable declared without the info extension.
 - The core judges one request form: the key in full behind a scope of 0. It passes every byte after the key on.
-- A router-role session cannot yet read a service `REQUEST` or a queryable's info extension, so no session feeds the core.
+- No component feeds the core from two sessions yet. The router node below keeps one connection.
+
+### Reading a service call as a router
+
+A session with the router role reads two forms that no other session reads, and holds what the core needs. `decode_batch_router`
+is the decoder it uses. Every other session decodes as it did, and `zenoh_queries_check` still pins those refusals.
+
+| Form | What a router-role session does | What any other session does |
+| --- | --- | --- |
+| A queryable declaration with the info extension `21 01` | Takes it. `peer_queryable_route()` reports the alias of the queryable's key and that it is complete. | Refuses the extension as `unsupported-extension`. |
+| A queryable declaration with no extension | Takes it and reports it incomplete. | Takes it and reports nothing. |
+| A service `REQUEST` | Takes it with no queryable of its own, and holds the bytes after the key as the caller wrote them. | A client-role session takes it only with a queryable of its own, and refuses it with `undeclared-key` otherwise. A session with neither role refuses it as `unsupported-extension`. |
+
+The decoder reports the first form as a `complete` field on `DeclareQueryable`, and the service call's bytes as a `passed_on`
+field on `Request`. A new `Network` variant would break seven exhaustive matches in six files, four of them exams, so both are
+fields. A queryable withdrawn by the server leaves no alias and no complete flag.
+
+The session holds one call. `peer_request()` reports its id, and `peer_passed_on()` reports the bytes after its key, up to 96
+(`MAX_PASSED_ON_BYTES`). The longest call the decoder admits holds 81, so a longer one is refused as `over-bound` and never cut.
+The session raises the same `QueryReceived` event as for any call and adds no `Event` variant. The owner forwards the call, and
+then `release_routed_call` frees the session for the next. A second call while one is held is `request-limit`. A release with no
+call held is `unexpected-message`, and a release by a session with no router role is `invalid-config`. The key of a call must
+still resolve, so a call under an alias nobody declared is `invalid-keyexpr`.
+
+The bytes after the key are held as written, not rebuilt from the parsed call. The five captured calls equal the encoder's output
+for their parsed fields, but a rebuilt call would vouch for bytes the session did not pass through. A frame that is refused after
+it took a call undoes the call and its bytes, and the `Request` arm claims both of its journal slots before it changes either.
+
+`just zenoh_rmw_router_decoder_check` judges this. It drives listeners with the router role through the handshake of the three
+runs of `zenoh_rmw_router_forward_data` and feeds them the declarations the server wrote and the calls the caller wrote. The
+exam judges 23 cases and 9 refusals, and it refuses 82 corrupted records. The undo of a refused frame is judged by assertions in
+the Rust test, not by the exam.
+
+What the exam does not show:
+
+- The server and the caller are host scripts, not ROS nodes. No component, boot or QEMU run carries the session.
+- Every captured queryable is under alias 1, and every captured call has the timeout 600000 ms. A session that hardcodes either
+  passes the exam.
+- A call under an alias and a queryable that names its key in full are not observed.
+- A guard that refuses a call to a client-role session with no queryable of its own repeats the check after it, so no input tells
+  the two apart. The 96-byte bound is never reached.
+- The router node still keeps one connection and forwards nothing. The session and the core are not yet joined.
 
 ## Scouting
 
