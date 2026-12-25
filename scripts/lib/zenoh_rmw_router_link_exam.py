@@ -1,7 +1,7 @@
 """Judge a client-role link that subscribes through a router from what the Rust tests print.
 
 `rmw_zenoh_cpp` stamps every Put it publishes, and a router forwards the stamp unchanged. The PUT header carries the
-timestamp flag, and a 64-bit time and a 16-byte ID follow it, before the attachment extension. The plain Profile 0
+timestamp flag, and a 64-bit time and an ID of 1 to 16 bytes follow it, before the attachment extension. The plain Profile 0
 decoder refuses that header, so a link that opened a session with a router would end on the first forwarded sample.
 This exam judges the opt-in that changes that: a link with the client role takes the timestamp, and the plain decoder
 still refuses it without the role. The graph decoder already takes it, and the fragment decoder refuses it.
@@ -17,7 +17,9 @@ module builds the whole transcript from the captured bytes and `zenoh_wire`, and
   The Put's own timestamp is checked and not delivered;
 * the CLOSE the link wrote when the owner closed it, and that the queue is then empty and the link holds no
   subscription;
-* four refusals, each with the class it is refused as.
+* the first sample again, from a Put whose ID is 1 byte and 15 bytes, because Zenoh drops the trailing zero bytes of an
+  ID and about one ID in 256 is shorter than 16 bytes;
+* five refusals, each with the class it is refused as.
 
 Like the other judges, this one is trusted only after it refuses a mutation of an honest transcript.
 """
@@ -30,7 +32,7 @@ import zenoh_rmw_router_data as router
 import zenoh_wire
 from harness import ROOT
 
-ITEM = ROOT / ".tasks" / "items" / "zenoh-rmw-router-link.zt"
+ITEM = ROOT / ".tasks" / "items" / "zenoh-short-put-id.zt"
 
 MODES = ("whole", "bytewise", "coalesced")
 LEASE_MS = 10_000
@@ -38,11 +40,13 @@ INITIAL_SN = 7
 SAMPLES = 4
 PUT_WITH_TIMESTAMP = 0xA1
 EXT_ATTACHMENT = 0x43
-ID_BYTES = 16
+MAX_ID_BYTES = 16
+SHORT_IDS = (1, 15)
 
 REFUSALS = (
     ("default-decoder-takes-a-timestamp", "unsupported-message"),
-    ("client-decoder-takes-a-short-id", "malformed-message"),
+    ("client-decoder-takes-an-empty-id", "malformed-message"),
+    ("client-decoder-takes-a-17-byte-id", "malformed-message"),
     ("client-decoder-takes-an-encoding", "unsupported-message"),
     ("client-link-as-a-listener", "invalid-config"),
 )
@@ -110,8 +114,8 @@ def parse_forwarded(batch: bytes) -> dict:
     _need(batch[at] == PUT_WITH_TIMESTAMP, "a forwarded PUT whose header is not the timestamp form")
     at += 1
     _, at = read_wide_leb128(batch, at)
-    _need(batch[at] == ID_BYTES, "a forwarded timestamp whose ID is not 16 bytes")
-    at += 1 + ID_BYTES
+    _need(1 <= batch[at] <= MAX_ID_BYTES, "a forwarded timestamp whose ID is not 1 to 16 bytes")
+    at += 1 + batch[at]
     _need(batch[at] == EXT_ATTACHMENT, "a forwarded PUT without the attachment extension")
     at += 1
     attachment_length, at = zenoh_wire.read_leb128(batch, at)
@@ -185,6 +189,9 @@ def good_lines() -> list[str]:
             lines.append(f"routerlink pushes {name} {mode} dropped=0")
             lines.append(f"routerlink closed {name} {mode} reason=0 wrote={hexed(framed(zenoh_wire.close(0, True)))} queue=0 subscription=none")
             lines.append(f"routerlink ok {name}-{mode}")
+    first = samples(router.RUNS[0][4])[0]
+    for length in SHORT_IDS:
+        lines.append(f"routerlink short-id {length} {first['sequence']} {first['timestamp']} {first['text'].replace(' ', '_')}")
     for refused, cls in REFUSALS:
         lines.append(f"routerlink refused {refused} {cls}")
     return lines
@@ -225,7 +232,8 @@ def reference_controls() -> int:
     cases: list[tuple[str, tuple, str]] = [
         ("a client INIT_SYN written as a peer", (((name, zenoh_wire.init(router.CLIENT_ZID, batch=router.CLIENT_BATCH).hex(), ack, open_ack, forwarded)), saved[1]), "peer form with whatami 2"),
         ("a forwarded Put with the peer header", mutate(0, lambda b: b[: at_put(b)] + bytes([0x81]) + b[at_put(b) + 1 :]), "not the timestamp form"),
-        ("a forwarded Put with a 15-byte ID", mutate(0, lambda b: b[: at_put(b) + 10] + bytes([15]) + b[at_put(b) + 11 : at_put(b) + 26] + b[at_put(b) + 27 :]), "ID is not 16 bytes"),
+        ("a forwarded Put with an empty ID", mutate(0, lambda b: b[: at_put(b) + 10] + bytes([0]) + b[at_put(b) + 27 :]), "ID is not 1 to 16 bytes"),
+        ("a forwarded Put with a 17-byte ID", mutate(0, lambda b: b[: at_put(b) + 10] + bytes([17]) + b[at_put(b) + 11 : at_put(b) + 27] + bytes([0]) + b[at_put(b) + 27 :]), "ID is not 1 to 16 bytes"),
         ("a forwarded Put on another key", mutate(0, lambda b: b.replace(b"chatter", b"chatted", 1)), "another key"),
         ("a forwarded frame without the attachment", mutate(0, lambda b: b[: at_put(b) + 27] + bytes([0x44]) + b[at_put(b) + 28 :]), "without the attachment"),
         ("a sample out of sequence", mutate(2, lambda b: b[:-2] + bytes([b[-2] ^ 1]) + b[-1:]), "not the talker's string"),
@@ -260,7 +268,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
 
     kinds = {
         kind: [i for i, line in enumerate(good) if line.startswith(f"routerlink {kind} ")]
-        for kind in ("fed", "sent", "sample", "pushes", "closed", "ok", "refused")
+        for kind in ("fed", "sent", "sample", "pushes", "closed", "ok", "short-id", "refused")
     }
     out: list[tuple[str, list[str]]] = [
         ("an empty transcript", []),
@@ -321,9 +329,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 54
+PINNED_CASES = 57
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 113
+PINNED_CONTROLS = 117
 
 
 def item_pins() -> tuple[int, int]:
