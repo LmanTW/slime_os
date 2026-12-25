@@ -259,7 +259,9 @@ impl<'k> OverLink<'k> {
 impl<'k, const H: usize, const N: usize, const R: usize> Core<'k, H, N, R> {
     /// Takes the link's notices and routes each sample to the holders subscribed to the subscription that
     /// matched. Returns how many samples it routed. A link whose session has other parameters than the core's
-    /// is refused before any notice is taken. This needs no [`OverLink`], because it queues nothing.
+    /// is refused before any notice is taken. This needs no [`OverLink`], because it queues nothing. A link
+    /// that joins fragments reports a joined sample as a stored one, which this routes only when it is lent
+    /// the heap: see [`drain_notices_with`](Self::drain_notices_with).
     pub fn drain_notices<
         L: ByteLink,
         const F: usize,
@@ -274,19 +276,57 @@ impl<'k, const H: usize, const N: usize, const R: usize> Core<'k, H, N, R> {
         link: &mut LinkOf<L, F, K, S, B, PP, QQ, E>,
         arena: &mut [u8],
     ) -> Result<usize, ServiceError> {
+        self.drain_notices_with(link, &[], arena)
+    }
+
+    /// As [`drain_notices`](Self::drain_notices), for a link that joins fragments. `heap` is the heap the link
+    /// was lent, and a stored sample lies in it at the bytes its notice names. The link reuses that cell for a
+    /// later message once the notice is taken, so each sample is copied into the arena before the next notice
+    /// is read. A stored sample the heap does not cover is taken off the link and routed to no holder.
+    pub fn drain_notices_with<
+        L: ByteLink,
+        const F: usize,
+        const K: usize,
+        const S: usize,
+        const B: usize,
+        const PP: usize,
+        const QQ: usize,
+        const E: usize,
+    >(
+        &mut self,
+        link: &mut LinkOf<L, F, K, S, B, PP, QQ, E>,
+        heap: &[u8],
+        arena: &mut [u8],
+    ) -> Result<usize, ServiceError> {
         self.check(link.session())?;
         self.check_arena(arena)?;
         let mut routed = 0;
         while let Some(notice) = link.next_notice() {
-            if let Notice::SampleDelivered(sample) = notice {
-                self.deliver_subscription(
-                    sample.subscription,
-                    sample.sequence,
-                    sample.timestamp,
-                    sample.payload(),
-                    arena,
-                );
-                routed += 1;
+            match notice {
+                Notice::SampleDelivered(sample) => {
+                    self.deliver_subscription(
+                        sample.subscription,
+                        sample.sequence,
+                        sample.timestamp,
+                        sample.payload(),
+                        arena,
+                    );
+                    routed += 1;
+                }
+                Notice::SampleStored(sample) => {
+                    let Some(payload) = heap.get(sample.start..sample.start + sample.len) else {
+                        continue;
+                    };
+                    self.deliver_subscription(
+                        sample.subscription,
+                        sample.sequence,
+                        sample.timestamp,
+                        payload,
+                        arena,
+                    );
+                    routed += 1;
+                }
+                _ => {}
             }
         }
         Ok(routed)
