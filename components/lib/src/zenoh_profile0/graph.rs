@@ -121,7 +121,8 @@ pub enum GraphNetwork<'a> {
         kind: Kind,
         id: u32,
     },
-    Final,
+    /// A DeclareFinal, and the id of the INTEREST it ends.
+    Final(u32),
     Push {
         key: WireKey<'a>,
         payload: &'a [u8],
@@ -141,6 +142,7 @@ pub struct GraphFrame<'a> {
     pub sn: u32,
     body: &'a [u8],
     bounds: Bounds,
+    client: bool,
 }
 
 impl<'a> GraphFrame<'a> {
@@ -148,6 +150,7 @@ impl<'a> GraphFrame<'a> {
         GraphNetworks {
             reader: Reader::new(self.body),
             bounds: self.bounds,
+            client: self.client,
         }
     }
 }
@@ -155,6 +158,7 @@ impl<'a> GraphFrame<'a> {
 pub struct GraphNetworks<'a> {
     reader: Reader<'a>,
     bounds: Bounds,
+    client: bool,
 }
 
 impl<'a> Iterator for GraphNetworks<'a> {
@@ -166,7 +170,7 @@ impl<'a> Iterator for GraphNetworks<'a> {
         }
         // `decode_graph_batch` validated every message, so an error here is unreachable; ending the
         // iteration is the safe answer if it ever were not.
-        match parse_graph_network(&mut self.reader, &self.bounds) {
+        match parse_graph_network(&mut self.reader, &self.bounds, self.client) {
             Ok(message) => Some(message),
             Err(_) => {
                 self.reader.at = self.reader.data.len();
@@ -294,14 +298,38 @@ fn empty_wire_expr_extension(reader: &mut Reader<'_>) -> Result<(), Refusal> {
     Ok(())
 }
 
+/// The declaration of a subscriber, a queryable or a token, after its sub-header byte `sub`.
+fn declared_entity<'a>(
+    reader: &mut Reader<'a>,
+    sub: u8,
+    bounds: &Bounds,
+) -> Result<GraphNetwork<'a>, Refusal> {
+    let tag = sub & ID_MASK;
+    let kind = Kind::from_tag(u64::from(tag)).ok_or(Refusal::UnsupportedMessage)?;
+    if sub & FLAG_Z != 0 && kind != Kind::Queryable {
+        return Err(Refusal::UnsupportedExtension);
+    }
+    let id = reader.leb(p::LEB128_MAX_BITS)?;
+    let key = wire_key(reader, sub & FLAG_BIT5 != 0, sub & FLAG_BIT6 != 0, bounds)?;
+    if kind == Kind::Token && key.suffix.is_some_and(|text| has_wildcard(text.as_bytes())) {
+        return Err(Refusal::WildcardKeyexpr);
+    }
+    if sub & FLAG_Z != 0 {
+        queryable_extension(reader)?;
+    }
+    Ok(GraphNetwork::Declare { kind, id, key })
+}
+
 fn declare<'a>(
     reader: &mut Reader<'a>,
     header: u8,
     bounds: &Bounds,
+    client: bool,
 ) -> Result<GraphNetwork<'a>, Refusal> {
     if header & FLAG_BIT5 != 0 {
-        // The interest flag carries an interest id, and the only declaration with it is a DeclareFinal.
-        reader
+        // The interest flag carries an interest id. A DeclareFinal ends the INTEREST of that id. A session with the client role
+        // also takes a token under it, which is how a router answers an INTEREST for the liveliness tokens.
+        let interest = reader
             .leb(p::LEB128_MAX_BITS)
             .map_err(|_| Refusal::UnsupportedMessage)?;
         if header & FLAG_BIT6 != 0 {
@@ -310,9 +338,13 @@ fn declare<'a>(
         if header & FLAG_Z != 0 {
             network_qos_extension(reader)?;
         }
-        return match reader.u8().map_err(|_| Refusal::UnsupportedMessage)? {
-            ID_D_FINAL => Ok(GraphNetwork::Final),
+        let sub = reader.u8().map_err(|_| Refusal::UnsupportedMessage)?;
+        return match sub {
+            ID_D_FINAL => Ok(GraphNetwork::Final(interest)),
             other if other & ID_MASK == ID_D_FINAL => Err(Refusal::MalformedMessage),
+            other if client && other & ID_MASK == ID_D_TOKEN => {
+                declared_entity(reader, other, bounds)
+            }
             _ => Err(Refusal::UnsupportedMessage),
         };
     }
@@ -343,21 +375,7 @@ fn declare<'a>(
                 super::KeyRef::Alias(_) => Err(Refusal::InvalidKeyexpr),
             }
         }
-        tag @ (ID_D_SUBSCRIBER | ID_D_QUERYABLE | ID_D_TOKEN) => {
-            let kind = Kind::from_tag(u64::from(tag)).ok_or(Refusal::UnsupportedMessage)?;
-            if sub & FLAG_Z != 0 && kind != Kind::Queryable {
-                return Err(Refusal::UnsupportedExtension);
-            }
-            let id = reader.leb(p::LEB128_MAX_BITS)?;
-            let key = wire_key(reader, sub & FLAG_BIT5 != 0, sub & FLAG_BIT6 != 0, bounds)?;
-            if kind == Kind::Token && key.suffix.is_some_and(|text| has_wildcard(text.as_bytes())) {
-                return Err(Refusal::WildcardKeyexpr);
-            }
-            if sub & FLAG_Z != 0 {
-                queryable_extension(reader)?;
-            }
-            Ok(GraphNetwork::Declare { kind, id, key })
-        }
+        ID_D_SUBSCRIBER | ID_D_QUERYABLE | ID_D_TOKEN => declared_entity(reader, sub, bounds),
         tag @ (ID_U_QUERYABLE | ID_U_TOKEN) => {
             if sub & (FLAG_BIT5 | FLAG_BIT6) != 0 {
                 return Err(Refusal::MalformedMessage);
@@ -491,10 +509,11 @@ fn liveliness_interest(key: &[u8]) -> bool {
 fn parse_graph_network<'a>(
     reader: &mut Reader<'a>,
     bounds: &Bounds,
+    client: bool,
 ) -> Result<GraphNetwork<'a>, Refusal> {
     let header = reader.u8()?;
     match header & ID_MASK {
-        ID_DECLARE => declare(reader, header, bounds),
+        ID_DECLARE => declare(reader, header, bounds, client),
         ID_PUSH => push(reader, header, bounds),
         ID_INTEREST => interest(reader, header, bounds),
         _ => Err(Refusal::UnsupportedMessage),
@@ -505,6 +524,7 @@ fn graph_frame<'a>(
     mut reader: Reader<'a>,
     header: u8,
     bounds: &Bounds,
+    client: bool,
 ) -> Result<GraphMessage<'a>, Refusal> {
     if header & FLAG_BIT5 == 0 {
         return Err(Refusal::UnsupportedMessage);
@@ -522,12 +542,13 @@ fn graph_frame<'a>(
     let body = Reader::new(&reader.data[reader.at..]);
     let mut check = body;
     while check.left() != 0 {
-        parse_graph_network(&mut check, bounds)?;
+        parse_graph_network(&mut check, bounds, client)?;
     }
     Ok(GraphMessage::Frame(GraphFrame {
         sn,
         body: body.data,
         bounds: *bounds,
+        client,
     }))
 }
 
@@ -555,7 +576,7 @@ fn decode_graph_batch_as<'a>(
     let mut reader = Reader::new(batch);
     let header = reader.u8()?;
     if header & ID_MASK == ID_FRAME {
-        return graph_frame(reader, header, bounds);
+        return graph_frame(reader, header, bounds, client);
     }
     decode_batch_in(batch, bounds, true, false, client, false, false).map(GraphMessage::Plain)
 }
@@ -681,6 +702,8 @@ enum Journal {
     Alias(usize),
     Declared(usize),
     Withdrawn(usize),
+    /// The INTEREST this side asked, ended by a DeclareFinal, restored whole if the FRAME is refused.
+    Asked(u32),
 }
 
 /// What a check of a joined key refuses: a wildcard where one is not allowed, or a malformed key.
@@ -728,6 +751,8 @@ pub struct GraphSessionOf<const A: usize, const D: usize, const B: usize> {
     decls: SlotTable<D, B>,
     /// The one INTEREST answered, by its id; the key is the resolved `@ros2_lv/<domain>/**`.
     interest: SlotTable<1, B>,
+    /// The id of the INTEREST this side wrote and no DeclareFinal has ended.
+    asked: Option<u32>,
     counts: Counts,
 }
 
@@ -784,6 +809,7 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
             aliases: SlotTable::new(),
             decls: SlotTable::new(),
             interest: SlotTable::new(),
+            asked: None,
             counts: Counts::default(),
         })
     }
@@ -892,6 +918,28 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
         out: &mut [u8],
     ) -> Result<GraphOutcome, GraphError> {
         let outcome = self.inner.send_declare_subscriber(id, key, out)?;
+        Ok(self.plain(&outcome))
+    }
+
+    /// The id of the INTEREST this side wrote that no DeclareFinal has ended, or `None`.
+    pub const fn interest_outstanding(&self) -> Option<u32> {
+        self.asked
+    }
+
+    /// Writes a FRAME with an INTEREST for the liveliness tokens under `key`, of the mode current and future. Only a session
+    /// with the client role writes one, and one is outstanding at a time. The router answers with key aliases, tokens that
+    /// carry `interest`, and a DeclareFinal, which this session takes.
+    pub fn send_interest(
+        &mut self,
+        interest: u32,
+        key: &str,
+        out: &mut [u8],
+    ) -> Result<GraphOutcome, GraphError> {
+        if self.asked.is_some() {
+            return Err(SessionError::RequestLimit.into());
+        }
+        let outcome = self.inner.graph_send_interest(interest, key, out)?;
+        self.asked = Some(interest);
         Ok(self.plain(&outcome))
     }
 
@@ -1007,6 +1055,7 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
                     self.aliases.clear();
                     self.decls.clear();
                     self.interest.clear();
+                    self.asked = None;
                 }
                 _ => {}
             }
@@ -1063,7 +1112,7 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
                     let (declared, at) = match *change {
                         Journal::Declared(at) => (true, at),
                         Journal::Withdrawn(at) => (false, at),
-                        Journal::Alias(_) | Journal::Interest(_) => continue,
+                        Journal::Alias(_) | Journal::Interest(_) | Journal::Asked(_) => continue,
                     };
                     let held = if declared {
                         self.decls.get(at)
@@ -1102,6 +1151,7 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
                         Journal::Declared(at) => self.decls.remove(at),
                         Journal::Withdrawn(at) => self.decls.restore(at),
                         Journal::Interest(at) => self.interest.remove(at),
+                        Journal::Asked(id) => self.asked = Some(id),
                     }
                 }
                 Err(error)
@@ -1207,7 +1257,13 @@ impl<const A: usize, const D: usize, const B: usize> GraphSessionOf<A, D, B> {
                         _ => counts.untoken += 1,
                     }
                 }
-                GraphNetwork::Final => counts.finals += 1,
+                GraphNetwork::Final(id) => {
+                    counts.finals += 1;
+                    if self.asked == Some(id) {
+                        note(journal, used, Journal::Asked(id))?;
+                        self.asked = None;
+                    }
+                }
                 GraphNetwork::Push {
                     key, attachment, ..
                 } => {

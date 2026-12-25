@@ -366,6 +366,23 @@ impl<
         self.queue(outcome.batch(&body))
     }
 
+    /// Queues an INTEREST for the liveliness tokens under `key`, of the mode current and future. Only a link with the client
+    /// role writes one. The session holds the tokens and key aliases the router answers with, and the owner reads them from it.
+    pub fn ask_for_tokens(
+        &mut self,
+        handle: GraphHandle,
+        interest: u32,
+        key: &str,
+    ) -> Result<(), GraphLinkError> {
+        self.check(handle)?;
+        if self.send_len != 0 {
+            return Err(GraphLinkError::SendBusy);
+        }
+        let mut body = [0u8; FRAMED];
+        let outcome = self.session.send_interest(interest, key, &mut body)?;
+        self.queue(outcome.batch(&body))
+    }
+
     /// Queues the declaration of the liveliness token `id` under `key`.
     pub fn declare_token(
         &mut self,
@@ -635,3 +652,7 @@ mod put_tests;
 #[cfg(test)]
 #[path = "zenoh_rmw_link/token_tests.rs"]
 mod token_tests;
+
+#[cfg(test)]
+#[path = "zenoh_rmw_link/interest_tests.rs"]
+mod interest_tests;
