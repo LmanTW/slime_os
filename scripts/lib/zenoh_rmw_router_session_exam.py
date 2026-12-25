@@ -68,6 +68,24 @@ def hexed(raw: bytes) -> str:
     return raw.hex() if raw else "-"
 
 
+# For each refusal, the state of the session after it and the id of the request it still holds forwarded. The three that forward
+# first hold the id the first captured REQUEST carries, and a refusal leaves it.
+REFUSAL_STATE = {
+    "plain-session-cannot-send-a-routed-message": ("open", "none"),
+    "router-cannot-send-before-it-is-open": ("idle", "none"),
+    "router-cannot-send-an-empty-message": ("open", "none"),
+    "plain-session-refuses-the-answer-of-a-server": ("open", "none"),
+    "router-refuses-an-answer-nobody-forwarded": ("open", "none"),
+    "router-refuses-an-answer-under-another-id": ("open", "1"),
+    "router-refuses-a-second-answer-after-the-end": ("open", "1"),
+    "router-refuses-an-end-nobody-forwarded": ("open", "none"),
+    "router-refuses-an-end-under-another-id": ("open", "1"),
+    "router-refuses-an-answer-with-no-attachment": ("open", "1"),
+    "router-refuses-an-answer-under-an-unknown-key": ("open", "1"),
+    "plain-session-refuses-an-end-nobody-asked-for": ("open", "none"),
+}
+
+
 def runs() -> tuple[tuple, ...]:
     return data.RUNS
 
@@ -86,6 +104,14 @@ def sent_frames(run) -> list[tuple[str, bytes]]:
             out.append((f"forwarded-{number}", bytes.fromhex(run[1][5][number])))
             out.append((f"replied-{number}", bytes.fromhex(run[2][5][number])))
     return out
+
+
+def payload_of(response: bytes) -> bytes:
+    """The payload of a RESPONSE that carries the service attachment: the bytes after the attachment and the payload's length."""
+    at = response.rindex(bytes([0x43, 0x21])) + 2 + 33
+    size, after = zenoh_wire.read_leb128(response, at)
+    _need(after + size == len(response), "a RESPONSE whose payload does not end the message")
+    return response[after:]
 
 
 def answer_parts(run, number: int) -> tuple[bytes, bytes]:
@@ -198,15 +224,19 @@ def good_lines() -> list[str]:
             frame = bytes.fromhex(run[1][5][number])
             lines.append(f"{KIND} forwarded {name} {number} sn={forward.frame_parts(frame)[0]} frame={hexed(frame)}")
             response, final = answer_parts(run, number)
+            # The session raises one reply and one end, delivers the payload of the RESPONSE, made no request of its own, and holds
+            # no forwarded id once the end has come.
             lines.append(
-                f"{KIND} answered {name} {number} reply-id={forward.request_id(response)} final-id={forward.request_id(final)} "
+                f"{KIND} answered {name} {number} events=1+1 reply-id={forward.request_id(response)} "
+                f"final-id={forward.request_id(final)} payload={hexed(payload_of(response))} own-request=none forwarded=none "
                 f"response={hexed(response)} final={hexed(final)}"
             )
             reply = bytes.fromhex(run[2][5][number])
             lines.append(f"{KIND} replied {name} {number} sn={forward.frame_parts(reply)[0]} frame={hexed(reply)}")
         lines.append(f"{KIND} ok {name}")
     for label, cls, raw in refused_inputs():
-        lines.append(f"{KIND} refused {label} {cls} {hexed(raw)}")
+        state, forwarded = REFUSAL_STATE[label]
+        lines.append(f"{KIND} refused {label} {cls} state={state} forwarded={forwarded} {hexed(raw)}")
     return lines
 
 
@@ -305,6 +335,23 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         index = next(i for i in kinds["refused"] if good[i].split(" ")[3] == cls)
         other = next(c for c in classes if c != cls)
         out.append((f"the {good[index].split(' ')[2]} refusal reported as {other}", replaced(index, good[index].replace(f" {cls} ", f" {other} ", 1))))
+    answered_first = kinds["answered"][0]
+    out += [
+        ("an answer that raised no events", replaced(answered_first, good[answered_first].replace("events=1+1", "events=0+0", 1))),
+        ("an answer that raised a reply and no end", replaced(answered_first, good[answered_first].replace("events=1+1", "events=1+0", 1))),
+        ("an answer that raised two replies", replaced(answered_first, good[answered_first].replace("events=1+1", "events=2+1", 1))),
+        ("an answer that delivered another payload", replaced(answered_first, re.sub(r"payload=\w+", "payload=00", good[answered_first], count=1))),
+        ("an answer that delivered no payload", replaced(answered_first, re.sub(r"payload=\w+", "payload=-", good[answered_first], count=1))),
+        ("an answer that left a request of its own", replaced(answered_first, good[answered_first].replace("own-request=none", "own-request=1", 1))),
+        ("an answer that kept the forwarded id", replaced(answered_first, good[answered_first].replace("forwarded=none", "forwarded=1", 1))),
+    ]
+    for index in kinds["refused"]:
+        fields = good[index].split(" ")
+        state_at = next(n for n, field in enumerate(fields) if field.startswith("state="))
+        other_state = "state=idle" if fields[state_at] != "state=idle" else "state=open"
+        other_id = "forwarded=none" if fields[state_at + 1] != "forwarded=none" else "forwarded=1"
+        out.append((f"the {fields[2]} refusal in another state", [*good[:index], " ".join([*fields[:state_at], other_state, *fields[state_at + 1 :]]), *good[index + 1 :]]))
+        out.append((f"the {fields[2]} refusal holding another forwarded id", [*good[:index], " ".join([*fields[: state_at + 1], other_id, *fields[state_at + 2 :]]), *good[index + 1 :]]))
     first, second = kinds["forwarded"][0], kinds["forwarded"][1]
     answered = kinds["answered"][0]
     replied = kinds["replied"][0]
@@ -352,7 +399,7 @@ def all_controls() -> int:
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
 PINNED_CASES = 31
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 82
+PINNED_CONTROLS = 113
 
 
 def item_pins() -> tuple[int, int]:

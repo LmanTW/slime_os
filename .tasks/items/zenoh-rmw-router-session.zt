@@ -22,22 +22,22 @@ item :: s.Item = (h.task "01a2ac59-f9cd-7137-acaa-6ab88bfbe1ad" "zenoh-rmw-route
         "A session with the router role writes one FRAME that holds a message the owner built, at the session's next sequence number, and spends the number. For each captured run it writes the FRAME the router wrote to the server for each forwarded call, to the caller for each reply, and to the caller for a call no complete queryable matched, byte for byte, sequence number included."
         { "zenoh_rmw_router_session_check"; };
       h.req "router-takes-the-answer-of-a-server"
-        "A session with the router role takes the RESPONSE of a service call, whose put carries the attachment, and its RESPONSE_FINAL, under the id of the REQUEST it wrote with `send_routed`, and under no other. It makes no request of its own. It resolves the key of the RESPONSE, raises one `ReplyDelivered` and one `QueryFinished` under that id, and the messages equal the RESPONSE and RESPONSE_FINAL the server wrote. The end clears the id, so a second answer under it is refused."
+        "A session with the router role takes the RESPONSE of a service call, whose put carries the attachment, and its RESPONSE_FINAL, under the id of the REQUEST it wrote with `send_routed`, and under no other. It makes no request of its own. It resolves the key of the RESPONSE and raises one `ReplyDelivered`, which carries the payload of the RESPONSE, and one `QueryFinished` under that id. The messages equal the RESPONSE and RESPONSE_FINAL the server wrote. The session holds no request of its own after the answer, and the end clears the forwarded id, so a second answer under it is refused. The transcript prints the event counts, the payload, the request of its own and the forwarded id."
         { "zenoh_rmw_router_session_check"; };
       h.req "router-refuses-what-it-cannot-forward"
-        "A session with the router role refuses a write before it is open as `not-open` and an empty message as `encode`. It refuses, as `unexpected-message`, a RESPONSE or a RESPONSE_FINAL when it forwarded no call and under another id than the call it forwarded, and a RESPONSE with no attachment. It refuses a RESPONSE under a key it cannot resolve as `invalid-keyexpr`. A session with no router role refuses a write as `invalid-config`, the RESPONSE of a service call as `unsupported-message` and a RESPONSE_FINAL with no request outstanding as `unexpected-message`. The exam fixes these classes and the bytes each refusal was fed."
+        "A session with the router role refuses a write before it is open as `not-open` and an empty message as `encode`. It refuses, as `unexpected-message`, a RESPONSE or a RESPONSE_FINAL when it forwarded no call and under another id than the call it forwarded, and a RESPONSE with no attachment. It refuses a RESPONSE under a key it cannot resolve as `invalid-keyexpr`. A session with no router role refuses a write as `invalid-config`, the RESPONSE of a service call as `unsupported-message` and a RESPONSE_FINAL with no request outstanding as `unexpected-message`. The exam fixes these classes, the bytes each refusal was fed, the state of the session after it and the forwarded id it still holds."
         { "zenoh_rmw_router_session_check"; };
       h.req "defaults-unchanged"
         "A session built as before decodes and encodes exactly as before. The queries, stock, session, router, router-link, caller, service, service-link, link-caller, router-forward and router-decoder exams are reproduced unchanged."
         { "zenoh_queries_check"; "zenoh_stock_check"; "zenoh_session_check"; "zenoh_router_check"; "zenoh_router_link_check"; "zenoh_rmw_caller_check"; "zenoh_rmw_service_check"; "zenoh_rmw_service_link_check"; "zenoh_rmw_link_caller_check"; "zenoh_rmw_router_forward_check"; "zenoh_rmw_router_decoder_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 82 corrupted records before it judges the real run: transcript mutations and corrupted captures."
+        "The judge refuses 113 corrupted records before it judges the real run: transcript mutations and corrupted captures."
         { "zenoh_rmw_router_session_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_router_session_check" {
         h.count "casesObserved" 31;
-        h.count "negativeControlsRefused" 82;
+        h.count "negativeControlsRefused" 113;
       };
       h.observed "zenoh_queries_check";
       h.observed "zenoh_stock_check";
