@@ -203,7 +203,19 @@ fn inbound() -> Result<(), String> {
     let mut delivered = 0usize;
     let deadline = Instant::now() + DEADLINE;
     while delivered < SAMPLES && Instant::now() < deadline {
-        pump(&mut link, start).map_err(|error| format!("the link failed: {error:?}"))?;
+        if let Err(error) = pump(&mut link, start) {
+            let batch: Vec<String> = link
+                .last_received_batch()
+                .iter()
+                .map(|byte| format!("{byte:02x}"))
+                .collect();
+            eprintln!(
+                "zenoh-live: last received batch ({} bytes): {}",
+                batch.len(),
+                batch.join(" ")
+            );
+            return Err(format!("the link failed: {error:?}"));
+        }
         while let Some(notice) = link.next_notice() {
             match notice {
                 Notice::SampleDelivered(sample) => {
