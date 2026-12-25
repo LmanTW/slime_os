@@ -761,7 +761,7 @@ zenoh_service_hostile_check:
 # Judges the stack depth the Zenoh service measures on seL4. The service fills 61440 bytes of its stack with a known byte, and
 # prints one line at exit with the depth the run reached. The judge requires the paint, the line and the declared stack in
 # the source, and then boots `sel4-zenoh-service-four` and requires the depth to exceed the unpainted part and not exceed the
-# declared 32768 bytes. The expectation is scripts/lib/zenoh_stack_boot_exam.py. The recipe is in no aggregate. It fails until
+# declared stack. The expectation is scripts/lib/zenoh_stack_boot_exam.py. The recipe is in no aggregate. It fails until
 # the service prints the line.
 [group('hardware')]
 zenoh_stack_boot_check:
@@ -769,7 +769,7 @@ zenoh_stack_boot_check:
 
 # Judges the stack line that the Zenoh service prints in `sel4-zenoh-service` and in `sel4-zenoh-service-fault`. It boots each
 # composition and requires the line to be the last line of the service, with a depth above the unpainted part and at most the
-# declared 32768 bytes. Each transcript must also pass the judge of its composition, so the line weakens neither. The expectation
+# declared stack. Each transcript must also pass the judge of its composition, so the line weakens neither. The expectation
 # is scripts/lib/zenoh_stack_compositions_exam.py. The recipe is in no aggregate. The service already prints the line.
 [group('hardware')]
 zenoh_stack_compositions_check:

@@ -544,6 +544,12 @@ fn same(left: &[u8], right: &[u8]) -> bool {
             == 0
 }
 
+/// The header of the INTEREST a client writes for the tokens: the id 25, the mode current and future in bits 6:5 and the
+/// extension flag, then the options byte `0x79` (key expressions and tokens, restricted and named) and the QoS value 8.
+const INTEREST_HEADER: u8 = 25 | (3 << 5) | 0x80;
+const INTEREST_OPTIONS: u8 = 0x79;
+const INTEREST_QOS: u8 = 8;
+
 fn put_byte(out: &mut [u8], at: &mut usize, byte: u8) -> Result<(), SessionError> {
     *out.get_mut(*at).ok_or(EncodeError::OutputTooSmall)? = byte;
     *at += 1;
@@ -953,6 +959,46 @@ impl<const K: usize, const S: usize, const B: usize, const E: usize, const R: us
         // The FRAME that asked for the answer is being applied at `now_ms`, and the clock is stamped when
         // it is committed, so the answer restarts the keep-alive from this time and not the previous one.
         self.sent_now(now_ms);
+        Ok(Outcome::sending(at))
+    }
+
+    /// A graph session's INTEREST for the liveliness tokens under `key`: one reliable FRAME with one INTEREST of the mode
+    /// current and future, the options byte `0x79`, the key in the global scope and the network QoS extension. Only a session
+    /// with the client role writes one. The sequence number is spent only when the frame was built.
+    pub(super) fn graph_send_interest<'a>(
+        &mut self,
+        interest: u32,
+        key: &str,
+        out: &mut [u8],
+    ) -> Result<Outcome<'a, E>, SessionError> {
+        if !self.client {
+            return Err(SessionError::InvalidConfig);
+        }
+        if self.state != State::Open {
+            return Err(SessionError::NotOpen);
+        }
+        let mut at = 0;
+        put_byte(out, &mut at, p::ID_FRAME as u8 | p::FLAG_BIT5 as u8)?;
+        put_leb(out, &mut at, self.tx_sn)?;
+        put_byte(out, &mut at, INTEREST_HEADER)?;
+        put_leb(out, &mut at, interest)?;
+        put_byte(out, &mut at, INTEREST_OPTIONS)?;
+        put_leb(out, &mut at, 0)?;
+        put_leb(
+            out,
+            &mut at,
+            u32::try_from(key.len()).map_err(|_| Refusal::OverBound)?,
+        )?;
+        for byte in key.as_bytes() {
+            put_byte(out, &mut at, *byte)?;
+        }
+        put_byte(out, &mut at, p::EXT_QOS_NETWORK as u8)?;
+        put_byte(out, &mut at, INTEREST_QOS)?;
+        if at > self.send_body_max() {
+            return Err(EncodeError::BatchTooLarge.into());
+        }
+        self.tx_sn = self.tx_sn.wrapping_add(1);
+        self.sent_now(self.now_ms);
         Ok(Outcome::sending(at))
     }
 

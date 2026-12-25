@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2a87a-1e90-77e6-bc10-5f010054c379" "zenoh-stack-dec
   "The Zenoh service declares a stack that covers its need, and its exams read it from main.rs"
   "The service declares a stack of 32768 bytes as `STACK_BYTES` in `main.rs`, and its measured need is 37304 bytes, so `zenoh_service_stack_check` fails. It has failed since #1408 and every later ROS service feature added to it. Three exams also write the number 32768 as text: the stack boot exam, the four-holder exam and the version 3 reader exam, and the stack compositions exam judges through the first. A raise of the stack would need a planning change for each of them, and each time it moves. This item does two things. In the planning pull request the three exams read `STACK_BYTES` from `main.rs` through `zenoh_stack_exam.declared_stack`, with no value changed. In the implementation pull request the service declares 49152 bytes, which covers the need with room and stays below the 65536 bytes the runtime reserves.")
   with {
+    intent = #active;
     supersedes = {
       "01a2169b-24fe-7081-af19-d16e67b2a535/the-service-prints-one-line";
       "01a2169b-24fe-7081-af19-d16e67b2a535/the-run-fits-the-declared-stack";

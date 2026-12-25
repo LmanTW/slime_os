@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2ab91-6e8b-70d8-9f65-981c70406c02" "zenoh-stack-lit
   "The compositions exam refuses a used stack one above the declared stack, whatever it is"
   "`zenoh_stack_compositions_exam.py` builds its control 'used one byte above the declared stack' with the literal `used=32769`. That is one above the stack the service declared when the control was written, and it stops being one above once the declared stack rises. At 49152 the judge accepts the line, so the control fails. `zenoh-stack-declared` made the exams read the declared stack from `main.rs` and missed this literal. This item writes the value as `boot.DECLARED + 1`, so the control is one above the declared stack at any value. No count changes.")
   with {
+    intent = #active;
     depends = { "01a2a87a-1e90-77e6-bc10-5f010054c379"; };
     owns = {
       "scripts/lib/zenoh_stack_compositions_exam.py";

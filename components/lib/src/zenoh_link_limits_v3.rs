@@ -69,7 +69,7 @@ pub const SERVICE: LinkLimits = LinkLimits {
         max_keys: 2,
         max_subscribers: 2,
         outstanding_samples: 4,
-        stack_bytes: 32_768,
+        stack_bytes: 49_152,
         ..DEMO
     }),
     local_subscriptions: 3,

@@ -58,7 +58,7 @@
       object = "sha256:zenoh-service";
       role = "service";
       spawnBudget = 0;
-      stackBytes = 32768;
+      stackBytes = 49152;
     };
   ];
   formatVersion = 1;
@@ -465,7 +465,7 @@
         localSubscriptions = 3;
         ringSlots = 4;
         sampleBytes = 12;
-        stackBytes = 32768;
+        stackBytes = 49152;
       };
     };
   ];

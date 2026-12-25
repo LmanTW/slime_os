@@ -32,7 +32,7 @@ a value that stays in the component, and the reason is in the last column.
 | `ROWS` | 6 | `main.rs` | build ceiling, generation declares at most | Also sizes `TABLE_BYTES` and `PAGE_ROWS`. |
 | `SLOTS` | 4 | `main.rs` | build ceiling, generation declares at most | Equal to the record now, because the core fixes it. |
 | `PAYLOAD` | 12 | `main.rs` | link, then generation | A second literal 12 is `SERVICE.payload_bytes`. `CEILINGS.sample_bytes`, `Core`, `OverLink`, the `Link` type and `holders.rs` use the constant. |
-| `STACK_BYTES` | 32768 | `main.rs` | link | Repeated in `SERVICE.stack_bytes`. |
+| `STACK_BYTES` | 49152 | `main.rs` | link | Repeated in `SERVICE.stack_bytes`. |
 | `CEILINGS.local_subscriptions` | 3 | `main.rs` | link | Repeated in `SERVICE.local_subscriptions`. |
 | `Link` type arguments | 514, 2, 5, 129, 12, 8, 4 | `main.rs` | build | Repeat `SERVICE` by hand. `with_params` refuses a mismatch at start. |
 | `max_keys`, `max_subscribers`, `outstanding_samples` | 2, 2, 4 | `zenoh_link_limits_v3.rs` | link | Already one place. |

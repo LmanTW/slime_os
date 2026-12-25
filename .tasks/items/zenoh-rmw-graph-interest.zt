@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2ab93-fbe0-7222-972d-16d796c59670" "zenoh-rmw-graph
   "A client-role graph link asks a router for the liveliness tokens"
   "A router tells a client which liveliness tokens exist only when the client asks with an INTEREST. A stock client asks for `@ros2_lv/<domain>/**` before anything else. The graph link with the client role writes none, so it never learns of a node that declared its tokens before it connected. A graph session also refuses what a router answers. After an interest id it takes a DeclareFinal and no token. A graph link ends on any session refusal, so a link that wrote the INTEREST would close on the first answer. A host client announcing 512 bytes wrote the INTEREST at a live `rmw_zenohd` while a stock `talker` held its tokens. The router wrote seven FRAMEs of 17 to 478 bytes, with 11 key aliases, 11 tokens and one DeclareFinal. This item has the link write the INTEREST and the session hold what the router answers.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_profile0/graph.rs";
       "components/lib/src/zenoh_profile0/session.rs";

@@ -21,7 +21,7 @@
     { name = "init"; executable = "init"; };
     { name = "zenoh-supervisor"; executable = "zenoh-supervisor"; dependencies = []; };
     { name = "network-service"; executable = "network-service"; dependencies = []; owner = "zenoh-supervisor"; autostart = false; health = "optional"; bufferBytePages = 4; bufferCount = 4; mappingCount = 4; loanCount = 4; };
-    { name = "zenoh-service"; executable = "zenoh-service"; dependencies = []; owner = "zenoh-supervisor"; autostart = false; health = "optional"; bufferBytePages = 6; bufferCount = 6; mappingCount = 8; loanCount = 6; zenohLimits = { holders = 3; ringSlots = 4; sampleBytes = 12; keyBytes = 129; localSubscriptions = 3; stackBytes = 32768; }; };
+    { name = "zenoh-service"; executable = "zenoh-service"; dependencies = []; owner = "zenoh-supervisor"; autostart = false; health = "optional"; bufferBytePages = 6; bufferCount = 6; mappingCount = 8; loanCount = 6; zenohLimits = { holders = 3; ringSlots = 4; sampleBytes = 12; keyBytes = 129; localSubscriptions = 3; stackBytes = 49152; }; };
     { name = "zenoh-peer"; executable = "zenoh-peer"; dependencies = []; owner = "zenoh-supervisor"; autostart = false; health = "optional"; mappingCount = 2; loanCount = 2; };
     { name = "alpha"; executable = "zenoh-holder-publisher"; dependencies = []; owner = "zenoh-supervisor"; autostart = false; health = "optional"; mappingCount = 2; loanCount = 2; };
     { name = "beta"; executable = "zenoh-holder-subscriber"; dependencies = []; owner = "zenoh-supervisor"; autostart = false; health = "optional"; mappingCount = 2; loanCount = 2; };

@@ -436,11 +436,11 @@ received each once. The service refused `beta`'s publish once, and every instanc
 
 The service measures its own stack on seL4. `main` fills the runtime's stack with `0xa5`, from 512 bytes below its frame down
 to 61440 bytes below the top. At exit the service reads the lowest byte the run changed and prints
-`[zenoh-service] stack used=<n> span=61440 above=<a> declared=32768`. `used` counts from the top of the stack, so it includes
+`[zenoh-service] stack used=<n> span=61440 above=<a> declared=49152`. `used` counts from the top of the stack, so it includes
 the frame of `main`. `above` is the part the fill does not cover. The top is the value of `__sel4_runtime_common__stack_bottom`,
 because the entry code loads that value into the stack pointer. A first prototype took the address of the symbol and faulted.
-In one boot of `sel4-zenoh-service-four` the line read `used=20176`, against the 32768 declared. Three boots of an earlier build
-read 19840. `just zenoh_stack_boot_check` judges the line: `used` must exceed `above` and must not exceed the declared stack. The
+In one boot of `sel4-zenoh-service-four` the line read `used=20176`, against the 32768 the service declared then. Three boots of an
+earlier build read 19840. In one boot at the declared 49152 the line read `used=22368`. `just zenoh_stack_boot_check` judges the line: `used` must exceed `above` and must not exceed the declared stack. The
 judge does not pin the number. The image builds in release with `opt-level = "s"`, so the figure is not the host test's figure.
 The service prints the line in every composition that runs it. `just zenoh_stack_compositions_check` boots
 `sel4-zenoh-service` and `sel4-zenoh-service-fault` and judges the line in each. It requires the line to be the last line of the
@@ -492,7 +492,7 @@ two offers leaves the link open after 16 refused offers. The holder is told the 
 queued. No test shows whether a later pump delivers it. A host test of the roster replays
 eight scripted scenarios of a holder that dies, never attaches or never detaches. A host test measures the stack. At the built
 size of 4 holders and 6 rows the need is about 24900 bytes. At 4 holders, 6 rows and 64-byte samples it is about 26100 bytes.
-The declared stack is 32768 bytes. The measured depth of the call path varies by tens of bytes between runs, and the judge
+The declared stack is 49152 bytes. The measured depth of the call path varies by tens of bytes between runs, and the judge
 bounds it and does not pin it. The measurement is a debug build on x86_64 and covers the frames of the core, the link, the
 server and the arrays of `main`.
 
@@ -870,7 +870,8 @@ ends on any session refusal. A refused `INIT_ACK` therefore closes the graph lin
 awaiting its `INIT_ACK`.
 
 The graph link with the role writes the client `INIT_SYN`, the `OPEN_SYN` that echoes the router's cookie and the
-subscription of its owner. It delivers the samples a router forwards. It writes no `INTEREST`. It writes a Put through
+subscription of its owner. It delivers the samples a router forwards. It writes an `INTEREST` only when asked, through
+`ask_for_tokens`. It writes a Put through
 `send_put` on a key its peer declared no subscriber for. A graph session with no client role still refuses that Put as
 `undeclared-key`.
 
@@ -900,6 +901,26 @@ for each step. The bytes equal what the plain client-role link writes, because t
 The exam judges 20 cases and 5 refusals, and refuses 68 corrupted records. A probe against a live `rmw_zenohd` showed the
 need. Before the change the first Put was `undeclared-key` and a stock `listener` heard none. After it the link wrote six
 Puts and the listener heard all six. The probe is not a checked-in run.
+
+`GraphLinkOf::ask_for_tokens` asks a router which liveliness tokens exist. It writes one `FRAME` at the next sequence number.
+The caller names the interest id and the key. The `FRAME` holds one `INTEREST` with that id and key, mode current and future,
+options `0x79`, behind the QoS extension `21 08`. The exam asks with id 4 and the key `@ros2_lv/0/**`. A router answers an `INTEREST` of that mode with each token once. Each token carries its own key
+alias and the interest id. The link writes no `INTEREST` of mode current, because the answer to the mode current carries the same tokens
+under id 0. The call refuses a link with no client role as `invalid-config`. It refuses a link not yet open as `not-open`. It
+refuses a link with a held batch as `send-busy`. A call made while an `INTEREST` is outstanding gets `request-limit`, which no exam judges. A
+refused call writes no byte.
+
+After an interest flag, a graph session with the client role takes a `DECLARE_TOKEN` as well as a `DeclareFinal`. A session
+with no client role still takes the `DeclareFinal` alone and refuses a token as `unsupported-message`. The session holds one
+outstanding `INTEREST`, and the `DeclareFinal` with that id ends it. A session with the role takes a token under any
+interest id, so the role gates the token and the outstanding id does not.
+
+`scripts/lib/zenoh_rmw_graph_interest_exam.py` judges the call. The Rust test
+`zenoh_rmw_link::interest_tests::the_graph_interest_exam` feeds the capture of one `rmw_zenohd` run. The capture holds a stock
+`talker`, seven answer `FRAME`s, 11 key aliases, 11 tokens and one `DeclareFinal`. The link holds the 11 token keys the
+capture names. The exam also prints what a decoder with no client role does with each of the seven answer batches. The exam
+judges 13 cases and 4 refusals, and refuses 86 corrupted records. The capture is one run on one host. It holds no answer to the
+mode current and no token declared after the answer, and it is not a stock client. The slice runs on the host with no router.
 
 ### Answering an INTEREST
 
@@ -1670,9 +1691,11 @@ answers an INIT_ACK and an OPEN_ACK. `just zenoh_serial_acceptor_check` judges i
 requires the bytes the guest wrote to equal the three frames and the answer to equal the two. It pins no count of executables,
 grants or slots for the root.
 
-No record of `sel4_serial_link_graph_check` exists on the evidence branch yet, so no booted run of the node has been observed. The
-stack of 32768 bytes comes from the host sizes of the link and the adapter and is not measured on seL4. The arm does not show that
-the node is running when the shell answers.
+The evidence branch holds signed CI records of `sel4_serial_link_graph_check` with `passed = true`, the first observed on 2026-12-24.
+Each counts 3 cases and 110 bytes, so the booted node wrote the three frames and read the two answers. The branch keys a record by
+closure digest, so a later change to a closure input adds another record. The stack of 32768 bytes comes from the
+host sizes of the link and the adapter and is not measured on seL4. The runs passed with it, and no run measures the margin. The
+arm does not show that the node is running when the shell answers.
 
 ## Limitations
 
@@ -1765,8 +1788,8 @@ the node is running when the shell answers.
 - `just zenoh_serial_acceptor_check` — the host acceptor of the serial link plane reads an honest connector in 5 chunkings and refuses
   79 corrupted ones. They include a flip of every byte of the three frames, a CLOSE of another reason, and a frame after the CLOSE;
 - `just sel4_serial_link_graph_check` — boots `sel4-serial-link` and judges the node's four lines and both ends of the second serial
-  port: 3 frames read and 110 bytes verified. The gate-control suite refuses 12 corrupted records of that evidence. It has not
-  run on `main`;
+  port: 3 frames read and 110 bytes verified. The gate-control suite refuses 12 corrupted records of that evidence. Signed CI
+  records show it passing;
 - `just zenoh_serial_device_check` — 35 lines a Rust test prints from the device binding: 16 writes, 15 reads and 4 end lines. One
   write and one read send no byte. The first end line runs a connector link, and the second runs the adapter, both over
   `pl011_serve::serve` and a fake port. The last two call the binding over `serve` with no port. The judge builds each request from the
@@ -1833,6 +1856,9 @@ the node is running when the shell answers.
 - `just zenoh_rmw_graph_token_check` — a graph link with the client role declares the node and publisher tokens of
   `slime_node` and withdraws one, through the handshakes of two `rmw_zenohd` runs: 26 cases, 6 refusals and 87 controls. No
   router runs, and a graph link with no role still writes none; explicit, not part of `all`;
+- `just zenoh_rmw_graph_interest_check` — a graph link with the client role writes one `INTEREST` for the liveliness tokens
+  and takes a router's answer of seven `FRAME`s: 13 cases, 4 refusals and 86 controls. No router runs, and a graph session
+  with no role still refuses a token; explicit, not part of `all`;
 - `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 50 cases, 4
   refusals and 113 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
 - `just zenoh_scouting_check` — a codec for the SCOUT and HELLO datagrams of Zenoh scouting against the bytes a stock

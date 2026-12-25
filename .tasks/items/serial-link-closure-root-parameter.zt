@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2a650-59ca-757d-a9fc-257009864fb8" "serial-link-clo
   "The closure generator gives the serial link composition the root parameter its plane types through"
   "The composition `sel4-serial-link` runs the same interactive plane as `sel4-serial`, and its gate types `(+ 1 1)` at Slisp over the emulated keyboard. `ROOT_PARAMETERS` in `scripts/generate/generate-system-image-closures.py` lists the root parameters of each closure. It has no entry for `sel4-serial-link`, so the generator writes that closure without `qemuKeyboard` and the closure check reports the source as stale. The file grades bound targets, so an implementation pull request may not change it. This item adds the entry.")
   with {
+    intent = #active;
     depends = { "01a2a35f-378d-75b9-b2c7-0935dd0fb004"; };
     owns = {
       "scripts/generate/generate-system-image-closures.py";
