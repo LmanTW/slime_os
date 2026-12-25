@@ -209,22 +209,24 @@ pub(super) fn init_extensions(reader: &mut Reader<'_>) -> Result<(), Refusal> {
 }
 
 fn leb64(reader: &mut Reader<'_>) -> Result<u64, Refusal> {
-    let mut value: u64 = 0;
-    for count in 0..10u32 {
-        let byte = reader.u8()?;
-        let low = u64::from(byte & 0x7F);
-        if count == 9 && low > 1 {
-            return Err(Refusal::Leb128Overflow);
-        }
-        value |= low << (7 * count);
-        if byte & 0x80 == 0 {
-            if count > 0 && byte == 0 {
-                return Err(Refusal::Leb128Noncanonical);
+        let mut value: u64 = 0;
+        for count in 0..9u32 {
+            let byte = reader.u8()?;
+            if count == 8 {
+                if byte == 0 {
+                    return Err(Refusal::Leb128Noncanonical);
+                }
+                return Ok(value | u64::from(byte) << 56);
             }
-            return Ok(value);
+            value |= u64::from(byte & 0x7F) << (7 * count);
+            if byte & 0x80 == 0 {
+                if count > 0 && byte == 0 {
+                    return Err(Refusal::Leb128Noncanonical);
+                }
+                return Ok(value);
+            }
         }
-    }
-    Err(Refusal::Leb128Overflow)
+        Err(Refusal::Leb128Overflow)
 }
 
 fn has_wildcard(bytes: &[u8]) -> bool {
