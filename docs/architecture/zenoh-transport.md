@@ -903,11 +903,12 @@ need. Before the change the first Put was `undeclared-key` and a stock `listener
 Puts and the listener heard all six. The probe is not a checked-in run.
 
 `GraphLinkOf::ask_for_tokens` asks a router which liveliness tokens exist. It writes one `FRAME` at the next sequence number.
-The `FRAME` holds one `INTEREST` with id 4, mode current and future, options `0x79` and the key `@ros2_lv/0/**`, behind the
-QoS extension `21 08`. A router answers an `INTEREST` of that mode with each token once, under its own key alias and the
-interest id. The link writes no `INTEREST` of mode current, because the answer to the mode current carries the same tokens
+The caller names the interest id and the key. The `FRAME` holds one `INTEREST` with that id and key, mode current and future,
+options `0x79`, behind the QoS extension `21 08`. The exam asks with id 4 and the key `@ros2_lv/0/**`. A router answers an `INTEREST` of that mode with each token once. Each token carries its own key
+alias and the interest id. The link writes no `INTEREST` of mode current, because the answer to the mode current carries the same tokens
 under id 0. The call refuses a link with no client role as `invalid-config`. It refuses a link not yet open as `not-open`. It
-refuses a link with a held batch as `send-busy`. A refused call writes no byte.
+refuses a link with a held batch as `send-busy`. A call made while an `INTEREST` is outstanding gets `request-limit`, which no exam judges. A
+refused call writes no byte.
 
 After an interest flag, a graph session with the client role takes a `DECLARE_TOKEN` as well as a `DeclareFinal`. A session
 with no client role still takes the `DeclareFinal` alone and refuses a token as `unsupported-message`. The session holds one
