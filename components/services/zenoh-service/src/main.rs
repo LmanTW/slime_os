@@ -45,7 +45,7 @@ pub const HOLDERS: usize = 4;
 pub const ROWS: usize = 6;
 pub const SLOTS: usize = 4;
 pub const PAYLOAD: usize = 12;
-const STACK_BYTES: u32 = 32768;
+const STACK_BYTES: u32 = 49152;
 /// The cursor of the grants read that returns the limits record and no row.
 const ZENOH_LIMITS_CURSOR: usize = limits_wire::LIMITS_CURSOR;
 const CEILINGS: Ceilings = Ceilings {

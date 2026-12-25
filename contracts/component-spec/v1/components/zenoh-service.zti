@@ -33,7 +33,7 @@
   runtime = {
     executionEnvironment = "aarch64-sel4-qemu-virt";
     resource = {
-      stackBytes = 32768;
+      stackBytes = 49152;
       spawnBudget = 0;
       extraThreads = 0;
       bufferBytePages = 0;
