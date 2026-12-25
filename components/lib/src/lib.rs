@@ -91,6 +91,8 @@ pub mod zenoh_service_client_v2;
 mod zenoh_service_link;
 #[cfg(test)]
 mod zenoh_service_ranges;
+#[cfg(test)]
+mod zenoh_service_receive;
 pub mod zenoh_service_server;
 pub mod zenoh_service_server_roster;
 #[cfg(test)]

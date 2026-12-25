@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2acc6-7782-76ab-8720-3aeb3c9f93bd" "zenoh-service-r
   "The Zenoh service core takes a joined sample from a heap-mode link"
   "The Zenoh service core refuses a session that reassembles fragments, and `drain_notices` ignores a stored sample. A link that reassembles joins a peer's Put in a heap the owner lends and reuses that heap cell for a later message, so a payload above the whole-frame size cannot reach a holder. The stored sample names its subscription since `zenoh-stored-subscription`. This item makes the core accept such a session and copy each joined sample into the arena cell of every subscribed holder when it takes the notice. Sending a large publication is another item.")
   with {
+    intent = #active;
     depends = { "01a2ac52-099b-741d-a7a3-272989096698"; };
     owns = {
       "components/lib/src/zenoh_service.rs";

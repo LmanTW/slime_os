@@ -130,15 +130,12 @@ fn a_row_with_an_empty_key_or_a_key_over_the_session_bound_is_invalid() {
 }
 
 #[test]
-fn a_session_that_reassembles_fragments_is_refused() {
+fn a_session_that_reassembles_fragments_is_accepted() {
     let heap = Params {
         fragments: true,
         ..params()
     };
-    assert_eq!(
-        Exam::new(&rows(), GID, &heap).err(),
-        Some(ServiceError::InvalidGrants)
-    );
+    assert!(Exam::new(&rows(), GID, &heap).is_ok());
     let _ = Core::<3, 4, 5>::sizes();
 }
 

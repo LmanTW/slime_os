@@ -20,8 +20,9 @@
 //! The core declares one subscription for each distinct subscribe key and numbers them from 1 in the order
 //! the keys first appear in the rows. The session it is lent must hold no subscription of its own that the
 //! core did not declare, because a sample is routed by the id of the subscription that matched. The core
-//! keeps the parameters the session was declared with and refuses a session whose parameters differ. It
-//! serves whole-frame samples only, so a session that reassembles fragments is refused.
+//! keeps the parameters the session was declared with and refuses a session whose parameters differ. A session
+//! that reassembles fragments is served too: the caller lends the link's heap to `drain_notices_with`, and the core
+//! copies each joined sample into the arena before the link reuses its cell.
 
 #[cfg(test)]
 mod behaviour;
@@ -332,8 +333,8 @@ impl<'k, const H: usize, const N: usize, const R: usize> Core<'k, H, N, R> {
     /// The grants are refused as [`ServiceError::InvalidGrants`] when there are no rows or more than `R`, a row
     /// names a holder beyond `H`, a key is empty or longer than the session's key bound, two rows name the
     /// same holder and key, a row grants no right, the rows name more subscribe keys than the session may
-    /// declare, a cell is not the session's payload bound, the cells and the one the link keeps do not fit 32 bits,
-    /// or the session reassembles fragments.
+    /// declare, a cell is not the session's payload bound, or the cells and the one the link keeps do not fit 32
+    /// bits.
     pub fn with_cell(
         rows: &[Row<'k>],
         gid: [u8; GID_BYTES],
@@ -346,12 +347,7 @@ impl<'k, const H: usize, const N: usize, const R: usize> Core<'k, H, N, R> {
             .and_then(|cells| cells.checked_add(1))
             .and_then(|cells| cells.checked_mul(cell))
             .and_then(|bytes| u32::try_from(bytes).ok());
-        if rows.is_empty()
-            || rows.len() > R
-            || cell != params.bounds.payload
-            || reach.is_none()
-            || params.fragments
-        {
+        if rows.is_empty() || rows.len() > R || cell != params.bounds.payload || reach.is_none() {
             return Err(ServiceError::InvalidGrants);
         }
         let mut stored = [Stored::EMPTY; R];
