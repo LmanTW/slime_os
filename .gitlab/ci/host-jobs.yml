@@ -36,12 +36,12 @@ deps:
     - nix develop --command just deny machete
 
 scripts:
-  extends: .slime-image
+  extends: [.slime-image, .every-change]
   script:
     - nix develop --command just ruff typos
 
 docs_gates:
-  extends: .slime-env
+  extends: [.slime-env, .every-change]
   script:
     # `smoltcp_matrix_check` reads the locked smoltcp archive that `.slime-env`
     # fetched.
@@ -51,7 +51,7 @@ docs_gates:
     - nix develop --command python3 scripts/check/check-generation-v5.py --check-controls
 
 work_items:
-  extends: .slime-image
+  extends: [.slime-image, .every-change]
   script:
     # The `spec` shell is the one the judge and the closeout bot use.
     - nix develop .#spec --command just spec_tasks_check

@@ -18,6 +18,24 @@ variables:
   image: $ACR_REGISTRY/slimeos/slime-ci:$SLIME_CI_IMAGE_TAG
   tags: [x86_64]
   interruptible: true
+  # A change confined to `.tasks/` touches no code, contract or generation, so
+  # it skips every job that does not replace these rules. `changes` has no
+  # negation: the globs together match each path outside `.tasks/`. Where
+  # GitLab has no diff to read, such as a pipeline a person starts, `changes`
+  # is true and every job runs.
+  rules:
+    - changes:
+        # A file at the root.
+        - "*"
+        # A directory whose name leaves the spelling `.tasks` at some letter.
+        - "{[!.],.[!t],.t[!a],.ta[!s],.tas[!k],.task[!s],.tasks?}*/**/*"
+        # A directory whose name is only the start of that spelling.
+        - "{.t,.ta,.tas,.task}/**/*"
+
+# The rules of a job that also runs for a change confined to `.tasks/`.
+.every-change:
+  rules:
+    - when: on_success
 
 .slime-env:
   extends: .slime-image

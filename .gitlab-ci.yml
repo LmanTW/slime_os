@@ -1,3 +1,12 @@
+# The same events as `.github/workflows/ci.yml`: a merge request, and a push to
+# `main`. A pipeline that a person, a schedule or a parent pipeline starts runs
+# too.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH
+      when: never
+    - when: always
+
 include:
   - local: .gitlab/ci/slime-env.yml
   # The runner starts jobs in this order, and the seL4 chain is the longest path.
