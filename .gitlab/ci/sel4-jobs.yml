@@ -1,0 +1,96 @@
+# The jobs that build seL4 or evaluate the system contracts. Each one is the
+# counterpart of the job with the same name in `.github/workflows/ci.yml` and
+# runs the same gates. GitHub runs them on arm64. Here the host is x86-64, so
+# the image is cross-compiled and `test_sel4_root` runs under `qemu-aarch64`.
+# The target stays AArch64 on both.
+#
+# One system-spec evaluation peaks near 4.3 GB, and the runner's job slots share
+# 32 GB. `scripts/lib/zutai_cli.py` sizes its workers from the whole host's free
+# memory, so two such jobs would each claim all of it. The jobs that make these
+# evaluations therefore fix their worker count and run in two lanes. A
+# `resource_group` runs one job at a time, across pipelines too, so at most four
+# of these evaluations exist at once.
+.sel4-evaluation:
+  extends: .slime-env
+  timeout: 60m
+  variables:
+    SLIME_ZUTAI_JOBS: "2"
+    # Ends the script before the job, so a timed-out job still saves the
+    # evaluations it finished.
+    RUNNER_SCRIPT_TIMEOUT: 55m
+
+# The shards of one count together run every system, named mutation and control
+# exactly once. Each shard hands its evaluation store to the next stage of the
+# chain: shards 1 to 3, then shard 0, then the closures.
+sel4_system_specs:
+  extends: .sel4-evaluation
+  resource_group: sel4-evaluation-$LANE
+  parallel:
+    matrix:
+      - SHARD: ["1", "3"]
+        LANE: a
+      - SHARD: "2"
+        LANE: b
+  artifacts: &evaluation-store
+    paths: [build/zutai-cache]
+    expire_in: 1 day
+    when: always
+  script:
+    - nix develop --command just system_spec_check $SHARD 4
+
+# Shard 0 also runs the generation-from-spec drift check, which compiles every
+# system. `when: always` here and below keeps a job's result independent of the
+# jobs whose stores it reads.
+sel4_system_specs_drift:
+  extends: .sel4-evaluation
+  resource_group: sel4-evaluation-a
+  needs: [sel4_system_specs]
+  when: always
+  artifacts: *evaluation-store
+  script:
+    - nix develop --command just system_spec_check 0 4
+
+sel4_system_image_builder:
+  extends: .sel4-evaluation
+  resource_group: sel4-evaluation-a
+  needs: [sel4_system_specs_drift]
+  when: always
+  script:
+    - nix develop --command just sel4_qemu_image_check
+    # `system_image_builder_check` without the system-spec check, which the
+    # shards above run.
+    - nix develop --command just image_builder_closures_check
+
+sel4_contract_sources:
+  extends: .sel4-evaluation
+  resource_group: sel4-evaluation-b
+  script:
+    - nix develop --command just sel4_qemu_image_check
+    - nix develop --command just contracts_source_check component_spec_validation_check
+
+sel4_product:
+  extends: .slime-env
+  timeout: 30m
+  script:
+    # Produces `build/sel4-prefix` and the root child ELF that the next two
+    # gates consume.
+    - nix develop --command just sel4_qemu_image_check
+    - nix develop --command just lint_sel4_root
+    - nix develop --command just test_sel4_root
+
+sel4_rollback_runtime:
+  extends: .slime-env
+  timeout: 60m
+  script:
+    - nix develop --command just sel4_qemu_image_check
+    - nix develop --command just bootstate_trace_check release_trust_runtime_check
+
+sel4_generations:
+  extends: .slime-env
+  timeout: 60m
+  parallel:
+    matrix:
+      - SHARD: ["0", "1", "2", "3"]
+  script:
+    - nix develop --command just sel4_qemu_image_check
+    - nix develop --command just generation_v5_check $SHARD 4

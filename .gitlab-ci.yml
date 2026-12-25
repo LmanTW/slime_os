@@ -1,5 +1,7 @@
 include:
   - local: .gitlab/ci/slime-env.yml
+  # The runner starts jobs in this order, and the seL4 chain is the longest path.
+  - local: .gitlab/ci/sel4-jobs.yml
   - local: .gitlab/ci/host-jobs.yml
 
 # Proves the job environment: the dev shell starts, the locked crates are
