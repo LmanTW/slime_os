@@ -436,11 +436,11 @@ received each once. The service refused `beta`'s publish once, and every instanc
 
 The service measures its own stack on seL4. `main` fills the runtime's stack with `0xa5`, from 512 bytes below its frame down
 to 61440 bytes below the top. At exit the service reads the lowest byte the run changed and prints
-`[zenoh-service] stack used=<n> span=61440 above=<a> declared=32768`. `used` counts from the top of the stack, so it includes
+`[zenoh-service] stack used=<n> span=61440 above=<a> declared=49152`. `used` counts from the top of the stack, so it includes
 the frame of `main`. `above` is the part the fill does not cover. The top is the value of `__sel4_runtime_common__stack_bottom`,
 because the entry code loads that value into the stack pointer. A first prototype took the address of the symbol and faulted.
-In one boot of `sel4-zenoh-service-four` the line read `used=20176`, against the 32768 declared. Three boots of an earlier build
-read 19840. `just zenoh_stack_boot_check` judges the line: `used` must exceed `above` and must not exceed the declared stack. The
+In one boot of `sel4-zenoh-service-four` the line read `used=20176`, against the 32768 the service declared then. Three boots of an
+earlier build read 19840. In one boot at the declared 49152 the line read `used=22368`. `just zenoh_stack_boot_check` judges the line: `used` must exceed `above` and must not exceed the declared stack. The
 judge does not pin the number. The image builds in release with `opt-level = "s"`, so the figure is not the host test's figure.
 The service prints the line in every composition that runs it. `just zenoh_stack_compositions_check` boots
 `sel4-zenoh-service` and `sel4-zenoh-service-fault` and judges the line in each. It requires the line to be the last line of the
@@ -492,7 +492,7 @@ two offers leaves the link open after 16 refused offers. The holder is told the 
 queued. No test shows whether a later pump delivers it. A host test of the roster replays
 eight scripted scenarios of a holder that dies, never attaches or never detaches. A host test measures the stack. At the built
 size of 4 holders and 6 rows the need is about 24900 bytes. At 4 holders, 6 rows and 64-byte samples it is about 26100 bytes.
-The declared stack is 32768 bytes. The measured depth of the call path varies by tens of bytes between runs, and the judge
+The declared stack is 49152 bytes. The measured depth of the call path varies by tens of bytes between runs, and the judge
 bounds it and does not pin it. The measurement is a debug build on x86_64 and covers the frames of the core, the link, the
 server and the arrays of `main`.
 
