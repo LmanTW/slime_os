@@ -21,6 +21,10 @@ item :: s.Item = (h.task "01a2a87a-1e90-77e6-bc10-5f010054c379" "zenoh-stack-dec
       "contracts/system-spec/v1/systems/sel4-zenoh-service-four.zti";
       "contracts/system-spec/v1/systems/sel4-zenoh-service-fault.zti";
       "contracts/system-spec/v1/systems/sel4-zenoh-service-hostile.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-zenoh-service.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-zenoh-service-four.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-zenoh-service-fault.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-zenoh-service-hostile.zti";
     };
     nonGoals = {
       h.nonGoal "Making the service need less stack. The session's change journal holds a whole `Queries` sixteen times, and three ROS service features grew the call path. This item raises the declared stack and shrinks nothing." h.agentDefault;
