@@ -160,6 +160,24 @@ def check_capture() -> None:
             _need(message["scope"] in declared, f"token {message['id']} names a key alias the router has not declared")
 
 
+def resolved_keys() -> list[str]:
+    """The key of each token the router declared, with its alias and its own suffix joined, sorted as the link prints them."""
+    aliases: dict[int, str] = {}
+    keys: list[str] = []
+    for raw in data.ANSWER:
+        _sn, messages = parse_answer(bytes.fromhex(raw))
+        for message in messages:
+            if message["kind"] == "keyexpr":
+                aliases[message["id"]] = message["key"]
+            elif message["kind"] == "token":
+                keys.append((aliases[message["scope"]] if message["scope"] else "") + (message["key"] or ""))
+    return sorted(keys)
+
+
+def held_line(mode: str) -> str:
+    return f"{KIND} held {NAME} {mode} tokens={data.TOKENS} refused=0 keys={','.join(resolved_keys())}"
+
+
 def written(step: str, ack_hex: str) -> bytes:
     if step == "init-syn":
         return link.client_syn()
@@ -185,8 +203,10 @@ def answer_line(mode: str) -> str:
 
 
 def refused_batches() -> tuple[tuple[str, str, bytes], ...]:
-    """(label, class, batch) for the refusal fed bytes: the first answer batch, read by a decoder with no client role."""
-    return (("no-role-graph-session-refuses-an-interest-token", "unsupported-message", bytes.fromhex(data.ANSWER[0])),)
+    """(label, class, batch) for the refusal fed bytes. The last answer batch holds the last token, which carries the interest
+    id, and the final. A decoder with no client role refuses it. The first batches hold key expressions only, and that decoder
+    takes them, so they would not draw this refusal."""
+    return (("no-role-graph-session-refuses-an-interest-token", "unsupported-message", bytes.fromhex(data.ANSWER[-1])),)
 
 
 def good_lines() -> list[str]:
@@ -195,6 +215,7 @@ def good_lines() -> list[str]:
     for mode in MODES:
         lines.append(f"{KIND} sent {NAME} {mode} {hexed(sent_bytes(data.INIT_ACK))}")
         lines.append(answer_line(mode))
+        lines.append(held_line(mode))
         lines.append(f"{KIND} ok {NAME}-{mode}")
     batches = {label: batch for label, _cls, batch in refused_batches()}
     for refused, cls in REFUSALS:
@@ -279,7 +300,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     def replaced(index: int, text: str) -> list[str]:
         return [text if i == index else line for i, line in enumerate(good)]
 
-    kinds = {kind: [i for i, line in enumerate(good) if line.startswith(f"{KIND} {kind} ")] for kind in ("fed", "sent", "answered", "ok", "refused", "untouched")}
+    kinds = {kind: [i for i, line in enumerate(good) if line.startswith(f"{KIND} {kind} ")] for kind in ("fed", "sent", "answered", "held", "ok", "refused", "untouched")}
     out: list[tuple[str, list[str]]] = [
         ("an empty transcript", []),
         ("a line that is not a graph interest exam line", [*good, "graphtoken ok interest-1-whole"]),
@@ -295,7 +316,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     ]
     for index, line in enumerate(good):
         out.append((f"line {index} missing ({line[:44]})", [*good[:index], *good[index + 1 :]]))
-    for kind in ("fed", "sent"):
+    for kind in ("fed", "sent", "held"):
         for index in kinds[kind]:
             fields = good[index].split(" ")
             last = fields[-1]
@@ -316,6 +337,8 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         return replaced(sent_line, good[sent_line].replace(sent, change(sent), 1))
 
     answered = kinds["answered"][0]
+    held = kinds["held"][0]
+    keys = resolved_keys()
     out += [
         ("an INTEREST that is not written", sent_with(lambda s: s.replace(interest, "", 1))),
         ("an INTEREST written before the OPEN_SYN", sent_with(lambda s: s.replace(framed(written("open-syn", ack)).hex() + interest, interest + framed(written("open-syn", ack)).hex(), 1))),
@@ -330,13 +353,19 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("an answer that took two finals", replaced(answered, good[answered].replace("finals=1", "finals=2", 1))),
         ("an answer that left the INTEREST outstanding", replaced(answered, good[answered].replace("outstanding=none", "outstanding=4", 1))),
         ("an answer of fewer frames", replaced(answered, good[answered].replace(f"frames={len(data.ANSWER)}", f"frames={len(data.ANSWER) - 1}", 1))),
+        ("a token held under the key of another token", replaced(held, good[held].replace(keys[0], keys[1], 1))),
+        ("a token held under no key", replaced(held, good[held].replace("," + keys[2], "", 1))),
+        ("two tokens that swapped their keys", replaced(held, good[held].replace(keys[3], "@@", 1).replace(keys[4], keys[3], 1).replace("@@", keys[4], 1))),
+        ("a held line that counts a token the link refused", replaced(held, good[held].replace("refused=0", "refused=1", 1))),
+        ("a held line in bytewise mode that lost a key", replaced(kinds["held"][1], good[kinds["held"][1]].replace("," + keys[5], "", 1))),
         ("a bytewise answer that differs from the whole one", replaced(kinds["answered"][1], good[kinds["answered"][1]].replace(f"tokens={data.TOKENS}", f"tokens={data.TOKENS - 1}", 1))),
     ]
     for index in kinds["untouched"]:
         out.append((f"the {good[index].split(' ')[2]} refusal that wrote bytes", replaced(index, good[index].replace("wrote=none", "wrote=d4", 1))))
     no_role = next(i for i in kinds["refused"] if " no-role-graph-session-refuses-an-interest-token " in good[i])
     out.append(("the decoder refusal with its bytes dropped", replaced(no_role, good[no_role].rsplit(" ", 1)[0] + " -")))
-    out.append(("the decoder refusal fed another batch", replaced(no_role, good[no_role].rsplit(" ", 1)[0] + " " + data.ANSWER[1])))
+    out.append(("the decoder refusal fed a batch of key expressions only", replaced(no_role, good[no_role].rsplit(" ", 1)[0] + " " + data.ANSWER[1])))
+    out.append(("the decoder refusal fed the first batch", replaced(no_role, good[no_role].rsplit(" ", 1)[0] + " " + data.ANSWER[0])))
     return out
 
 
@@ -367,9 +396,9 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 14
+PINNED_CASES = 16
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 65
+PINNED_CONTROLS = 75
 
 
 def item_pins() -> tuple[int, int]:
