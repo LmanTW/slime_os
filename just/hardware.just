@@ -249,6 +249,16 @@ zenoh_rmw_router_decoder_check:
 zenoh_rmw_router_session_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-router-session
 
+# Judges what a Profile 0 link with the router role queues when it forwards a ROS service call. The session writes the FRAME of a
+# forwarded call and its reply (zenoh_rmw_router_session_check), and a link carries it over a byte stream: a 2-byte length prefix in
+# front of each batch, one batch at a time, read whole, a byte at a time or coalesced. The Rust test opens a router-role link for the
+# server and one for the caller of each run that scripts/lib/zenoh_rmw_router_forward_data.py captured, over a scripted stream, and the
+# expectation is scripts/lib/zenoh_rmw_router_link_forward_exam.py. Nothing here needs a registry or a ROS install. The recipe fails
+# until the link carries the write.
+[group('hardware')]
+zenoh_rmw_router_link_forward_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-router-link-forward
+
 # Judges a Profile 0 link with the client role that answers a late subscriber's history query. The session answers one, and the
 # link ignores query events and has no call that declares the topic alias, queues a cached sample or ends a request. The Rust
 # test drives the link through the handshake and the two REQUEST frames of scripts/lib/zenoh_rmw_durability_data.py, over a
