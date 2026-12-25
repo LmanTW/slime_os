@@ -721,6 +721,15 @@ zenoh_service_link_check:
 zenoh_service_ranges_check:
     python3 scripts/check/check-zenoh-profile0.py --slice service-ranges
 
+# Judges which subscription a Put names after a session joins it from fragments. The Rust test declares two subscriptions on
+# ids that are not their position, sends a Put in fragments for each key, once with the key in full and once by an alias, and
+# prints the subscription each stored sample names. A Put for a key nobody subscribed to must be refused and store nothing. The
+# judge writes the payloads from a seed and compares digests. The expectation is scripts/lib/zenoh_stored_subscription_exam.py.
+# The recipe is in no aggregate. It fails until the session and the link carry the id.
+[group('hardware')]
+zenoh_stored_subscription_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice stored-subscription
+
 # Judges the stack the Zenoh service needs at a stated size of 4 holders, 6 rows and 64-byte samples, and at the size the
 # component is built for. A Rust test prints the `size_of` of each part and the depth of the call path, which it measures
 # by painting free stack. The judge requires each part within the overhead of contracts/zenoh-service-grants/v1 and the
