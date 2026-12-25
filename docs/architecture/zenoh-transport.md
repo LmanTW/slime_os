@@ -870,7 +870,8 @@ ends on any session refusal. A refused `INIT_ACK` therefore closes the graph lin
 awaiting its `INIT_ACK`.
 
 The graph link with the role writes the client `INIT_SYN`, the `OPEN_SYN` that echoes the router's cookie and the
-subscription of its owner. It delivers the samples a router forwards. It writes no `INTEREST`. It writes a Put through
+subscription of its owner. It delivers the samples a router forwards. It writes an `INTEREST` only when asked, through
+`ask_for_tokens`. It writes a Put through
 `send_put` on a key its peer declared no subscriber for. A graph session with no client role still refuses that Put as
 `undeclared-key`.
 
@@ -900,6 +901,26 @@ for each step. The bytes equal what the plain client-role link writes, because t
 The exam judges 20 cases and 5 refusals, and refuses 68 corrupted records. A probe against a live `rmw_zenohd` showed the
 need. Before the change the first Put was `undeclared-key` and a stock `listener` heard none. After it the link wrote six
 Puts and the listener heard all six. The probe is not a checked-in run.
+
+`GraphLinkOf::ask_for_tokens` asks a router which liveliness tokens exist. It writes one `FRAME` at the next sequence number.
+The caller names the interest id and the key. The `FRAME` holds one `INTEREST` with that id and key, mode current and future,
+options `0x79`, behind the QoS extension `21 08`. The exam asks with id 4 and the key `@ros2_lv/0/**`. A router answers an `INTEREST` of that mode with each token once. Each token carries its own key
+alias and the interest id. The link writes no `INTEREST` of mode current, because the answer to the mode current carries the same tokens
+under id 0. The call refuses a link with no client role as `invalid-config`. It refuses a link not yet open as `not-open`. It
+refuses a link with a held batch as `send-busy`. A call made while an `INTEREST` is outstanding gets `request-limit`, which no exam judges. A
+refused call writes no byte.
+
+After an interest flag, a graph session with the client role takes a `DECLARE_TOKEN` as well as a `DeclareFinal`. A session
+with no client role still takes the `DeclareFinal` alone and refuses a token as `unsupported-message`. The session holds one
+outstanding `INTEREST`, and the `DeclareFinal` with that id ends it. A session with the role takes a token under any
+interest id, so the role gates the token and the outstanding id does not.
+
+`scripts/lib/zenoh_rmw_graph_interest_exam.py` judges the call. The Rust test
+`zenoh_rmw_link::interest_tests::the_graph_interest_exam` feeds the capture of one `rmw_zenohd` run. The capture holds a stock
+`talker`, seven answer `FRAME`s, 11 key aliases, 11 tokens and one `DeclareFinal`. The link holds the 11 token keys the
+capture names. The exam also prints what a decoder with no client role does with each of the seven answer batches. The exam
+judges 13 cases and 4 refusals, and refuses 86 corrupted records. The capture is one run on one host. It holds no answer to the
+mode current and no token declared after the answer, and it is not a stock client. The slice runs on the host with no router.
 
 ### Answering an INTEREST
 
@@ -1835,6 +1856,9 @@ arm does not show that the node is running when the shell answers.
 - `just zenoh_rmw_graph_token_check` — a graph link with the client role declares the node and publisher tokens of
   `slime_node` and withdraws one, through the handshakes of two `rmw_zenohd` runs: 26 cases, 6 refusals and 87 controls. No
   router runs, and a graph link with no role still writes none; explicit, not part of `all`;
+- `just zenoh_rmw_graph_interest_check` — a graph link with the client role writes one `INTEREST` for the liveliness tokens
+  and takes a router's answer of seven `FRAME`s: 13 cases, 4 refusals and 86 controls. No router runs, and a graph session
+  with no role still refuses a token; explicit, not part of `all`;
 - `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 50 cases, 4
   refusals and 113 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
 - `just zenoh_scouting_check` — a codec for the SCOUT and HELLO datagrams of Zenoh scouting against the bytes a stock
