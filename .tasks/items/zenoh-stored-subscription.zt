@@ -1,0 +1,43 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2ac52-099b-741d-a7a3-272989096698" "zenoh-stored-subscription" "zenoh-service-core"
+  "A sample a session joins from fragments names the subscription that matched"
+  "A session that reassembles fragments reports a joined Put as `Event::SampleStored`, and a link reports it as `StoredSample`. Neither carries the id of the subscription that matched the key, although the session finds that id to accept the Put. A whole-frame sample carries it, and the Zenoh service core routes a sample to its holders by it. So the core cannot route a joined sample, and the next step of the configurable service, a core that accepts a heap-mode link, cannot start. This item adds the id to both.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_profile0/session.rs";
+      "components/lib/src/zenoh_link.rs";
+      "components/lib/src/zenoh_stored_subscription.rs";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "The core. `Core::with_cell` still refuses a session that reassembles fragments, and `drain_notices` still ignores a stored sample. The next item accepts a heap-mode link and routes by this id." h.agentDefault;
+      h.nonGoal "A change to any existing exam, judge or count. The 362 library tests that match `zenoh` pass with the field added, and the product code that matches a stored sample uses `..` or `_`." h.agentDefault;
+      h.nonGoal "A judge that reads the session. The judge reads what the Rust test prints and compares digests of payloads it writes from a seed, so a test that printed the expected lines without driving the session would pass. The implementation review checks that the test sends each Put through the session and prints the id the stored sample carries." h.agentDefault;
+      h.nonGoal "A Put in a lane other than the one the exam uses, a best-effort Put, and more than two subscriptions. The exam sends six Puts on the reliable lane: four that store a sample and two that are refused." h.agentDefault;
+      h.nonGoal "Which layer refuses a Put for an undeclared key. The decoder refuses it before the session builds an event, and the exam requires only the refusal and that no sample is stored." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-joined-sample-names-its-subscription"
+        "A Put sent in at least two fragments with its key in full is reported as a stored sample that names the id the test declared on that key, for each of two keys with ids 7 and 9. The payload the sample holds has the length and the digest the judge computes from its seed."
+        { "zenoh_stored_subscription_check"; };
+      h.req "an-aliased-joined-sample-names-its-subscription"
+        "A Put sent in at least two fragments with its key by an alias the peer declared is reported as a stored sample that names the id the test declared on the key the alias stands for, for the same two keys."
+        { "zenoh_stored_subscription_check"; };
+      h.req "a-joined-sample-for-an-undeclared-key-stores-nothing"
+        "A Put in fragments for a key nobody subscribed to, with its key in full and by an alias, is refused as `undeclared-key`, and the session reports no stored sample afterwards."
+        { "zenoh_stored_subscription_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 56 corrupted records before it judges the real run. No two of them are the same record, and each differs from the honest transcript."
+        { "zenoh_stored_subscription_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_stored_subscription_check" {
+        h.count "casesObserved" 14;
+        h.count "negativeControlsRefused" 56;
+      };
+    };
+  };
+
+item
