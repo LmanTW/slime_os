@@ -24,6 +24,9 @@ mod tests;
 mod client_tests;
 
 #[cfg(test)]
+#[path = "zenoh_profile0/router_decoder_tests.rs"]
+mod router_decoder_tests;
+#[cfg(test)]
 #[path = "zenoh_profile0/router_role_tests.rs"]
 mod router_role_tests;
 
@@ -54,6 +57,9 @@ const ID_D_FINAL: u8 = p::ID_DECLARE_FINAL as u8;
 const ID_D_SUBSCRIBER: u8 = p::ID_DECLARE_SUBSCRIBER as u8;
 const ID_U_SUBSCRIBER: u8 = p::ID_UNDECLARE_SUBSCRIBER as u8;
 const ID_D_QUERYABLE: u8 = p::ID_DECLARE_QUERYABLE as u8;
+/// The info extension a router reads on a queryable declared complete: its header and its value.
+const QUERYABLE_INFO_HEADER: u8 = 0x21;
+const QUERYABLE_INFO_COMPLETE: u8 = 0x01;
 const ID_U_QUERYABLE: u8 = p::ID_UNDECLARE_QUERYABLE as u8;
 const ID_D_TOKEN: u8 = p::ID_DECLARE_TOKEN as u8;
 const ID_U_TOKEN: u8 = p::ID_UNDECLARE_TOKEN as u8;
@@ -83,6 +89,15 @@ const EXT_QUERY_BODY: u8 = 0xC3;
 const EXT_QUERY_ATTACHMENT: u8 = 0x45;
 /// The largest request body the session keeps: the CDR of a service request.
 pub const MAX_CALL_BODY_BYTES: usize = 32;
+/// The most bytes a ROS service REQUEST holds after its key: the QoS, the target, the timeout and the query with a body of
+/// 32 bytes and an attachment of 33. A session with the router role keeps them whole.
+pub const MAX_PASSED_ON_BYTES: usize = 96;
+/// The QoS and target extensions (2 bytes each), the timeout (a header and up to 5 bytes), the query header and consolidation,
+/// then the body and the attachment, each behind a header and a length.
+const _: () = assert!(
+    2 + 2 + (1 + 5) + 2 + (2 + MAX_CALL_BODY_BYTES) + (2 + MAX_ATTACHMENT_BYTES)
+        <= MAX_PASSED_ON_BYTES
+);
 /// The largest reply payload the session keeps for a ROS service call: the CDR of a service response.
 pub const MAX_REPLY_BYTES: usize = 32;
 /// The largest parameter string the session keeps of a history query: `_max=3;_anyke` is 13 bytes. It is held in the buffer
@@ -337,11 +352,13 @@ pub enum Network<'a> {
     Oam,
     /// The end of a declaration sequence; accepted and ignored.
     DeclareFinal,
-    /// A queryable on one exact key, by the key in full or through an alias.
+    /// A queryable on one exact key, by the key in full or through an alias. `complete` is true when the declaration
+    /// carries the info extension that says so, which only a session with the router role reads.
     DeclareQueryable {
         id: u32,
         mapping: Mapping,
         key: QueryKey<'a>,
+        complete: bool,
     },
     /// The withdrawal of a queryable, which names it by id and restates no key.
     UndeclareQueryable { id: u32 },
@@ -363,6 +380,9 @@ pub enum Network<'a> {
         call: Option<ServiceCall<'a>>,
         /// The parameter string of a history query, which only a session with the client role reads.
         parameters: Option<&'a [u8]>,
+        /// The bytes of a ROS service call after its key, as the caller wrote them. Only a session with the router role reads
+        /// it, and it passes them on.
+        passed_on: Option<&'a [u8]>,
     },
     /// One reply to a request, a Put with no timestamp or encoding. `attachment` is the 33 bytes a ROS service reply
     /// carries, which only a session with the client role reads.
@@ -422,16 +442,19 @@ pub struct Frame<'a> {
     bounds: Bounds,
     /// The frame was read by a session with the client role, which takes a Put's timestamp.
     client: bool,
+    /// The frame was read by a session with the router role, which takes the service form of a REQUEST and the info
+    /// extension of a queryable.
+    router: bool,
 }
 
 impl<'a> Frame<'a> {
     /// The INTERESTs the frame holds, in order. Only a frame read by a session with the client role holds any.
     pub fn interests(&self) -> impl Iterator<Item = Interest<'a>> {
         let mut reader = Reader::new(self.body);
-        let (bounds, client) = (self.bounds, self.client);
+        let (bounds, client, router) = (self.bounds, self.client, self.router);
         core::iter::from_fn(move || {
             while reader.left() != 0 {
-                match parse_message(&mut reader, &bounds, client) {
+                match parse_message(&mut reader, &bounds, client, router) {
                     Ok(Parsed::Interest(found)) => return Some(found),
                     Ok(Parsed::Network(_)) => {}
                     Err(_) => break,
@@ -446,6 +469,7 @@ impl<'a> Frame<'a> {
             reader: Reader::new(self.body),
             bounds: self.bounds,
             client: self.client,
+            router: self.router,
         }
     }
 }
@@ -455,6 +479,7 @@ pub struct Networks<'a> {
     reader: Reader<'a>,
     bounds: Bounds,
     client: bool,
+    router: bool,
 }
 
 impl<'a> Iterator for Networks<'a> {
@@ -466,7 +491,7 @@ impl<'a> Iterator for Networks<'a> {
         }
         // `decode_batch` validated every message, so an error here is unreachable;
         // ending the iteration is the safe answer if it ever were not.
-        match parse_network(&mut self.reader, &self.bounds, self.client) {
+        match parse_network(&mut self.reader, &self.bounds, self.client, self.router) {
             Ok(message) => Some(message),
             Err(_) => {
                 self.reader.at = self.reader.data.len();
@@ -957,6 +982,7 @@ fn declare<'a>(
     reader: &mut Reader<'a>,
     header: u8,
     bounds: &Bounds,
+    router: bool,
 ) -> Result<Network<'a>, Refusal> {
     // The interest flag carries an interest id before the declaration. Every declaration with it
     // was refused as an unsupported message; the one a stock peer ends its declarations with, a
@@ -1053,13 +1079,28 @@ fn declare<'a>(
         ID_D_QUERYABLE => {
             // The queryable-info extension is the one extension a queryable declaration may carry, and no
             // capture has one: the default info is not written.
-            if sub & FLAG_Z != 0 {
+            if sub & FLAG_Z != 0 && !router {
                 return Err(Refusal::UnsupportedExtension);
             }
             let id = reader.leb(p::LEB128_MAX_BITS)?;
             let mapping = Mapping::from_flag(sub & FLAG_BIT6 != 0);
             let key = query_key(reader, sub & FLAG_BIT5 != 0, bounds)?;
-            Ok(Network::DeclareQueryable { id, mapping, key })
+            // A session with the router role reads the info extension of a complete queryable, `21 01`, and no other.
+            let complete = if sub & FLAG_Z != 0 {
+                if reader.u8()? != QUERYABLE_INFO_HEADER || reader.u8()? != QUERYABLE_INFO_COMPLETE
+                {
+                    return Err(Refusal::UnsupportedExtension);
+                }
+                true
+            } else {
+                false
+            };
+            Ok(Network::DeclareQueryable {
+                id,
+                mapping,
+                key,
+                complete,
+            })
         }
         ID_U_QUERYABLE => {
             // The form upstream writes: the wire-expression extension, null or restating the key, which the
@@ -1333,6 +1374,7 @@ fn request<'a>(
     header: u8,
     bounds: &Bounds,
     client: bool,
+    router: bool,
 ) -> Result<Network<'a>, Refusal> {
     let id = reader.leb(p::LEB128_MAX_BITS)?;
     let mapping = Mapping::from_flag(header & FLAG_BIT6 != 0);
@@ -1363,13 +1405,20 @@ fn request<'a>(
             timeout_ms,
             call: None,
             parameters: Some(parameters),
+            passed_on: None,
         });
     }
     // A session with the client role reads a REQUEST that carries the mandatory target of a ROS service call as that
     // call. Any other REQUEST, and every REQUEST a session with no client role reads, is read as it always was.
-    if client && header & FLAG_Z != 0 && reader.peek_service_target() {
+    if (client || router) && header & FLAG_Z != 0 && reader.peek_service_target() {
+        let from = reader.at;
         let timeout_ms = service_request_extensions(reader)?;
         let call = service_query(reader)?;
+        let passed_on = if router {
+            Some(&reader.data[from..reader.at])
+        } else {
+            None
+        };
         return Ok(Network::Request {
             id,
             mapping,
@@ -1377,6 +1426,7 @@ fn request<'a>(
             timeout_ms,
             call: Some(call),
             parameters: None,
+            passed_on,
         });
     }
     let timeout_ms = if header & FLAG_Z != 0 {
@@ -1392,6 +1442,7 @@ fn request<'a>(
         timeout_ms,
         call: None,
         parameters: None,
+        passed_on: None,
     })
 }
 
@@ -1661,8 +1712,9 @@ fn parse_network<'a>(
     reader: &mut Reader<'a>,
     bounds: &Bounds,
     client: bool,
+    router: bool,
 ) -> Result<Network<'a>, Refusal> {
-    Ok(match parse_message(reader, bounds, client)? {
+    Ok(match parse_message(reader, bounds, client, router)? {
         Parsed::Network(network) => network,
         Parsed::Interest(_) => Network::Oam,
     })
@@ -1672,16 +1724,17 @@ fn parse_message<'a>(
     reader: &mut Reader<'a>,
     bounds: &Bounds,
     client: bool,
+    router: bool,
 ) -> Result<Parsed<'a>, Refusal> {
     let header = reader.u8()?;
     if header & ID_MASK == ID_INTEREST {
         return interest(reader, header, bounds, client).map(Parsed::Interest);
     }
     match header & ID_MASK {
-        ID_DECLARE => declare(reader, header, bounds),
+        ID_DECLARE => declare(reader, header, bounds, router),
         ID_PUSH => push(reader, header, bounds, client),
         ID_OAM => oam(reader, header),
-        ID_REQUEST => request(reader, header, bounds, client),
+        ID_REQUEST => request(reader, header, bounds, client, router),
         ID_RESPONSE => response(reader, header, bounds, client),
         ID_RESPONSE_FINAL => response_final(reader, header),
         _ => Err(Refusal::UnsupportedMessage),
@@ -1694,6 +1747,7 @@ fn frame<'a>(
     header: u8,
     bounds: &Bounds,
     client: bool,
+    router: bool,
 ) -> Result<Message<'a>, Refusal> {
     if header & FLAG_BIT5 == 0 {
         return Err(Refusal::UnsupportedMessage);
@@ -1706,7 +1760,7 @@ fn frame<'a>(
     if reader.left() == 0 {
         return Err(Refusal::MalformedMessage);
     }
-    frame_of(sn, &reader.data[reader.at..], bounds, client).map(Message::Frame)
+    frame_in(sn, &reader.data[reader.at..], bounds, client, router).map(Message::Frame)
 }
 
 /// A FRAME whose header was read elsewhere: `body` is its network messages, each validated as `frame` validates
@@ -1717,15 +1771,26 @@ pub(crate) fn frame_of<'a>(
     bounds: &Bounds,
     client: bool,
 ) -> Result<Frame<'a>, Refusal> {
+    frame_in(sn, body, bounds, client, false)
+}
+
+fn frame_in<'a>(
+    sn: u32,
+    body: &'a [u8],
+    bounds: &Bounds,
+    client: bool,
+    router: bool,
+) -> Result<Frame<'a>, Refusal> {
     let mut check = Reader::new(body);
     while check.left() != 0 {
-        parse_network(&mut check, bounds, client)?;
+        parse_network(&mut check, bounds, client, router)?;
     }
     Ok(Frame {
         sn,
         body,
         bounds: *bounds,
         client,
+        router,
     })
 }
 
@@ -1736,14 +1801,14 @@ pub fn decode_batch(batch: &[u8]) -> Result<Message<'_>, Refusal> {
 
 /// Decodes one batch body under `bounds`.
 pub fn decode_batch_with<'a>(batch: &'a [u8], bounds: &Bounds) -> Result<Message<'a>, Refusal> {
-    decode_batch_in(batch, bounds, false, false, false, false)
+    decode_batch_in(batch, bounds, false, false, false, false, false)
 }
 
 /// Decodes one batch body for a side that offers the QoS unit extension on its own INIT. It differs from
 /// [`decode_batch_with`] in the INIT only: an INIT_SYN or an INIT_ACK may carry the extension, with or
 /// without the size parameters, and the message says so. Any other extension is refused as before.
 pub fn decode_batch_qos<'a>(batch: &'a [u8], bounds: &Bounds) -> Result<Message<'a>, Refusal> {
-    decode_batch_in(batch, bounds, false, true, false, false)
+    decode_batch_in(batch, bounds, false, true, false, false, false)
 }
 
 /// Decodes one batch body for a listener built to admit clients. It differs from [`decode_batch_qos`], or from
@@ -1753,7 +1818,17 @@ pub fn decode_batch_admitting<'a>(
     bounds: &Bounds,
     qos: bool,
 ) -> Result<Message<'a>, Refusal> {
-    decode_batch_in(batch, bounds, false, qos, false, true)
+    decode_batch_in(batch, bounds, false, qos, false, true, false)
+}
+
+/// Decodes one batch body for a listener with the router role. It differs from [`decode_batch_admitting`] in what a FRAME
+/// may hold: the service form of a REQUEST, and the info extension of a queryable declared complete.
+pub fn decode_batch_router<'a>(
+    batch: &'a [u8],
+    bounds: &Bounds,
+    qos: bool,
+) -> Result<Message<'a>, Refusal> {
+    decode_batch_in(batch, bounds, false, qos, false, true, true)
 }
 
 /// Decodes one batch body for a connector with the client role. It differs from [`decode_batch_qos`], or from
@@ -1764,7 +1839,7 @@ pub fn decode_batch_client<'a>(
     bounds: &Bounds,
     qos: bool,
 ) -> Result<Message<'a>, Refusal> {
-    decode_batch_in(batch, bounds, false, qos, true, false)
+    decode_batch_in(batch, bounds, false, qos, true, false, false)
 }
 
 /// Decodes one batch body. `graph` is the one difference a graph session makes to a handshake message:
@@ -1777,6 +1852,7 @@ fn decode_batch_in<'a>(
     qos: bool,
     client: bool,
     admit: bool,
+    router: bool,
 ) -> Result<Message<'a>, Refusal> {
     if batch.is_empty() {
         return Err(Refusal::EmptyBatch);
@@ -1791,7 +1867,7 @@ fn decode_batch_in<'a>(
         ID_OPEN => open(reader, header),
         ID_CLOSE => close(reader, header),
         ID_KEEP_ALIVE => keep_alive(reader, header),
-        ID_FRAME => frame(reader, header, bounds, client),
+        ID_FRAME => frame(reader, header, bounds, client, router),
         _ => Err(Refusal::UnsupportedMessage),
     }
 }
