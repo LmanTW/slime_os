@@ -1,0 +1,52 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2ad10-5c3e-7a4f-9b62-3d8e41f07a15" "zenoh-service-send" "zenoh-service-core"
+  "The Zenoh service core sends a publication above the whole-frame size as fragments"
+  "`OverLink::publish` refuses a publication above the whole-frame size, because the link's `publish` returns `needs-fragments`. A link that reassembles fragments sends such a Put with `publish_part`, one fragment for each call and the send slot free between calls. `OverLink::settle` holds the link by a shared reference, so it cannot queue the next fragment. This item adds `publish_large`, which starts a large publication and queues its first fragment, and `advance`, which queues the next fragment and settles. `settle` keeps saying it is waiting until the last fragment has left, and the local copies reach the holders' rings after it. `publish` keeps refusing.")
+  with {
+    depends = { "01a2acc6-7782-76ab-8720-3aeb3c9f93bd"; };
+    owns = {
+      "components/lib/src/zenoh_service.rs";
+      "components/lib/src/zenoh_service/**";
+      "components/lib/src/zenoh_service_send.rs";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A change to `publish`, to `settle` or to `Settled`. `publish` still refuses a payload above the frame as `link-needs-fragments`, and the receive exam still requires it. `settle` takes the link by a shared reference as before." h.agentDefault;
+      h.nonGoal "The server half. `Server` still calls `publish` and `settle`, and a one-line branch that calls `publish_large` and `advance` for a payload above the frame belongs to the item that changes `zenoh_service_server.rs`. `PUMP_BOUND` is 8 there and this item does not change it." h.agentDefault;
+      h.nonGoal "The service component. `main.rs` still builds a fixed 12-byte link, so no booted composition uses this path." h.agentDefault;
+      h.nonGoal "A judge that reads the core. The judge reads what the Rust test prints and compares digests of payloads it writes from a seed, so a test that printed the expected lines without driving a link and the core would pass. The implementation review checks that each fragment goes through the link." h.agentDefault;
+      h.nonGoal "What a peer does with a message that stopped partway. The exam shows that the core drops its waiting copies when the link closes, and not that the peer discards the partial run." h.agentDefault;
+      h.nonGoal "A payload above 3000 bytes, a second publication in flight, a best-effort lane, or more than one key. The exam sends one publication of 3000 bytes on the reliable lane." h.agentDefault;
+      h.nonGoal "The stack the service needs. The test runs on the host, and `main.rs` does not build this path yet." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-large-publication-is-sent-in-fragments"
+        "A publication of 3000 bytes that does not fit one frame is queued through the link in at least two fragments: the first by `publish_large`, and each later one by a call of `advance` with the send slot free, and `settle` says it is waiting while fragments are still to go."
+        { "zenoh_service_send_check"; };
+      h.req "the-peer-joins-what-the-core-sent"
+        "The peer's link reports one stored sample with the sequence the holder wrote and the length and digest the judge computes from its seed."
+        { "zenoh_service_send_check"; };
+      h.req "local-copies-wait-for-the-last-fragment"
+        "No holder's ring holds the sample, or counts a loss, before the last fragment has left. After it, `settle` says published and the holders with a subscribe row on the key, and no others, hold the sample with the subscription id of the key and the length and digest the judge computes."
+        { "zenoh_service_send_check"; };
+      h.req "the-call-refuses-what-publish-refuses"
+        "`publish_large` refuses a second publication while fragments wait as `busy`, a key the holder has no publish row for as `not-granted`, and a payload above the cell as `too-large`. A refusal leaves every ring as it was."
+        { "zenoh_service_send_check"; };
+      h.req "a-closed-link-drops-the-waiting-copies"
+        "A link that closes with fragments still to send makes `advance` refuse as `link-closed`, and the rings hold no copy of the publication and count no loss."
+        { "zenoh_service_send_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 87 corrupted records before it judges the real run. No two of them are the same record, and each differs from the honest transcript."
+        { "zenoh_service_send_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_send_check" {
+        h.count "casesObserved" 22;
+        h.count "negativeControlsRefused" 87;
+      };
+    };
+  };
+
+item
