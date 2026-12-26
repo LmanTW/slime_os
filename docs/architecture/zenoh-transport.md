@@ -666,12 +666,13 @@ A refused `INIT_ACK` leaves the connector awaiting its `INIT_ACK`. A listener, a
 `INIT_SYN`, get `invalid-config` when they ask for the role.
 
 A Put that `rmw_zenoh_cpp` publishes carries a timestamp, and a router forwards it unchanged. The `PUT` header carries
-the timestamp flag, and a 64-bit time and a 16-byte ID follow it, before the attachment extension.
+the timestamp flag, and a 64-bit time and an ID of 1 to 16 bytes follow it, before the attachment extension. Zenoh drops the
+trailing zero bytes of an ID, so about one ID in 256 is shorter than 16 bytes.
 
 | Decoder | A `PUT` with the timestamp flag |
 | --- | --- |
 | Plain, with no client role | refused as `unsupported-message` |
-| Plain, with the client role | taken with a 16-byte ID; a short ID is `malformed-message` |
+| Plain, with the client role | taken with an ID of 1 to 16 bytes; an ID of 0 or of 17 bytes is `malformed-message` |
 | Fragment | refused as `unsupported-message` |
 | Graph | taken, as it always was |
 
@@ -902,7 +903,7 @@ run.
 
 `scripts/lib/zenoh_rmw_graph_client_exam.py` judges the link through the two handshakes of `zenoh_rmw_router_data`, fed
 whole, one byte at a time and all at once. It builds the expected bytes from `zenoh_rmw_router_link_exam`, so the plain
-client-role link and the graph link are held to one reference. The exam judges 50 cases and 4 refusals, and refuses 112
+client-role link and the graph link are held to one reference. The exam judges 50 cases and 4 refusals, and refuses 113
 corrupted records. No router runs in it.
 
 `scripts/lib/zenoh_rmw_graph_put_exam.py` judges the Put path of the graph link with the role. The Rust test
@@ -1214,8 +1215,49 @@ What the exam does not show:
 - The guard that refuses the answer of a service call in a session with no router role repeats the decoder, which refuses it
   first, so no input tells the two apart.
 - How a side's sequence numbers interleave with its own keep-alives and declarations is not observed.
-- The router node still keeps one connection, and the link still ignores query events. The session, the core and the link are not
-  yet joined.
+- The router node still keeps one connection. The session and the link carry a forwarded call, and nothing yet joins two links to
+  the core.
+
+### Queuing a forwarded call over a link
+
+A link with the router role carries the session's writes over a byte stream. It adds two methods and no notice.
+
+| Call | What the link queues |
+| --- | --- |
+| `send_routed(handle, message)` | One batch for a message the owner built, as `send_routed` writes it in the session, behind the 2-byte length prefix of the stream. A link with no router role refuses it as `invalid-config`, and a link that is not open as `not-open`. |
+| `release_routed_call(handle)` | Nothing. It frees the call the session holds, once the owner has written the reply. A release with no call held is `unexpected-message`, and a release by a link with no router role is `invalid-config`. |
+
+The link checks the handle, then its send slot, then asks the session, and queues what the session wrote. A handle of another
+generation is `stale-handle`, whatever else is wrong. A link with a batch waiting refuses a write as `send-busy`. The session
+spends a sequence number when it writes, so a link that asked it before it looked at its send slot would spend a number on a batch
+it then refused, and the peer would see a gap. A write refused as busy spends no number: the write that follows it, once the
+waiting batch has gone, takes the number after the first. A refusal of a write or of a release writes no byte of its own and frees
+nothing.
+
+The link raises no notice for the call it holds, the queryable it read or the answer it took. The owner reads them from
+`session()` after a pump: `peer_request()` for the call, `peer_passed_on()` for the bytes after its key, `peer_queryable_route()`
+for the alias and the complete flag, and `forwarded_request()` for the id it forwarded. `Notice` keeps its shape. The client-role
+link leaves its query events to the owner in the same way.
+
+An answer nobody forwarded ends the link. The session refuses it as `unexpected-message`, and the link queues a CLOSE that waits
+for the next pump. That refusal is the only one in this section that queues a batch.
+
+`just zenoh_rmw_router_link_forward_check` judges this. It opens a router-role link for the server and one for the caller of the
+two runs in which `rmw_zenohd` forwarded a call, from the router's own INIT_ACK and OPEN_ACK, over a scripted stream. The third
+run forwarded nothing, so the exam does not judge it. It feeds the stream in three ways, and the exam fixes how many pumps read
+for each: a whole feed writes one batch at a time, a bytewise feed is one pump per byte, and a coalesced feed writes the server's
+declaration batches in one write and reads them in one pump. The first run has three such batches, so only it tells the coalesced
+feed from the whole one. The second has one. The batches, the sequence numbers, the held call and the id the
+link forwarded come from the link. The exam judges 83 cases and 10 refusals, and it refuses 156 corrupted records.
+
+What the exam does not show:
+
+- The server and the caller are host scripts, not ROS nodes, and the stream is scripted, not a socket. No component, boot or QEMU
+  run carries the link.
+- The `response=` and `final=` bytes of an answer are the checker's own, fed through the stream. The link adds no field for
+  them, so the exam judges the id the link holds and the batch it writes, and not the bytes it read.
+- The router node still keeps one connection. Joining two links to the router core, a serving component and a calling component
+  are later items, and the boot is for an operator.
 
 ## Scouting
 
@@ -1921,8 +1963,8 @@ arm does not show that the node is running when the shell answers.
 - `just zenoh_rmw_graph_interest_check` — a graph link with the client role writes one `INTEREST` for the liveliness tokens
   and takes a router's answer of seven `FRAME`s: 13 cases, 4 refusals and 86 controls. No router runs, and a graph session
   with no role still refuses a token; explicit, not part of `all`;
-- `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 50 cases, 4
-  refusals and 113 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
+- `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 52 cases, 5
+  refusals and 120 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
 - `just zenoh_scouting_check` — a codec for the SCOUT and HELLO datagrams of Zenoh scouting against the bytes a stock
   eclipse-zenoh 1.0.0 peer wrote and answered: 78 cases, 29 refusals and 276 controls. No socket runs; explicit, not part
   of `all`;

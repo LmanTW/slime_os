@@ -1,0 +1,64 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.bug "01a2ade4-bd85-709a-a270-99a9a49621e3" "zenoh-graph-client-pin" "zenoh-transport"
+  "The graph-client exam counts the router-link controls it builds on"
+  "The graph-client exam builds its reference from the router-link exam and counts that exam's reference controls as its own. PR #1538 moved those from 10 to 11, so `zenoh_rmw_graph_client_check` counts 113 controls and its item pins 112. It fails on `main` with `rmw-graph-client: 113 controls, the checker pins 112`. Terminal items that nobody superseded still bind that target, among them `zenoh-rmw-graph-interest`, `zenoh-rmw-service-link`, `zenoh-rmw-durability-link` and `zenoh-parity-graph-put`, so the `Evidence` workflow records a failure for their promises.")
+  with {
+    intent = #planned;
+    supersedes = { "01a22ca0-3a5f-7339-b545-7b1bd129bd31"; };
+    owns = {
+      "components/lib/src/zenoh_rmw_link/**";
+    };
+    nonGoals = {
+      h.nonGoal "Any change under `owns`. The item changes a pin and carries no product code. `owns` names the graph link directory because an item needs a path, and no implementation PR follows." h.agentDefault;
+      h.nonGoal "Any change to the graph link, the graph session or the router-link exam. The 54 cases and the 102 mutated transcripts are as `zenoh-rmw-graph-client` fixed them." h.agentDefault;
+      h.nonGoal "A way for the graph-client pin to follow the router-link exam. The pin stays a number the item fixes, and a later change to the reference moves it again from a new item." h.agentDefault;
+    };
+    requirements = {
+      h.req "graph-client-writes-the-client-form"
+        "A graph link with the client role writes the client INIT_SYN, the OPEN_SYN that echoes the router's cookie, and the FRAME that declares the owner's subscription on the chatter key. Each equals the bytes the plain client-role link writes, which `zenoh_rmw_router_link_exam` judges against `zenoh_wire`. It restates the requirement of `zenoh-rmw-graph-client` of the same id."
+        { "zenoh_rmw_graph_client_check"; };
+      h.req "graph-client-opens-with-a-router"
+        "That link takes each captured INIT_ACK of `whatami` 0 and the OPEN_ACK, is open, and delivers the four samples the router forwarded, with the sequence number and source timestamp of each attachment and its text. It does so with each batch written whole, with every byte read alone, and with every batch written at once. The Put's own timestamp is read and not delivered. It restates the requirement of `zenoh-rmw-graph-client` of the same id."
+        { "zenoh_rmw_graph_client_check"; };
+      h.req "graph-client-closes-clean"
+        "A local close writes a CLOSE with reason 0, and the link then holds no queued sample and no subscription. It restates the requirement of `zenoh-rmw-graph-client` of the same id."
+        { "zenoh_rmw_graph_client_check"; };
+      h.req "graph-client-refuses-what-it-must"
+        "A graph link with no client role refuses the router's INIT_ACK as `unsupported-whatami`. A graph link with the client role refuses an INIT_ACK of `whatami` 1 or 2 as `unsupported-whatami`, and a graph link built as a listener with the role is `invalid-config`. It restates the requirement of `zenoh-rmw-graph-client` of the same id."
+        { "zenoh_rmw_graph_client_check"; };
+      h.req "defaults-unchanged"
+        "A graph session and a graph link built as before decode and encode exactly as before. The captured rmw_zenoh sessions, the graph, the data path and the plain client-role link are reproduced unchanged. It restates the requirement of `zenoh-rmw-graph-client` of the same id."
+        { "zenoh_rmw_check"; "zenoh_rmw_graph_check"; "zenoh_rmw_link_check"; "zenoh_rmw_data_check"; "zenoh_rmw_client_check"; "zenoh_rmw_router_link_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 113 corrupted records before it judges the real run: 102 mutated transcripts and 11 corrupted captures. It replaces the 112 of `zenoh-rmw-graph-client`."
+        { "zenoh_rmw_graph_client_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_graph_client_check" {
+        h.count "casesObserved" 54;
+        h.count "negativeControlsRefused" 113;
+      };
+      h.observed "zenoh_rmw_check";
+      h.observed "zenoh_rmw_graph_check";
+      h.observed "zenoh_rmw_link_check";
+      h.observed "zenoh_rmw_data_check";
+      h.observed "zenoh_rmw_client_check";
+      h.observed "zenoh_rmw_router_link_check";
+    };
+    decisions = {
+      h.decided "supersede-the-whole-graph-client-item"
+        "This item supersedes the whole item `zenoh-rmw-graph-client` and restates its six requirements. Only `controls-are-refused` changes, from 112 to 113."
+        "the terminal item's acceptance fixes 112 controls. If it stayed bound, a run that counts 113 would fail its promise"
+        h.agentDefault
+        { "controls-are-refused"; };
+      h.decided "the-count-is-the-sum-of-two-references"
+        "The 113 controls are 102 mutated transcripts and 11 reference controls. The 11 are the router-link exam's, which `zenoh-short-put-id-v2` raised from 10."
+        "the exam returns the sum of its own transcript controls and the router-link reference controls, so the count moves when that reference moves"
+        h.agentDefault
+        { "controls-are-refused"; };
+    };
+  };
+
+item

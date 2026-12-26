@@ -769,6 +769,17 @@ zenoh_stored_subscription_check:
 zenoh_service_receive_check:
     python3 scripts/check/check-zenoh-profile0.py --slice service-receive
 
+# Judges how the Zenoh service core sends a publication above the whole-frame size. A link that reassembles fragments sends
+# such a Put as a run of fragments, one for each call with the send slot free between calls. The core queues the next fragment
+# when its owner calls `advance`, and `settle` says waiting until the last has left. The Rust test opens a service over a heap
+# link and a peer, sends one publication of 3000 bytes, and prints what the peer joined and what each holder took. The local
+# copies must not reach a ring before the last fragment. A link that closes mid-run drops them. The judge writes the payload
+# from a seed and compares digests. The expectation is scripts/lib/zenoh_service_send_exam.py. The recipe is in no aggregate.
+# It fails until the core sends fragments.
+[group('hardware')]
+zenoh_service_send_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice service-send
+
 # Judges the stack the Zenoh service needs at a stated size of 4 holders, 6 rows and 64-byte samples, and at the size the
 # component is built for. A Rust test prints the `size_of` of each part and the depth of the call path, which it measures
 # by painting free stack. The judge requires each part within the overhead of contracts/zenoh-service-grants/v1 and the
