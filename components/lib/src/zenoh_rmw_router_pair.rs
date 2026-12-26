@@ -23,6 +23,8 @@ const REQUEST: u8 = 0x1C;
 /// The RESPONSE_FINAL the server writes: its header, the id and the two bytes of the QoS extension.
 const FINAL_BYTES: usize = 4;
 const ID_RESPONSE_FINAL: u8 = 0x1A;
+/// The largest id a one-byte LEB128 holds, which is the bound the core names.
+const MAX_ID: u32 = 0x7F;
 
 /// Why a step stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -137,8 +139,11 @@ impl<
         if self.server.send_pending() || self.caller.send_pending() {
             return Ok(Moved::Idle);
         }
-        // The id is one byte: the core refuses a larger one, and so does this.
-        let id = u8::try_from(id).map_err(|_| Refusal::IdTooLarge)?;
+        // The core reads the id as a LEB128, so a byte over `MAX_ID` would read as the start of a longer id and shift every field after it.
+        let id = u8::try_from(id)
+            .ok()
+            .filter(|id| u32::from(*id) <= MAX_ID)
+            .ok_or(Refusal::IdTooLarge)?;
         let mut message = [0u8; MAX_BATCH_BYTES];
         let used = 4 + rest.len();
         let slot = message.get_mut(..used).ok_or(Refusal::OutputTooSmall)?;

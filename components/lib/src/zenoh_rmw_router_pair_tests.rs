@@ -10,7 +10,8 @@
 
 use crate::zenoh_link::{ByteLink, LinkError, LinkOf};
 use crate::zenoh_profile0::session::{Config, MAX_EVENTS, Params, Role, State};
-use crate::zenoh_rmw_router_pair::{Moved, Pair};
+use crate::zenoh_rmw_router::Refusal;
+use crate::zenoh_rmw_router_pair::{Moved, Pair, PairError};
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -590,4 +591,46 @@ fn waiting_server(run: &Run) {
         held.map_or_else(|| String::from("none"), |id| std::format!("{id}")),
         hex(&server_wrote.borrow())
     ));
+}
+
+/// A caller id over one byte is refused by the pair as the core refuses it. The session holds an id of 128 to 255 as a 32-bit value,
+/// and a byte of that size would read as the start of a longer id in the REQUEST the core reads. The test prints no line.
+#[test]
+fn a_caller_id_over_one_byte_is_refused() {
+    let Some(runs) = runs() else {
+        return;
+    };
+    let Some(run) = runs.iter().find(|run| run.forwarded != 0) else {
+        return;
+    };
+    for id in [[0x80, 0x01], [0xFF, 0x01], [0x80, 0x02]] {
+        let mut open = open_pair(run);
+        open.declare(run);
+        let call = &run.calls[0];
+        let at = leb(call, 1).1;
+        let mut changed = call[..=at].to_vec();
+        changed.extend_from_slice(&id);
+        changed.extend_from_slice(&call[at + 2..]);
+        open.caller_rx
+            .borrow_mut()
+            .bytes
+            .extend(framed(&changed).iter().copied());
+        let mut result = None;
+        for _ in 0..40 {
+            if let Err(error) = open.pair.step(0) {
+                result = Some(error);
+                break;
+            }
+        }
+        assert_eq!(
+            result,
+            Some(PairError::Core(Refusal::IdTooLarge)),
+            "a caller id of {id:02x?}"
+        );
+        assert_eq!(open.pair.core().in_flight(), None, "the core took no call");
+        assert!(
+            open.server_wrote.borrow().is_empty(),
+            "the server was written nothing"
+        );
+    }
 }
