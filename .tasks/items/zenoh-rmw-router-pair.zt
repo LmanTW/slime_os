@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2b010-0ece-70db-9a54-d220b0e5169a" "zenoh-rmw-route
   "A router pair moves a ROS service call between two links"
   "The router core builds the messages a router forwards, and a router-role link carries a session over a stream and queues what the owner builds. Nothing joins them: no code takes the call a caller's link holds, hands it to the core, writes the core's output on the server's link, and does the same for the answer. This item adds a host module, `zenoh_rmw_router_pair`, that holds two router-role links and the core and moves one call at a time. It adds nothing to the session, the link or the core.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_rmw_router_pair.rs";
       "components/lib/src/zenoh_rmw_router_pair_tests.rs";
