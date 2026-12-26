@@ -71,6 +71,9 @@ mod zenoh_rmw_durability;
 pub mod zenoh_rmw_graph;
 pub mod zenoh_rmw_link;
 pub mod zenoh_rmw_router;
+pub mod zenoh_rmw_router_pair;
+#[cfg(test)]
+mod zenoh_rmw_router_pair_tests;
 #[cfg(test)]
 mod zenoh_rmw_router_tests;
 #[cfg(test)]
