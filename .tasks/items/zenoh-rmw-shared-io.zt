@@ -1,0 +1,76 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2b2e3-f09b-7561-bf01-475d9621359f" "zenoh-rmw-shared-io" "zenoh-transport"
+  "Two links share one network service transport"
+  "A node that holds two connections of the network service drives two links, and each link owns a connection that reaches the service through one `NetworkIo`. `NetworkIo` takes `&mut self` for every operation, so two links that each held `&mut NetworkIo` would not compile, and every node today keeps a private `Wire` that does. This item adds a host module, `zenoh_rmw_shared_io`, with a `Transport` trait, a `Shared` that owns a transport behind a `RefCell`, and a `Wire` that is one connection's view of it. It changes no node and no file of the network service.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_rmw_shared_io.rs";
+      "components/lib/src/zenoh_rmw_shared_io/tests.rs";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A node, a composition, a system spec, a boot and a socket. The nodes keep their own `Wire` until a later item replaces it, and the router node with two connections is that item." h.agentDefault;
+      h.nonGoal "A change to `network_io.rs`, the network service or its protocol. The module implements its trait for `NetworkIo` in its own file." h.agentDefault;
+      h.nonGoal "More than one thread. The module guards one thread's use of one transport, and a borrow held across an operation is refused, not waited for." h.agentDefault;
+      h.nonGoal "Opening, accepting and closing connections. The owner does those on the transport, and the wrapper carries only a connection's two non-blocking operations." h.agentDefault;
+    };
+    requirements = {
+      h.req "wires-carry-their-own-bytes"
+        "Two wires of one shared transport carry two connections. A stream over a wire reads the bytes of its own connection and no other, and a write lands on the connection that was written. The transport sees each operation under the connection the wire names."
+        { "zenoh_rmw_shared_io_check"; };
+      h.req "a-stream-ends-on-its-own-connection"
+        "A reset on one connection ends that connection's stream as a reset, and the other stream carries on. An end of stream sets the end flag of that stream only. A connection with nothing to read moves nothing and is not an error."
+        { "zenoh_rmw_shared_io_check"; };
+      h.req "a-held-borrow-ends-the-stream"
+        "An operation that finds the transport already borrowed ends its stream as a reset and does not panic. The stream works again once the borrow is free."
+        { "zenoh_rmw_shared_io_check"; };
+      h.req "a-reply-is-reduced-to-what-a-stream-needs"
+        "A service reply is reduced to its success, its status, the bytes it moved and whether it ended the stream. A reply carries the end of stream whenever its flags equal the end flag, and a stream sets its end only when such a reply moved no bytes."
+        { "zenoh_rmw_shared_io_check"; };
+      h.req "defaults-unchanged"
+        "The link, the node helpers and the pair are not changed. The router link forward, the router pair and the router session exams are reproduced unchanged."
+        { "zenoh_rmw_router_link_forward_check"; "zenoh_rmw_router_pair_check"; "zenoh_rmw_router_session_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 57 corrupted records before it judges the real run: transcript mutations and corrupted captures."
+        { "zenoh_rmw_shared_io_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_shared_io_check" {
+        h.count "casesObserved" 16;
+        h.count "negativeControlsRefused" 57;
+      };
+      h.observed "zenoh_rmw_router_link_forward_check";
+      h.observed "zenoh_rmw_router_pair_check";
+      h.observed "zenoh_rmw_router_session_check";
+    };
+    decisions = {
+      h.decided "one-cell-one-borrow-per-operation"
+        "A wire borrows the shared cell for one operation and releases it, and a borrow already held ends the stream as a reset."
+        "a link must never hold the transport between two calls, or the other link could not run, and a panic in a booted component has no recovery"
+        h.agentDefault
+        { "a-held-borrow-ends-the-stream"; };
+      h.decided "a-trait-for-the-transport"
+        "The module names a `Transport` trait and implements it for `NetworkIo` behind `component-runtime`. A host test implements it for a scripted transport."
+        "a `NetworkIo` cannot be built without a service, and its connection type has private fields, so only a trait lets the host drive the wrapper"
+        h.agentDefault
+        { "wires-carry-their-own-bytes"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the exam and this item land in a planning pull request, and the implementation pull request changes only the paths in owns."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "wires-carry-their-own-bytes"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_rmw_shared_io_check"
+        "The adapter that implements the trait for `NetworkIo` needs `component-runtime` and a service, so no host test reaches it. The exam judges the reduction of a reply that the adapter calls, and the default-feature build compiles the adapter wherever `build/sel4-prefix` exists."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_shared_io_check"
+        "The transport is scripted, not the network service, and the connections carry bytes of one captured run. No component, boot or QEMU run is checked in."
+        h.agentDefault;
+    };
+  };
+
+item
