@@ -1,0 +1,77 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2b010-0ece-70db-9a54-d220b0e5169a" "zenoh-rmw-router-pair" "zenoh-transport"
+  "A router pair moves a ROS service call between two links"
+  "The router core builds the messages a router forwards, and a router-role link carries a session over a stream and queues what the owner builds. Nothing joins them: no code takes the call a caller's link holds, hands it to the core, writes the core's output on the server's link, and does the same for the answer. This item adds a host module, `zenoh_rmw_router_pair`, that holds two router-role links and the core and moves one call at a time. It adds nothing to the session, the link or the core.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_rmw_router_pair.rs";
+      "components/lib/src/zenoh_rmw_router_pair_tests.rs";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A component, a composition, a system spec, a boot and a socket. The node's stream wrapper holds `&mut NetworkIo`, so two links over one `NetworkIo` do not compile, and sharing it is the component item's work." h.agentDefault;
+      h.nonGoal "A change to the session, the link, the core or their tests. The pair reads what the session already exposes: the call's id and the bytes after its key, the queryable's route, the forwarded id, and the last batch the link received." h.agentDefault;
+      h.nonGoal "More than one call in flight, and a second queryable. The core holds one of each and refuses a second." h.agentDefault;
+      h.nonGoal "Roles chosen at run time. The first link is the server's and the second the caller's, by position." h.agentDefault;
+      h.nonGoal "Matching a call to the key a queryable names. The session keeps no key for a forwarded call, so the pair writes the key to the core as empty, and the core reads only its length. A call under another key reaches the server." h.agentDefault;
+    };
+    requirements = {
+      h.req "pair-declares-and-forwards"
+        "For each captured run, the pair declares the queryable the server's link holds to the core, turns the call the caller's link holds into the REQUEST the core reads, and writes the core's output on the server's link. The batch the server's link wrote equals the FRAME the router wrote the server for that call, and the core holds the id it issued until the answer ends it."
+        { "zenoh_rmw_router_pair_check"; };
+      h.req "pair-returns-the-answer"
+        "The pair cuts the server's answer into its RESPONSE and its RESPONSE_FINAL, hands both to the core, and writes the core's output on the caller's link. The batch the caller's link wrote equals the FRAME the router wrote the caller for that reply, the core holds no call after it, and the caller's link holds none."
+        { "zenoh_rmw_router_pair_check"; };
+      h.req "pair-ends-an-unmatched-call"
+        "A call to a key no complete queryable holds is ended by the core with a RESPONSE_FINAL alone. The pair writes it on the caller's link and releases the call, and writes the server's link nothing. This holds for the third captured run and for a call that arrives before the server has declared."
+        { "zenoh_rmw_router_pair_check"; };
+      h.req "pair-keeps-the-answer"
+        "The pair keeps the answer from the step in which the server's forwarded id ended. A batch that follows the answer on the server's link, in the same write or after it, and a batch of the owner's that waits in the caller's link when the answer arrives, change neither the bytes written to the caller nor their order: the owner's batch goes first at its sequence number, and the reply follows at the next."
+        { "zenoh_rmw_router_pair_check"; };
+      h.req "pair-waits-for-a-free-link"
+        "A call the caller's link holds while the server's link has a batch waiting is not taken by the core. The core holds nothing in flight, and the pair forwards the call once the batch has gone: the server's link writes the batch that waited, then the REQUEST at the next sequence number."
+        { "zenoh_rmw_router_pair_check"; };
+      h.req "defaults-unchanged"
+        "The link, the session, the core and the decoder are not changed. The router-role link, the link forward, the router session, the router-role decoder and the router core exams are reproduced unchanged."
+        { "zenoh_router_link_check"; "zenoh_rmw_router_link_forward_check"; "zenoh_rmw_router_session_check"; "zenoh_rmw_router_decoder_check"; "zenoh_rmw_router_forward_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 75 corrupted records before it judges the real run: transcript mutations and corrupted captures."
+        { "zenoh_rmw_router_pair_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_router_pair_check" {
+        h.count "casesObserved" 22;
+        h.count "negativeControlsRefused" 75;
+      };
+      h.observed "zenoh_router_link_check";
+      h.observed "zenoh_rmw_router_link_forward_check";
+      h.observed "zenoh_rmw_router_session_check";
+      h.observed "zenoh_rmw_router_decoder_check";
+      h.observed "zenoh_rmw_router_forward_check";
+    };
+    decisions = {
+      h.decided "the-pair-keeps-the-answer"
+        "The pair copies the messages of the server's answer in the step in which the forwarded id ends, and writes the copy once the caller's link has room."
+        "the link keeps only the latest received batch, and a probe with a batch of the owner's waiting in the caller's link lost the answer: a KEEP_ALIVE replaced it before the pair cut it"
+        h.agentDefault
+        { "pair-keeps-the-answer"; };
+      h.decided "grader-first"
+        "The checker slice, the recipe, the exam and this item land in a planning pull request, and the implementation pull request changes only the paths in owns."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "pair-declares-and-forwards"; };
+    };
+    knownLimits = {
+      h.knownLimit "zenoh_rmw_router_pair_check"
+        "The server and the caller in the captured runs are host scripts, not ROS nodes, against `rmw_zenohd` 0.6.10-r1 on one host. The streams are scripted, not sockets. No component, boot or QEMU run is checked in."
+        h.agentDefault;
+      h.knownLimit "zenoh_rmw_router_pair_check"
+        "The pair never sees the key of a call, so the exam cannot show a call under a key the queryable does not name being refused. The captures hold one key."
+        h.agentDefault;
+    };
+  };
+
+item
