@@ -43,6 +43,8 @@ framed = link.framed
 FINAL_TAIL = bytes([0x21, 0x0D])
 # A batch of the owner's own that waits in the caller link when the answer arrives: a RESPONSE_FINAL under id 9.
 OWNER_BATCH = bytes([0x9A, 0x09, 0x21, 0x0D])
+# The batch the server's stream carries behind its answer: a KEEP_ALIVE.
+KEEP_ALIVE = bytes([0x04])
 
 
 class RouterPairExamError(Exception):
@@ -79,24 +81,26 @@ def good_lines() -> list[str]:
             if forwards:
                 request = bytes.fromhex(run[1][5][number])
                 router_id = forward.request_id(forward.frame_parts(request)[1])
-                lines.append(f"{KIND} called {name} {number} moved=forwarded in-flight={router_id} server-wrote={hexed(framed(request))} caller-wrote=-")
+                caller_id = forward.request_id(forward.frame_parts(bytes.fromhex(run[2][4][number]))[1])
+                lines.append(f"{KIND} called {name} {number} moved=forwarded in-flight={router_id} held={caller_id} server-wrote={hexed(framed(request))} caller-wrote=-")
                 reply = bytes.fromhex(run[2][5][number])
-                lines.append(f"{KIND} answered {name} {number} moved=answered in-flight=none caller-wrote={hexed(framed(reply))}")
+                lines.append(f"{KIND} answered {name} {number} moved=answered in-flight=none held=none caller-wrote={hexed(framed(reply))}")
             else:
                 end = bytes.fromhex(run[2][5][number])
-                lines.append(f"{KIND} called {name} {number} moved=ended in-flight=none server-wrote=- caller-wrote={hexed(framed(end))}")
+                lines.append(f"{KIND} called {name} {number} moved=ended in-flight=none held=none server-wrote=- caller-wrote={hexed(framed(end))}")
         lines.append(f"{KIND} ok {name}")
     run = link.forwarding_runs()[0]
     name = run[0]
     sn = reply_sn(run)
     caller_id = forward.request_id(forward.frame_parts(bytes.fromhex(run[2][4][0]))[1])
     ended = zenoh_wire.frame(sn, bytes([0x9A, caller_id]) + FINAL_TAIL)
-    lines.append(f"{KIND} early {name} moved=ended caller-wrote={hexed(framed(ended))}")
+    lines.append(f"{KIND} early {name} moved=ended in-flight=none held=none server-wrote=- caller-wrote={hexed(framed(ended))}")
     reply = bytes.fromhex(run[2][5][0])
-    lines.append(f"{KIND} trailing {name} moved=answered caller-wrote={hexed(framed(reply))}")
+    answer = bytes.fromhex(run[1][4][session.declared(run)])
+    lines.append(f"{KIND} trailing {name} fed={hexed(framed(answer) + framed(KEEP_ALIVE))} moved=answered in-flight=none held=none caller-wrote={hexed(framed(reply))}")
     own = zenoh_wire.frame(sn, OWNER_BATCH)
     late = zenoh_wire.frame(sn + 1, forward.frame_parts(reply)[1])
-    lines.append(f"{KIND} stalled {name} first=idle second=answered rest=none caller-wrote={hexed(framed(own) + framed(late))}")
+    lines.append(f"{KIND} stalled {name} first=idle second=answered rest=none held=none caller-wrote={hexed(framed(own) + framed(late))}")
     first = forward.frame_parts(bytes.fromhex(run[1][5][0]))
     own_first = zenoh_wire.frame(first[0], OWNER_BATCH)
     request_next = zenoh_wire.frame(first[0] + 1, first[1])
@@ -210,6 +214,20 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a stalled answer that left a step to do", replaced(stalled, good[stalled].replace("rest=none", "rest=answered", 1))),
         ("a trailing batch that ended the call", replaced(trailing, good[trailing].replace("moved=answered", "moved=ended", 1))),
     ]
+    early, held_call = kinds["early"][0], kinds["called"][0]
+    out += [
+        ("an answer that left the caller's link holding the call", replaced(answered, good[answered].replace("held=none", "held=7", 1))),
+        ("an unmatched call that left the caller's link holding it", replaced(kinds["called"][-1], good[kinds["called"][-1]].replace("held=none", "held=7", 1))),
+        ("a forwarded call the caller's link did not hold", replaced(held_call, re.sub(r"held=\d+", "held=none", good[held_call], count=1))),
+        ("a forwarded call held under the router's id", replaced(held_call, re.sub(r"held=\d+", "held=1", good[held_call], count=1))),
+        ("an early call that wrote the server", replaced(early, good[early].replace("server-wrote=-", "server-wrote=00", 1))),
+        ("an early call that left the id in flight", replaced(early, good[early].replace("in-flight=none", "in-flight=1", 1))),
+        ("an early call the caller's link still held", replaced(early, good[early].replace("held=none", "held=7", 1))),
+        ("a trailing line with no trailing batch fed", replaced(trailing, re.sub(r"fed=\w+", "fed=-", good[trailing], count=1))),
+        ("a trailing line that fed the answer alone", replaced(trailing, re.sub(r"fed=(\w+)\w{6}", r"fed=\1", good[trailing], count=1))),
+        ("a trailing batch that left the call in flight", replaced(trailing, good[trailing].replace("in-flight=none", "in-flight=1", 1))),
+        ("a stalled answer that left the caller's link holding the call", replaced(stalled, good[stalled].replace("held=none", "held=7", 1))),
+    ]
     waiting = kinds["waiting"][0]
     out += [
         ("a call forwarded while the server link held a batch", replaced(waiting, good[waiting].replace("first=idle", "first=forwarded", 1))),
@@ -246,7 +264,7 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
 PINNED_CASES = 22
-PINNED_CONTROLS = 62
+PINNED_CONTROLS = 73
 
 
 def item_pins() -> tuple[int, int]:

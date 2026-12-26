@@ -38,13 +38,13 @@ item :: s.Item = (h.task "01a2b010-0ece-70db-9a54-d220b0e5169a" "zenoh-rmw-route
         "The link, the session, the core and the decoder are not changed. The router-role link, the link forward, the router session, the router-role decoder and the router core exams are reproduced unchanged."
         { "zenoh_router_link_check"; "zenoh_rmw_router_link_forward_check"; "zenoh_rmw_router_session_check"; "zenoh_rmw_router_decoder_check"; "zenoh_rmw_router_forward_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 62 corrupted records before it judges the real run: transcript mutations and corrupted captures."
+        "The judge refuses 73 corrupted records before it judges the real run: transcript mutations and corrupted captures."
         { "zenoh_rmw_router_pair_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_router_pair_check" {
         h.count "casesObserved" 22;
-        h.count "negativeControlsRefused" 62;
+        h.count "negativeControlsRefused" 73;
       };
       h.observed "zenoh_router_link_check";
       h.observed "zenoh_rmw_router_link_forward_check";
