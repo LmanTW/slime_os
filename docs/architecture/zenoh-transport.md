@@ -679,6 +679,19 @@ trailing zero bytes of an ID, so about one ID in 256 is shorter than 16 bytes.
 Every session refuses the encoding flag. The client decoder reads the time and the ID and delivers neither. A sample keeps
 the source timestamp of its attachment.
 
+The time is a 64-bit unsigned integer in the form `zenoh-codec` 1.0.0 writes. It takes at most 9 bytes, and the ninth byte
+carries 8 bits. Below 2^63 this equals the standard LEB128. The client decoder, the graph decoder and `history_response` use
+this form. The decoders end the integer at the ninth byte and look for no tenth. A ninth byte of zero and a padded integer are
+`leb128-noncanonical`, although the real reader takes both. The standard 10-byte form of 2^64-1 is refused, because its tenth byte
+reads as the length of the ID. Before this form a time of 2^63 or more was `leb128-overflow`, and the writer wrote 10 bytes
+for it.
+
+`scripts/lib/zenoh_rmw_leb64_exam.py` judges this form. The Rust test `zenoh_profile0::leb64_tests::the_leb64_exam` writes a
+reply stamped with each of nine values and reads a forwarded Put stamped with each, through both decoders. The bytes are those
+the real codec wrote, held in `scripts/lib/zenoh_rmw_leb64_data.py`. The exam judges 27 cases and 8 refusals, and refuses 105
+corrupted records. The decoders drop the time, so the exam judges where the integer ends and not its value. A stock peer did not
+run in it.
+
 `scripts/lib/zenoh_rmw_router.py` holds two handshakes that `rmw_zenohd` 0.6.10-r1 wrote to a client on one host.
 Each is a 72-byte `INIT_ACK` of `whatami` 0 with a 49-byte cookie, then an `OPEN_ACK` of a 60 s lease. The session role
 is judged against those two captures by `scripts/lib/zenoh_rmw_client_exam.py`.
@@ -1963,6 +1976,10 @@ arm does not show that the node is running when the shell answers.
 - `just zenoh_rmw_graph_interest_check` — a graph link with the client role writes one `INTEREST` for the liveliness tokens
   and takes a router's answer of seven `FRAME`s: 13 cases, 4 refusals and 86 controls. No router runs, and a graph session
   with no role still refuses a token; explicit, not part of `all`;
+- `just zenoh_rmw_leb64_check` — a Put's 64-bit time in the 9-byte form of `zenoh-codec` 1.0.0, for nine values up to
+  2^64-1. The client and graph decoders read it and `history_response` writes it. The exam judges 27 cases and 8 refusals, and
+  refuses 105 controls. No router runs, and a padded form and the standard 10-byte form stay refused; explicit, not part of
+  `all`;
 - `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 52 cases, 5
   refusals and 120 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
 - `just zenoh_scouting_check` — a codec for the SCOUT and HELLO datagrams of Zenoh scouting against the bytes a stock
