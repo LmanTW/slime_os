@@ -3,7 +3,7 @@
 A Put's timestamp starts with a 64-bit unsigned integer. The real `zenoh-codec` 1.0.0 writes it in at most 9 bytes, and its ninth
 byte carries 8 bits. A standard LEB128 takes 10 bytes for a value of 2^63 and above. The codec read the standard form, so it
 read no 9-byte form that a stock peer writes for a value of 2^63 and above. A router stamps a Put with a hybrid logical clock
-time that reaches 2^63 in January 2038, and the captured stamp is 7.71e18, which is 9 bytes. This exam judges the 9-byte form.
+time that reaches 2^63 in January 2038, and the captured stamp is 7710881841417541488, which is 9 bytes. This exam judges the 9-byte form.
 
 The Rust tests under `zenoh_profile0::leb64_tests` print one `[zenoh-exam] leb64 ...` line for each thing they did, and this
 module builds the whole transcript. The Rust must print it, line for line:
@@ -220,10 +220,15 @@ def reference_controls() -> int:
         ("a read of the ninth byte zero as another value", {"READS": (*reads[:2], (reads[2][0], reads[2][1], 5, 0), reads[3])}, "read ninth-byte-zero"),
     ]
     refused = 0
+    seen: dict[tuple, str] = {}
     try:
         for label, changes, reason in cases:
             for name, value in changes.items():
                 setattr(data, name, value)
+            record = (data.WRITES, data.READS)
+            if record in seen:
+                raise Leb64ExamError(f"control: {label} equals {seen[record]}")
+            seen[record] = label
             try:
                 check_data()
             except (Leb64ExamError, IndexError, ValueError) as error:

@@ -3,7 +3,7 @@ h ::= import "./helpers.zt";
 
 item :: s.Item = (h.task "01a2b030-d5fb-741b-b0cf-27046dd884fa" "zenoh-rmw-leb64" "zenoh-transport"
   "A Profile 0 codec reads and writes the 9-byte form of a Put's 64-bit time"
-  "The real `zenoh-codec` 1.0.0 writes a 64-bit unsigned integer in at most 9 bytes, and its ninth byte carries 8 bits. A time of 2^56 or more takes 9 bytes. Below 2^63 the 9-byte form equals the standard LEB128. The Profile 0 readers of a Put's timestamp read the standard form of up to 10 bytes. A time of 2^63 or more has a ninth byte with the top bit set. The readers then take the ID's length byte for a tenth byte and refuse the Put as `leb128-overflow`. The writer of a history reply writes 10 bytes for 2^63 and above. The real reader takes 9 of them and leaves a stray byte. The captured stamp is 7.71e18 and takes 9 bytes. A stamp reaches 2^63 in January 2038.")
+  "The real `zenoh-codec` 1.0.0 writes a 64-bit unsigned integer in at most 9 bytes, and its ninth byte carries 8 bits. A time of 2^56 or more takes 9 bytes. Below 2^63 the 9-byte form equals the standard LEB128. The Profile 0 readers of a Put's timestamp read the standard form of up to 10 bytes. A time of 2^63 or more has a ninth byte with the top bit set. The readers then take the ID's length byte for a tenth byte and refuse the Put as `leb128-overflow`. The writer of a history reply writes 10 bytes for 2^63 and above. The real reader takes 9 of them and leaves a stray byte. The captured stamp is 7710881841417541488 and takes 9 bytes. A stamp reaches 2^63 in January 2038.")
   with {
     owns = {
       "components/lib/src/zenoh_profile0.rs";
@@ -21,7 +21,7 @@ item :: s.Item = (h.task "01a2b030-d5fb-741b-b0cf-27046dd884fa" "zenoh-rmw-leb64
     };
     requirements = {
       h.req "leb64-reads-the-nine-byte-form"
-        "The decoder of a client-role session and the decoder of a graph session take a forwarded Put stamped with each of nine values. The values are 0, 127, 128, 2^56-1, 2^56, 2^63-1, 2^63, 2^64-1 and the captured 7.71e18. The exam prints `accepted` for each decoder and value. The decoders end the stamp at the ninth byte."
+        "The decoder of a client-role session and the decoder of a graph session take a forwarded Put stamped with each of nine values. The values are 0, 127, 128, 2^56-1, 2^56, 2^63-1, 2^63, 2^64-1 and the captured stamp 7710881841417541488. The exam prints `accepted` for each decoder and value. The decoders end the stamp at the ninth byte."
         { "zenoh_rmw_leb64_check"; };
       h.req "leb64-writes-the-nine-byte-form"
         "`history_response` writes a reply stamped with each of the nine values with the bytes the real writer produced. A value of 2^56 or more takes 9 bytes, and the ninth carries 8 bits. The old writer differs from the real one for 2^63 and above. The exam prints the whole batch for each value, so a stamp written in the 10-byte form changes the line."
