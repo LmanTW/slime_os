@@ -666,12 +666,13 @@ A refused `INIT_ACK` leaves the connector awaiting its `INIT_ACK`. A listener, a
 `INIT_SYN`, get `invalid-config` when they ask for the role.
 
 A Put that `rmw_zenoh_cpp` publishes carries a timestamp, and a router forwards it unchanged. The `PUT` header carries
-the timestamp flag, and a 64-bit time and a 16-byte ID follow it, before the attachment extension.
+the timestamp flag, and a 64-bit time and an ID of 1 to 16 bytes follow it, before the attachment extension. Zenoh drops the
+trailing zero bytes of an ID, so about one ID in 256 is shorter than 16 bytes.
 
 | Decoder | A `PUT` with the timestamp flag |
 | --- | --- |
 | Plain, with no client role | refused as `unsupported-message` |
-| Plain, with the client role | taken with a 16-byte ID; a short ID is `malformed-message` |
+| Plain, with the client role | taken with an ID of 1 to 16 bytes; an ID of 0 or of 17 bytes is `malformed-message` |
 | Fragment | refused as `unsupported-message` |
 | Graph | taken, as it always was |
 
@@ -902,7 +903,7 @@ run.
 
 `scripts/lib/zenoh_rmw_graph_client_exam.py` judges the link through the two handshakes of `zenoh_rmw_router_data`, fed
 whole, one byte at a time and all at once. It builds the expected bytes from `zenoh_rmw_router_link_exam`, so the plain
-client-role link and the graph link are held to one reference. The exam judges 50 cases and 4 refusals, and refuses 112
+client-role link and the graph link are held to one reference. The exam judges 50 cases and 4 refusals, and refuses 113
 corrupted records. No router runs in it.
 
 `scripts/lib/zenoh_rmw_graph_put_exam.py` judges the Put path of the graph link with the role. The Rust test
@@ -1962,8 +1963,8 @@ arm does not show that the node is running when the shell answers.
 - `just zenoh_rmw_graph_interest_check` — a graph link with the client role writes one `INTEREST` for the liveliness tokens
   and takes a router's answer of seven `FRAME`s: 13 cases, 4 refusals and 86 controls. No router runs, and a graph session
   with no role still refuses a token; explicit, not part of `all`;
-- `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 50 cases, 4
-  refusals and 113 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
+- `just zenoh_rmw_router_link_check` — a client-role link against two runs of `rmw_zenohd` with a talker: 52 cases, 5
+  refusals and 120 controls. The plain decoder still refuses the timestamp without the role; explicit, not part of `all`;
 - `just zenoh_scouting_check` — a codec for the SCOUT and HELLO datagrams of Zenoh scouting against the bytes a stock
   eclipse-zenoh 1.0.0 peer wrote and answered: 78 cases, 29 refusals and 276 controls. No socket runs; explicit, not part
   of `all`;
