@@ -24,6 +24,10 @@ mod tests;
 mod client_tests;
 
 #[cfg(test)]
+#[path = "zenoh_profile0/leb64_tests.rs"]
+mod leb64_tests;
+
+#[cfg(test)]
 #[path = "zenoh_profile0/router_decoder_tests.rs"]
 mod router_decoder_tests;
 #[cfg(test)]
@@ -639,16 +643,19 @@ impl<'a> Reader<'a> {
         u32::try_from(value).map_err(|_| Refusal::Leb128Overflow)
     }
 
-    /// A canonical LEB128 unsigned integer of up to 64 bits, which a Put's timestamp carries.
+    /// A canonical unsigned integer of up to 64 bits, which a Put's timestamp carries. The ninth byte carries 8 bits, as Zenoh's
+    /// u64 codec reads it, so an integer takes at most 9 bytes.
     fn leb64(&mut self) -> Result<u64, Refusal> {
         let mut value: u64 = 0;
-        for count in 0..10u32 {
+        for count in 0..9u32 {
             let byte = self.u8()?;
-            let low = u64::from(byte & 0x7F);
-            if count == 9 && low > 1 {
-                return Err(Refusal::Leb128Overflow);
+            if count == 8 {
+                if byte == 0 {
+                    return Err(Refusal::Leb128Noncanonical);
+                }
+                return Ok(value | u64::from(byte) << 56);
             }
-            value |= low << (7 * count);
+            value |= u64::from(byte & 0x7F) << (7 * count);
             if byte & 0x80 == 0 {
                 if count > 0 && byte == 0 {
                     return Err(Refusal::Leb128Noncanonical);
