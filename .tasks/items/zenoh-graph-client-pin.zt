@@ -5,7 +5,7 @@ item :: s.Item = (h.bug "01a2ade4-bd85-709a-a270-99a9a49621e3" "zenoh-graph-clie
   "The graph-client exam counts the router-link controls it builds on"
   "The graph-client exam builds its reference from the router-link exam and counts that exam's reference controls as its own. PR #1538 moved those from 10 to 11, so `zenoh_rmw_graph_client_check` counts 113 controls and its item pins 112. It fails on `main` with `rmw-graph-client: 113 controls, the checker pins 112`. Terminal items that nobody superseded still bind that target, among them `zenoh-rmw-graph-interest`, `zenoh-rmw-service-link`, `zenoh-rmw-durability-link` and `zenoh-parity-graph-put`, so the `Evidence` workflow records a failure for their promises.")
   with {
-    intent = #planned;
+    intent = #active;
     supersedes = { "01a22ca0-3a5f-7339-b545-7b1bd129bd31"; };
     owns = {
       "components/lib/src/zenoh_rmw_link/**";
