@@ -1,0 +1,32 @@
+# Attest the sampled system-image closures at the head of the default branch.
+# The writer builds each closure clean, refuses when an earlier note of the same
+# derivation id and host class records other output digests, and pushes one
+# `contracts/image-attestation/v1` note to `refs/notes/image-attestations`. A
+# refused run fails and writes no note.
+#
+# This file is a pipeline of its own. The nightly schedule starts it in place of
+# the CI jobs, so `.gitlab-ci.yml` does not include it.
+include:
+  - local: .gitlab/ci/slime-env.yml
+
+image_attestations:
+  extends: .slime-env
+  tags: [x86_64]
+  # An attestation names the commit it was built from; only the default branch
+  # is attested.
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  # Runs queue in one group and never cancel each other, so one writer at a time
+  # reads, compares and pushes the notes ref.
+  resource_group: image-attestations
+  interruptible: false
+  timeout: 2h
+  variables:
+    GIT_SUBMODULE_STRATEGY: normal
+    SLIME_ATTESTATION_RUNNER: gitlab-$CI_RUNNER_ID
+  script:
+    - >-
+      nix develop --command python3 scripts/build/attest-system-images.py
+      --notes-ref refs/notes/image-attestations --remote origin --output /tmp/attest
+      sel4-call sel4-channel sel4-io-driver-reset-in-flight sel4-private-memory-adaptive-rv64
+      sel4-private-memory-stress-injected sel4-zenoh
