@@ -323,6 +323,16 @@ zenoh_rmw_graph_put_check:
 zenoh_rmw_graph_interest_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-graph-interest
 
+# Judges how a Profile 0 codec reads and writes the 64-bit time of a Put. The real zenoh-codec 1.0.0 writes it in at most 9 bytes,
+# and its ninth byte carries 8 bits. The codec read the standard 10-byte form, so it read no 9-byte time of 2^63 and above, and
+# it wrote the 10-byte form for 2^63 and above. The Rust tests write a reply stamped with each of nine values and read a forwarded
+# Put stamped with each, through the client decoder and the graph decoder. The bytes are those the real codec wrote, held in
+# scripts/lib/zenoh_rmw_leb64_data.py. A padded form and the 10-byte form stay refused. The expectation is
+# scripts/lib/zenoh_rmw_leb64_exam.py. No router runs here. Nothing needs a registry or a ROS install.
+[group('hardware')]
+zenoh_rmw_leb64_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-leb64
+
 # Judges the liveliness tokens a Profile 0 graph link with the client role writes. A graph link that opened with a router could
 # subscribe and receive, and it wrote no token, so ros2 did not list its node. A graph link with the role declares the node
 # token and the publisher token of slime_node, withdraws the publisher token and closes, and a graph link with no role still
