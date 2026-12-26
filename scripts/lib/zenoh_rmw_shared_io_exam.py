@@ -45,6 +45,8 @@ REPLIES = (
     ("ended", 1, "success=true status=0 moved=0 end=true"),
     ("flagged-with-bytes", 1, "success=true status=0 moved=3 end=true"),
     ("flagged-and-more", 3, "success=true status=0 moved=0 end=false"),
+    # The end flag decides the end whatever the status says: a failed reply that carries it is still the end.
+    ("flagged-and-reset", 1, "success=false status=-8 moved=0 end=true"),
 )
 
 
@@ -211,8 +213,9 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         out.append((f"the {label} reply with its success inverted", replaced(index, f"{KIND} reply {label} flags={flags} {flipped}")))
         out.append((f"the {label} reply with other flags", replaced(index, f"{KIND} reply {label} flags={flags + 4} {tail}")))
     sent, ended, blocked = at("reply sent"), at("reply ended"), at("reply blocked")
-    more, flagged = at("reply flagged-and-more"), at("flagged first")
+    more, flagged, reset_flag = at("reply flagged-and-more"), at("flagged first"), at("reply flagged-and-reset")
     out += [
+        ("a failed reply that carried the end flag was not the end", replaced(reset_flag, good[reset_flag].replace("end=true", "end=false", 1))),
         ("flags that contain the end bit read as the end", replaced(more, good[more].replace("end=false", "end=true", 1))),
         ("data that carried the end flag ended the stream", replaced(flagged, good[flagged].replace("eof=false", "eof=true", 1))),
         ("data that carried the end flag was dropped", replaced(flagged, good[flagged].replace("moved=3", "moved=0", 1))),
@@ -250,8 +253,8 @@ def all_controls() -> int:
 
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
-PINNED_CASES = 18
-PINNED_CONTROLS = 69
+PINNED_CASES = 19
+PINNED_CONTROLS = 73
 
 
 def item_pins() -> tuple[int, int]:
