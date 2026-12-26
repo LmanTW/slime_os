@@ -360,9 +360,19 @@ message once the core has taken the notice, so `Core::drain_notices_with(link, h
 sample from the heap into the arena cell of every holder with a subscribe row on its subscription, before it
 reads the next notice. A stored sample the lent heap does not cover is taken off the link and reaches no holder.
 `Core::drain_notices` is the same call with an empty heap, so a link of whole-frame samples is drained as before.
-A publication above the whole-frame size is refused as the link's `needs-fragments`, and no ring changes. The
-core does not send it in fragments yet. The service component still builds a link of whole-frame samples, so no
-booted composition uses this path. `just zenoh_service_receive_check` judges it on the host.
+`OverLink::publish` refuses a publication above the whole-frame size as the link's `needs-fragments`, and no ring
+changes. `OverLink::publish_large` sends it instead, with the same checks as `publish`. It queues the first fragment
+with the link's `publish_part` and keeps the payload in the arena's waiting cell. `settle` takes the link by a shared
+reference, so it cannot queue a fragment: `OverLink::advance` queues each later one when the send slot is free, and
+settles the publication after the last. `settle` and `advance` both say `Settled::Waiting` until the last fragment has
+left the link, and the local copies reach the holders' rings only after it. A link that closes with fragments still to
+go makes `advance` refuse as `link-closed`, drops the waiting copies, and frees the core. `Server` still calls
+`publish`, so it refuses a payload above the frame and never reaches `publish_large`. Its loop pumps the link and calls
+`settle` up to `PUMP_BOUND` times, 8, and `settle` queues no fragment, so a call of `publish_large` followed by that loop
+would send the first fragment and no other. A caller needs `advance` in the loop, and a round sends one fragment at most,
+so a publication needs at least one round for each of its fragments. The service component still builds a link of
+whole-frame samples, so no booted composition uses this path. `just zenoh_service_receive_check` and `just zenoh_service_send_check` judge it
+on the host.
 
 The core holds no payload bytes. A ring slot holds a sample's length and where its cell starts, and the bytes
 live in an arena that the caller lends on each call that stores or reads a sample. A cell is as long as the
