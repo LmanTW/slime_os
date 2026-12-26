@@ -2982,7 +2982,8 @@ def exam_lines_router_pair(output: str) -> list[str]:
 
 
 def run_rmw_router_pair() -> list[str]:
-    # The captures reach the Rust test only through this variable, one run to a line in the form of the router link forward exam.
+    # The captures reach the Rust test only through this variable, one run to a line. The router's own FRAMEs for a call and a reply
+    # stay out of it: the core builds them, and the exam holds the expected bytes.
     exam = zenoh_rmw_router_pair_exam
     rows = []
     for run in exam.runs():
@@ -2990,8 +2991,8 @@ def run_rmw_router_pair() -> list[str]:
         declared = exam.session.declared(run)
         answers = server[4][declared:]
         fields = [
-            run[0], *server[:4], *caller_side[:4], str(declared), str(len(answers)), str(len(server[5])), str(len(caller_side[5])),
-            *server[4][:declared], *answers, *server[5], *caller_side[5], *caller_side[4],
+            run[0], *server[:4], *caller_side[:4], str(declared), str(len(answers)), str(len(server[5])),
+            *server[4][:declared], *answers, *caller_side[4],
         ]
         rows.append(" ".join(fields))
     stdout, output = cargo_tests((RMW_ROUTER_PAIR_FILTER,), {**_os.environ, "ZENOH_RMW_PAIR_RUNS": "\n".join(rows)})

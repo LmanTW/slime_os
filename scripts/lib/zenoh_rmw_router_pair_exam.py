@@ -100,7 +100,7 @@ def good_lines() -> list[str]:
     lines.append(f"{KIND} trailing {name} fed={hexed(framed(answer) + framed(KEEP_ALIVE))} moved=answered in-flight=none held=none caller-wrote={hexed(framed(reply))}")
     own = zenoh_wire.frame(sn, OWNER_BATCH)
     late = zenoh_wire.frame(sn + 1, forward.frame_parts(reply)[1])
-    lines.append(f"{KIND} stalled {name} first=idle second=answered rest=none held=none caller-wrote={hexed(framed(own) + framed(late))}")
+    lines.append(f"{KIND} stalled {name} fed={hexed(framed(answer) + framed(KEEP_ALIVE))} first=idle second=answered rest=none held=none caller-wrote={hexed(framed(own) + framed(late))}")
     first = forward.frame_parts(bytes.fromhex(run[1][5][0]))
     own_first = zenoh_wire.frame(first[0], OWNER_BATCH)
     request_next = zenoh_wire.frame(first[0] + 1, first[1])
@@ -209,6 +209,8 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
     ]
     stalled, trailing = kinds["stalled"][0], kinds["trailing"][0]
     out += [
+        ("a stalled line with no batch fed behind the answer", replaced(stalled, re.sub(r"fed=\w+", "fed=-", good[stalled], count=1))),
+        ("a stalled line that fed the answer alone", replaced(stalled, re.sub(r"fed=(\w+)\w{6}", r"fed=\1", good[stalled], count=1))),
         ("a stalled answer written at once", replaced(stalled, good[stalled].replace("first=idle", "first=answered", 1))),
         ("a stalled answer that never went out", replaced(stalled, good[stalled].replace("second=answered", "second=idle", 1))),
         ("a stalled answer that left a step to do", replaced(stalled, good[stalled].replace("rest=none", "rest=answered", 1))),
@@ -264,7 +266,7 @@ def all_controls() -> int:
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
 PINNED_CASES = 22
-PINNED_CONTROLS = 73
+PINNED_CONTROLS = 75
 
 
 def item_pins() -> tuple[int, int]:
