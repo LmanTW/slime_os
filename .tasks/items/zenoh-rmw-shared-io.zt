@@ -28,19 +28,19 @@ item :: s.Item = (h.task "01a2b2e3-f09b-7561-bf01-475d9621359f" "zenoh-rmw-share
         "An operation that finds the transport already borrowed ends its stream as a reset and does not panic. The stream works again once the borrow is free."
         { "zenoh_rmw_shared_io_check"; };
       h.req "a-reply-is-reduced-to-what-a-stream-needs"
-        "A service reply is reduced to its success, its status, the bytes it moved and whether it ended the stream. A reply carries the end of stream whenever its flags equal the end flag, and a stream sets its end only when such a reply moved no bytes."
+        "A service reply is reduced to its success, its status, the bytes it moved and whether it ended the stream. A reply carries the end of stream whenever its flags equal the end flag, and not when its flags merely contain that bit. A stream sets its end only when such a reply moved no bytes: a reply that moved bytes and carries the end flag is data, and the stream stays open. The exam prints the flags it feeds, so the reduction is judged from its input."
         { "zenoh_rmw_shared_io_check"; };
       h.req "defaults-unchanged"
         "The link, the node helpers and the pair are not changed. The router link forward, the router pair and the router session exams are reproduced unchanged."
         { "zenoh_rmw_router_link_forward_check"; "zenoh_rmw_router_pair_check"; "zenoh_rmw_router_session_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 57 corrupted records before it judges the real run: transcript mutations and corrupted captures."
+        "The judge refuses 69 corrupted records before it judges the real run: transcript mutations and corrupted captures."
         { "zenoh_rmw_shared_io_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_shared_io_check" {
-        h.count "casesObserved" 16;
-        h.count "negativeControlsRefused" 57;
+        h.count "casesObserved" 18;
+        h.count "negativeControlsRefused" 69;
       };
       h.observed "zenoh_rmw_router_link_forward_check";
       h.observed "zenoh_rmw_router_pair_check";

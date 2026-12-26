@@ -36,13 +36,15 @@ KIND = "sharedio"
 hexed = link.hexed
 framed = link.framed
 
-# (label, line tail). `reply_from` reduces a service reply to success, status, bytes moved and whether the stream ended.
+# (label, flags the test fed, line tail). `reply_from` reduces a service reply to success, status, bytes moved and whether the stream
+# ended. The end flag is 1. A reply carries the end only when its flags equal it, so flags of 3, which contain the bit, do not.
 REPLIES = (
-    ("sent", "success=true status=0 moved=5 end=false"),
-    ("blocked", "success=false status=-4 moved=0 end=false"),
-    ("reset", "success=false status=-8 moved=0 end=false"),
-    ("ended", "success=true status=0 moved=0 end=true"),
-    ("flagged-with-bytes", "success=true status=0 moved=3 end=true"),
+    ("sent", 0, "success=true status=0 moved=5 end=false"),
+    ("blocked", 0, "success=false status=-4 moved=0 end=false"),
+    ("reset", 0, "success=false status=-8 moved=0 end=false"),
+    ("ended", 1, "success=true status=0 moved=0 end=true"),
+    ("flagged-with-bytes", 1, "success=true status=0 moved=3 end=true"),
+    ("flagged-and-more", 3, "success=true status=0 moved=0 end=false"),
 )
 
 
@@ -82,12 +84,13 @@ def good_lines() -> list[str]:
         f"{KIND} carried first={hexed(second)} second={hexed(first)}",
         f"{KIND} order recv 1,recv 0,send 0,send 1",
         f"{KIND} idle first moved=0",
+        f"{KIND} flagged first moved=3 eof=false",
         f"{KIND} reset first=Reset second=moved {len(second)}",
         f"{KIND} end second moved=0 eof=true first-eof=false",
         f"{KIND} held send=Reset recv=Reset",
         f"{KIND} freed moved={len(second)}",
     ]
-    lines += [f"{KIND} reply {label} {tail}" for label, tail in REPLIES]
+    lines += [f"{KIND} reply {label} flags={flags} {tail}" for label, flags, tail in REPLIES]
     return lines
 
 
@@ -202,12 +205,17 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
         ("a stream that stayed down after the borrow was freed", replaced(freed, f"{KIND} freed Reset")),
         ("a freed borrow that moved nothing", replaced(freed, good[freed].replace(f"moved={len(second)}", "moved=0", 1))),
     ]
-    for label, tail in REPLIES:
+    for label, flags, tail in REPLIES:
         index = at(f"reply {label} ")
         flipped = tail.replace("success=true", "success=X").replace("success=false", "success=true").replace("success=X", "success=false")
-        out.append((f"the {label} reply with its success inverted", replaced(index, f"{KIND} reply {label} {flipped}")))
+        out.append((f"the {label} reply with its success inverted", replaced(index, f"{KIND} reply {label} flags={flags} {flipped}")))
+        out.append((f"the {label} reply with other flags", replaced(index, f"{KIND} reply {label} flags={flags + 4} {tail}")))
     sent, ended, blocked = at("reply sent"), at("reply ended"), at("reply blocked")
+    more, flagged = at("reply flagged-and-more"), at("flagged first")
     out += [
+        ("flags that contain the end bit read as the end", replaced(more, good[more].replace("end=false", "end=true", 1))),
+        ("data that carried the end flag ended the stream", replaced(flagged, good[flagged].replace("eof=false", "eof=true", 1))),
+        ("data that carried the end flag was dropped", replaced(flagged, good[flagged].replace("moved=3", "moved=0", 1))),
         ("a plain send that ended the stream", replaced(sent, good[sent].replace("end=false", "end=true", 1))),
         ("an end that did not end the stream", replaced(ended, good[ended].replace("end=true", "end=false", 1))),
         ("a would-block that dropped its status", replaced(blocked, good[blocked].replace("status=-4", "status=0", 1))),
@@ -242,8 +250,8 @@ def all_controls() -> int:
 
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
-PINNED_CASES = 16
-PINNED_CONTROLS = 57
+PINNED_CASES = 18
+PINNED_CONTROLS = 69
 
 
 def item_pins() -> tuple[int, int]:
