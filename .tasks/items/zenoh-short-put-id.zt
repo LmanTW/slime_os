@@ -5,7 +5,7 @@ item :: s.Item = (h.bug "01a2ad0d-8726-71ad-8cd6-9b18fb7fe63b" "zenoh-short-put-
   "A client-role link takes a forwarded Put whose timestamp ID is shorter than 16 bytes"
   "Zenoh drops the trailing zero bytes of an ID, so about one ID in 256 is shorter than 16 bytes. The client decoder reads the ID of a forwarded Put's timestamp and refuses any length but 16 as `malformed-message`. A live run of `zenoh_rmw_live_check` met a Put whose ID length byte was 15 and ended with `Session(Decode(MalformedMessage))`. It failed 1 run in 172, and 1 in 31 and 1 in 27 earlier. The router-link exam pins the refusal, so the exam and the decoder agree on a wrong rule.")
   with {
-    intent = #planned;
+    intent = #cancelled;
     supersedes = { "01a20200-959c-702b-b450-13ce7e0dbece"; };
     owns = {
       "components/lib/src/zenoh_profile0.rs";
