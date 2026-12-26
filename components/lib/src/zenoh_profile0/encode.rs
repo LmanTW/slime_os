@@ -131,15 +131,19 @@ impl<'a> Writer<'a> {
         self.put(bytes.get(..count).ok_or(EncodeError::BatchTooLarge)?)
     }
 
-    /// A canonical LEB128 unsigned integer of up to 64 bits, which a Put's timestamp carries.
+    /// A canonical unsigned integer of up to 64 bits, which a Put's timestamp carries. The ninth byte carries 8 bits.
     fn leb64(&mut self, value: u64) -> Result<(), EncodeError> {
         let mut rest = value;
-        let mut bytes = [0u8; 10];
+        let mut bytes = [0u8; 9];
         let mut count = 0;
-        for slot in &mut bytes {
+        for (index, slot) in bytes.iter_mut().enumerate() {
+            count += 1;
+            if index == 8 {
+                *slot = rest as u8;
+                break;
+            }
             let low = (rest & 0x7F) as u8;
             rest >>= 7;
-            count += 1;
             if rest == 0 {
                 *slot = low;
                 break;
