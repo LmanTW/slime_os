@@ -1188,7 +1188,8 @@ What the exam does not show:
 - A call under an alias and a queryable that names its key in full are not observed.
 - A guard that refuses a call to a client-role session with no queryable of its own repeats the check after it, so no input tells
   the two apart. The 96-byte bound is never reached.
-- The router node still keeps one connection and forwards nothing. The session and the core are not yet joined.
+- The router node still keeps one connection and forwards nothing. The pair in "Moving a call between two links" joins the core to
+  two links on the host, and no component carries it.
 
 ### Writing a forwarded call and taking the answer
 
@@ -1238,8 +1239,8 @@ What the exam does not show:
 - The guard that refuses the answer of a service call in a session with no router role repeats the decoder, which refuses it
   first, so no input tells the two apart.
 - How a side's sequence numbers interleave with its own keep-alives and declarations is not observed.
-- The router node still keeps one connection. The session and the link carry a forwarded call, and nothing yet joins two links to
-  the core.
+- The router node still keeps one connection. The session and the link carry a forwarded call. The pair in "Moving a call between
+  two links" joins two links to the core on the host, and no component carries it.
 
 ### Queuing a forwarded call over a link
 
@@ -1312,10 +1313,11 @@ the server has declared is ended by the core, as a call to a queryable that is n
 `just zenoh_rmw_router_pair_check` judges this. It opens a router-role link for the server and one for the caller of each of the
 three runs of `zenoh_rmw_router_forward_data`, from the router's own INIT_ACK and OPEN_ACK, over scripted streams. The Rust test
 is given the handshakes, the declarations, the answers and the calls, and not the router's own FRAMEs: the exam holds the
-expected bytes and the pair must produce them. Four cases change what the pair holds between the step that reads the answer and
-the step that writes it: a call before the server declared, a batch behind the answer in the same write, a stalled caller's
-stream with a KEEP_ALIVE behind the answer, and a call that arrives while the server's stream holds a batch. The exam judges 22
-cases and refuses 75 corrupted records. The id bound is judged by an assertion in the Rust test, which prints no line.
+expected bytes and the pair must produce them. Four edge cases follow the three runs. Two of them concern a batch that follows the
+server's answer: a batch behind the answer in the same write, and a stalled caller's stream with a KEEP_ALIVE behind the answer.
+They judge the copy of the answer. The other two concern a call: a call before the server declared, which the core ends, and a call
+that arrives while the server's link holds a batch of its owner's, which waits. The exam judges 22 cases and refuses 75 corrupted
+records. The id bound is judged by an assertion in the Rust test, which prints no line.
 
 What the exam does not show:
 
