@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2ad10-5c3e-7a4f-9b62-3d8e41f07a15" "zenoh-service-s
   "The Zenoh service core sends a publication above the whole-frame size as fragments"
   "`OverLink::publish` refuses a publication above the whole-frame size, because the link's `publish` returns `needs-fragments`. A link that reassembles fragments sends such a Put with `publish_part`, one fragment for each call and the send slot free between calls. `OverLink::settle` holds the link by a shared reference, so it cannot queue the next fragment. This item adds `publish_large`, which starts a large publication and queues its first fragment, and `advance`, which queues the next fragment and settles. `settle` keeps saying it is waiting until the last fragment has left, and the local copies reach the holders' rings after it. `publish` keeps refusing.")
   with {
+    intent = #active;
     depends = { "01a2acc6-7782-76ab-8720-3aeb3c9f93bd"; };
     owns = {
       "components/lib/src/zenoh_service.rs";

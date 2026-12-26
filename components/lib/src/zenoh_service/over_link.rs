@@ -17,7 +17,7 @@
 //! An `OverLink` belongs to one core and one link. Parameters are checked and identity is not: a second
 //! link declared with the core's parameters is not told apart from the first. The core carries a marker
 //! that a frame is in flight, so a second `OverLink` over the same core finds the core busy. An `OverLink`
-//! dropped with a frame in flight leaves the core busy, because only `settle` clears the marker.
+//! dropped with a frame in flight leaves the core busy, because only `settle` and `advance` clear the marker.
 
 use super::{Core, Peer, Published, ServiceError};
 use crate::zenoh_link::{ByteLink, Error as LinkError, LinkHandle, LinkOf, Notice};
@@ -50,6 +50,15 @@ enum Pending<'k> {
         sequence: i64,
         timestamp: i64,
         len: u32,
+    },
+    /// A publication above the whole-frame size is being sent as fragments. The fragment before `at` has been queued,
+    /// and the payload waits in the last cell of the arena. Its local copies wait for the last fragment to leave.
+    Fragments {
+        key: &'k str,
+        sequence: i64,
+        timestamp: i64,
+        len: u32,
+        at: usize,
     },
 }
 
@@ -198,6 +207,171 @@ impl<'k> OverLink<'k> {
         }
     }
 
+    /// Queues the first fragment of a publication above the whole-frame size, which [`publish`](Self::publish) refuses.
+    /// The holder needs a row that grants the right to publish the key, and nothing may be waiting. The payload is kept in
+    /// the last cell of the arena, and each later fragment is queued by [`advance`](Self::advance). Local copies reach the
+    /// rings only after the last fragment has left the link. A key the peer did not declare is reported at once, as
+    /// `publish` reports it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn publish_large<
+        const H: usize,
+        const N: usize,
+        const R: usize,
+        L: ByteLink,
+        const F: usize,
+        const K: usize,
+        const S: usize,
+        const B: usize,
+        const PP: usize,
+        const QQ: usize,
+        const E: usize,
+    >(
+        &mut self,
+        core: &mut Core<'k, H, N, R>,
+        link: &mut LinkOf<L, F, K, S, B, PP, QQ, E>,
+        handle: LinkHandle,
+        holder: usize,
+        key: &'k str,
+        sequence: i64,
+        timestamp: i64,
+        payload: &[u8],
+        arena: &mut [u8],
+    ) -> Result<Option<Published>, ServiceError> {
+        core.check(link.session())?;
+        core.check_arena(arena)?;
+        if core.in_flight || !self.is_idle() || link.send_pending() {
+            return Err(ServiceError::Busy);
+        }
+        if holder >= H {
+            return Err(ServiceError::UnknownHolder);
+        }
+        let granted = core
+            .rows
+            .iter()
+            .any(|row| usize::from(row.holder) == holder && row.publish && row.key == key);
+        if !granted {
+            return Err(ServiceError::NotGranted);
+        }
+        if payload.len() > core.cell() {
+            return Err(ServiceError::TooLarge);
+        }
+        if !link.is_open() {
+            return Err(ServiceError::Link(LinkError::SendAfterClose));
+        }
+        let attachment = encode::attachment(sequence, timestamp, &core.gid)
+            .map_err(crate::zenoh_profile0::session::SessionError::from)?;
+        match link.publish_part(handle, key, &attachment, payload, 0) {
+            Ok(next) => {
+                let at = core.waiting_at();
+                if let Some(dst) = arena.get_mut(at..at + payload.len()) {
+                    dst.copy_from_slice(payload);
+                }
+                let len = payload.len() as u32;
+                self.pending = match next {
+                    Some(resume) => Pending::Fragments {
+                        key,
+                        sequence,
+                        timestamp,
+                        len,
+                        at: resume,
+                    },
+                    None => Pending::Publish {
+                        key,
+                        sequence,
+                        timestamp,
+                        len,
+                    },
+                };
+                core.in_flight = true;
+                Ok(None)
+            }
+            Err(LinkError::Session(
+                crate::zenoh_profile0::session::SessionError::UndeclaredKey,
+            )) => {
+                let reached = core.deliver_key(key, sequence, timestamp, payload, arena);
+                Ok(Some(Published {
+                    reached,
+                    peer: Peer::NotSubscribed,
+                }))
+            }
+            Err(other) => Err(link_error(other)),
+        }
+    }
+
+    /// Queues the next fragment of a publication [`publish_large`](Self::publish_large) started, when the link's send slot
+    /// is free, and otherwise looks at the slot as [`settle`](Self::settle) does. It says [`Settled::Waiting`] until the
+    /// last fragment has left the link, and then settles the publication. A link that closed with fragments still to send
+    /// drops the waiting copies and is reported as closed. With no run in progress it is [`settle`](Self::settle).
+    pub fn advance<
+        const H: usize,
+        const N: usize,
+        const R: usize,
+        L: ByteLink,
+        const F: usize,
+        const K: usize,
+        const S: usize,
+        const B: usize,
+        const PP: usize,
+        const QQ: usize,
+        const E: usize,
+    >(
+        &mut self,
+        core: &mut Core<'k, H, N, R>,
+        link: &mut LinkOf<L, F, K, S, B, PP, QQ, E>,
+        handle: LinkHandle,
+        arena: &mut [u8],
+    ) -> Result<Settled, ServiceError> {
+        core.check(link.session())?;
+        core.check_arena(arena)?;
+        let Pending::Fragments {
+            key,
+            sequence,
+            timestamp,
+            len,
+            at,
+        } = self.pending
+        else {
+            return self.settle(core, link, arena);
+        };
+        if link.is_closed() {
+            self.pending = Pending::None;
+            core.in_flight = false;
+            return Err(ServiceError::Link(LinkError::SendAfterClose));
+        }
+        if link.send_pending() {
+            return Ok(Settled::Waiting);
+        }
+        let attachment = encode::attachment(sequence, timestamp, &core.gid)
+            .map_err(crate::zenoh_profile0::session::SessionError::from)?;
+        let start = core.waiting_at();
+        let payload = arena.get(start..start + len as usize).unwrap_or(&[]);
+        match link.publish_part(handle, key, &attachment, payload, at) {
+            Ok(next) => {
+                self.pending = match next {
+                    Some(resume) => Pending::Fragments {
+                        key,
+                        sequence,
+                        timestamp,
+                        len,
+                        at: resume,
+                    },
+                    None => Pending::Publish {
+                        key,
+                        sequence,
+                        timestamp,
+                        len,
+                    },
+                };
+                Ok(Settled::Waiting)
+            }
+            Err(other) => {
+                self.pending = Pending::None;
+                core.in_flight = false;
+                Err(link_error(other))
+            }
+        }
+    }
+
     /// Looks at the link's send slot. A frame that left completes what was waiting for it. A link that
     /// closed with a frame still waiting drops the waiting copies and says so.
     pub fn settle<
@@ -230,12 +404,14 @@ impl<'k> OverLink<'k> {
             core.in_flight = false;
             return Err(ServiceError::Link(LinkError::SendAfterClose));
         }
-        if link.send_pending() {
+        // Fragments are still to go, and only `advance` queues them.
+        if matches!(self.pending, Pending::Fragments { .. }) || link.send_pending() {
             return Ok(Settled::Waiting);
         }
         core.in_flight = false;
         match core::mem::replace(&mut self.pending, Pending::None) {
             Pending::None => Ok(Settled::Idle),
+            Pending::Fragments { .. } => Ok(Settled::Waiting),
             Pending::Declare { id } => {
                 core.declared = id;
                 Ok(Settled::Declared { id })
