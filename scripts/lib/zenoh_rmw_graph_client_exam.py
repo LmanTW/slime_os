@@ -32,7 +32,7 @@ import zenoh_rmw_router_link_exam as link
 import zenoh_wire
 from harness import ROOT
 
-ITEM = ROOT / ".tasks" / "items" / "zenoh-rmw-graph-client.zt"
+ITEM = ROOT / ".tasks" / "items" / "zenoh-graph-client-pin.zt"
 
 MODES = link.MODES
 KIND = "graphclient"
@@ -182,7 +182,7 @@ def all_controls() -> int:
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
 PINNED_CASES = 54
 PINNED_REFUSALS = len(REFUSALS)
-PINNED_CONTROLS = 112
+PINNED_CONTROLS = 113
 
 
 def item_pins() -> tuple[int, int]:
