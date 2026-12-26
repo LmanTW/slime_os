@@ -259,6 +259,15 @@ zenoh_rmw_router_session_check:
 zenoh_rmw_router_link_forward_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-router-link-forward
 
+# Judges the router pair: two Profile 0 links with the router role and the router core, which move a ROS service call from a caller to
+# a server and the answer back. The links carry the sessions (zenoh_rmw_router_link_forward_check) and the core builds the messages
+# (zenoh_rmw_router_forward_check). The Rust test opens a link for the server and one for the caller of each run that
+# scripts/lib/zenoh_rmw_router_forward_data.py captured, over scripted streams, and the expectation is
+# scripts/lib/zenoh_rmw_router_pair_exam.py. Nothing here needs a registry or a ROS install. The recipe fails until the pair joins them.
+[group('hardware')]
+zenoh_rmw_router_pair_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-router-pair
+
 # Judges a Profile 0 link with the client role that answers a late subscriber's history query. The session answers one, and the
 # link ignores query events and has no call that declares the topic alias, queues a cached sample or ends a request. The Rust
 # test drives the link through the handshake and the two REQUEST frames of scripts/lib/zenoh_rmw_durability_data.py, over a
