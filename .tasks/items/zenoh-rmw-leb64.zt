@@ -1,0 +1,80 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2b030-d5fb-741b-b0cf-27046dd884fa" "zenoh-rmw-leb64" "zenoh-transport"
+  "A Profile 0 codec reads and writes the 9-byte form of a Put's 64-bit time"
+  "The real `zenoh-codec` 1.0.0 writes a 64-bit unsigned integer in at most 9 bytes, and its ninth byte carries 8 bits. A time of 2^56 or more takes 9 bytes. Below 2^63 the 9-byte form equals the standard LEB128. The Profile 0 readers of a Put's timestamp read the standard form of up to 10 bytes. A time of 2^63 or more has a ninth byte with the top bit set. The readers then take the ID's length byte for a tenth byte and refuse the Put as `leb128-overflow`. The writer of a history reply writes 10 bytes for 2^63 and above. The real reader takes 9 of them and leaves a stray byte. The captured stamp is 7.71e18 and takes 9 bytes. A stamp reaches 2^63 in January 2038.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_profile0.rs";
+      "components/lib/src/zenoh_profile0/graph.rs";
+      "components/lib/src/zenoh_profile0/encode.rs";
+      "components/lib/src/zenoh_profile0/leb64_tests.rs";
+    };
+    nonGoals = {
+      h.nonGoal "The 32-bit readers `leb` and `leb128`, and the fragment and link-state readers. They read at most 5 bytes and carry no 64-bit value." h.agentDefault;
+      h.nonGoal "A padded form. The real reader takes `8100` as 1 and a ninth byte of zero as 0. The profile keeps refusing both as `leb128-noncanonical`, as it does today. It is stricter than the real reader on purpose, and the exam pins that." h.agentDefault;
+      h.nonGoal "The Python readers `read_wide_leb128` in the router-link exam and `_leb64` in the durability exam. They are graders of other items, and the captures they read hold no stamp of 2^56 or more. A later item may bring them to the 9-byte form." h.agentDefault;
+      h.nonGoal "The value of the stamp. The decoders read the stamp and drop it. The exam judges where the integer ends and which form is refused, and not its value." h.agentDefault;
+      h.nonGoal "A Put's ID of another length, the attachment, and any message other than a forwarded Put and a history reply." h.agentDefault;
+      h.nonGoal "A live run against a router. The bytes of the real codec come from a host program that links `zenoh-codec` 1.0.0, not from a router." h.agentDefault;
+    };
+    requirements = {
+      h.req "leb64-reads-the-nine-byte-form"
+        "The decoder of a client-role session and the decoder of a graph session take a forwarded Put stamped with each of nine values. The values are 0, 127, 128, 2^56-1, 2^56, 2^63-1, 2^63, 2^64-1 and the captured 7.71e18. The exam prints `accepted` for each decoder and value. The decoders end the stamp at the ninth byte."
+        { "zenoh_rmw_leb64_check"; };
+      h.req "leb64-writes-the-nine-byte-form"
+        "`history_response` writes a reply stamped with each of the nine values with the bytes the real writer produced. A value of 2^56 or more takes 9 bytes, and the ninth carries 8 bits. The old writer differs from the real one for 2^63 and above. The exam prints the whole batch for each value, so a stamp written in the 10-byte form changes the line."
+        { "zenoh_rmw_leb64_check"; };
+      h.req "leb64-keeps-what-it-refuses"
+        "Both decoders refuse a stamp whose ninth byte is zero and a padded stamp as `leb128-noncanonical`. They refuse the standard 10-byte form of 2^64-1 as `unsupported-extension`. Its tenth byte reads as the length of the Put's ID, and the attachment extension is then missing. They refuse a stamp cut short as `truncated`. The exam prints each class."
+        { "zenoh_rmw_leb64_check"; };
+      h.req "defaults-unchanged"
+        "A session and a link built as before decode and encode exactly as before for every value under 2^63. The eleven neighbouring exams listed in the acceptance are reproduced unchanged."
+        { "zenoh_rmw_graph_client_check"; "zenoh_rmw_graph_put_check"; "zenoh_rmw_graph_interest_check"; "zenoh_rmw_client_put_check"; "zenoh_rmw_router_link_check"; "zenoh_rmw_router_decoder_check"; "zenoh_rmw_durability_check"; "zenoh_rmw_durability_link_check"; "zenoh_stock_check"; "zenoh_queries_check"; "zenoh_session_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 105 corrupted records before it judges the real run: 94 mutated transcripts and 11 corrupted data records. No two of them are the same record."
+        { "zenoh_rmw_leb64_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_leb64_check" {
+        h.count "casesObserved" 35;
+        h.count "negativeControlsRefused" 105;
+      };
+      h.observed "zenoh_rmw_graph_client_check";
+      h.observed "zenoh_rmw_graph_put_check";
+      h.observed "zenoh_rmw_graph_interest_check";
+      h.observed "zenoh_rmw_client_put_check";
+      h.observed "zenoh_rmw_router_link_check";
+      h.observed "zenoh_rmw_router_decoder_check";
+      h.observed "zenoh_rmw_durability_check";
+      h.observed "zenoh_rmw_durability_link_check";
+      h.observed "zenoh_stock_check";
+      h.observed "zenoh_queries_check";
+      h.observed "zenoh_session_check";
+    };
+    decisions = {
+      h.decided "nine-bytes-as-the-real-codec-writes"
+        "The readers and the writer follow `zenoh-codec` 1.0.0: at most 9 bytes, the ninth carrying 8 bits."
+        "a stock peer reads and writes that form. A reader of the standard form refuses what the peer writes for a time of 2^63 or more"
+        h.agentDefault
+        { "leb64-reads-the-nine-byte-form"; "leb64-writes-the-nine-byte-form"; };
+      h.decided "stricter-than-the-real-reader"
+        "A padded stamp and a ninth byte of zero stay refused as `leb128-noncanonical`."
+        "the real reader takes both. The profile refuses a non-canonical integer everywhere else, and no peer writes one. Taking them would retire a refusal the profile's vectors hold"
+        h.agentDefault
+        { "leb64-keeps-what-it-refuses"; };
+      h.decided "the-ten-byte-form-is-refused-by-its-next-byte"
+        "The reader ends at 9 bytes and does not look for a tenth. The standard 10-byte form of 2^64-1 is refused through the byte after the ninth."
+        "the real reader does the same: it stops at the ninth byte and leaves the tenth unread. A reader that took a tenth byte would take a form no peer writes"
+        h.agentDefault
+        { "leb64-keeps-what-it-refuses"; };
+      h.decided "grader-first"
+        "The data file, the exam, the checker slice, the recipe and this item land in a planning pull request. The implementation pull request changes only the paths in owns."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "leb64-reads-the-nine-byte-form"; };
+    };
+  };
+
+item
