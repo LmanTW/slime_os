@@ -1279,8 +1279,54 @@ What the exam does not show:
   run carries the link.
 - The `response=` and `final=` bytes of an answer are the checker's own, fed through the stream. The link adds no field for
   them, so the exam judges the id the link holds and the batch it writes, and not the bytes it read.
-- The router node still keeps one connection. Joining two links to the router core, a serving component and a calling component
-  are later items, and the boot is for an operator.
+- The router node still keeps one connection. A serving component and a calling component are later items, and the boot is for
+  an operator. The pair of the next section joins two links to the router core on the host.
+
+### Moving a call between two links
+
+`Pair` in `zenoh_rmw_router_pair` holds two links with the router role and the router core. The first link is the server's and
+the second the caller's, by position. It owns no stream and no session: each link carries its own session over its own stream.
+`step` pumps both links, then does the first thing the links hold that it has not yet moved.
+
+| What the links hold | What the pair does |
+| --- | --- |
+| The server's session holds a queryable route | Declares the queryable to the core, with its alias and its complete flag. It is declared once. |
+| The caller's session holds a call, and neither link has a batch waiting | Builds the REQUEST the core reads from the call's id and the bytes after its key, and hands it to the core. |
+| The core answers with a REQUEST for the server | Writes it on the server's link with `send_routed`. The core now holds the id it issued. |
+| The core answers with a RESPONSE_FINAL alone | Writes it on the caller's link and releases the call. The server's link is written nothing. |
+| The server's forwarded id has ended | Cuts the answer into its RESPONSE and its 4-byte RESPONSE_FINAL, hands both to the core, writes the core's output on the caller's link, and releases the call. |
+
+The session keeps only the call's id and the bytes after its key, so the pair writes the key as empty. The core reads only the
+key's length. A call under a key other than the queryable's therefore reaches the server. The core reads the id as a LEB128, so
+the pair refuses an id over `0x7F` as `IdTooLarge` before it builds the REQUEST: a byte above that would read as the start of a
+longer id and shift every field after it.
+
+The pair copies the answer in the step in which the forwarded id ends, and not when it writes it. A link keeps only the latest
+batch it received. If the caller's link still holds a batch of its owner's when the answer arrives, the pair waits, and a
+KEEP_ALIVE that follows the answer would replace the batch before the pair cut it. The pair then refused the answer and left the
+call in flight. With the copy, the owner's batch goes out first at its sequence number and the reply follows at the next.
+
+A call waits while either link holds a batch, so the core never takes a call the pair cannot write. A call that arrives before
+the server has declared is ended by the core, as a call to a queryable that is not complete is.
+
+`just zenoh_rmw_router_pair_check` judges this. It opens a router-role link for the server and one for the caller of each of the
+three runs of `zenoh_rmw_router_forward_data`, from the router's own INIT_ACK and OPEN_ACK, over scripted streams. The Rust test
+is given the handshakes, the declarations, the answers and the calls, and not the router's own FRAMEs: the exam holds the
+expected bytes and the pair must produce them. Four cases change what the pair holds between the step that reads the answer and
+the step that writes it: a call before the server declared, a batch behind the answer in the same write, a stalled caller's
+stream with a KEEP_ALIVE behind the answer, and a call that arrives while the server's stream holds a batch. The exam judges 22
+cases and refuses 75 corrupted records. The id bound is judged by an assertion in the Rust test, which prints no line.
+
+What the exam does not show:
+
+- The server and the caller are host scripts, not ROS nodes, and the streams are scripted, not sockets. No component, boot or
+  QEMU run carries the pair.
+- The pair never sees the key of a call, so the exam cannot show a call under a key the queryable does not name being refused.
+  The captures hold one key.
+- The cut of the answer into its two messages is judged only through the bytes the caller's link writes.
+- One call is in flight at a time, as in the core. The pair declares one queryable and does not pass the core a second.
+- The node's stream wrapper holds `&mut NetworkIo`, so two links over one `NetworkIo` do not compile. Sharing it, a serving
+  component, a calling component and the boot are later items.
 
 ## Scouting
 
