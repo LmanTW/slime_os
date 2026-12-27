@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2b2e3-f09b-7561-bf01-475d9621359f" "zenoh-rmw-share
   "Two links share one network service transport"
   "A node that holds two connections of the network service drives two links, and each link owns a connection that reaches the service through one `NetworkIo`. `NetworkIo` takes `&mut self` for every operation, so two links that each held `&mut NetworkIo` would not compile, and every node today keeps a private `Wire` that does. This item adds a host module, `zenoh_rmw_shared_io`, with a `Transport` trait, a `Shared` that owns a transport behind a `RefCell`, and a `Wire` that is one connection's view of it. It changes no node and no file of the network service.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_rmw_shared_io.rs";
       "components/lib/src/zenoh_rmw_shared_io/tests.rs";
