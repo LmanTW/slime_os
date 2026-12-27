@@ -1,0 +1,39 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2b74e-d3de-71a4-846c-67ab6d73eb1f" "zenoh-stack-static-arena" "zenoh-service-core"
+  "The stack exam accepts the Zenoh service's arena as a static"
+  "The stack exam requires the arrays of `main`'s frame to equal a fixed list that includes `let mut arena = [0u8; ARENA_BYTES];`, and it requires the Rust stack test to print the same names. The arena grows with the sample size: it is 204 bytes at 12-byte samples and about 139 KB at 8176 bytes, which cannot fit the declared stack of 49152 bytes. The human chose to hold the arena and the reassembly heap in static arrays sized at build. The exam would then refuse the component. This item makes the exam read from `main.rs` whether the arena is an array of the frame or a static, so it passes before and after the arena moves, and the frame line the Rust test prints follows it.")
+  with {
+    depends = { "01a2a3be-0e5b-75f5-80a5-5d5f7e5c25b9"; };
+    supersedes = {
+      "01a2a3be-0e5b-75f5-80a5-5d5f7e5c25b9/the-arena-is-in-the-main-frame";
+      "01a2a3be-0e5b-75f5-80a5-5d5f7e5c25b9/controls-are-refused";
+    };
+    owns = {
+      "components/lib/src/zenoh_service_stack*";
+    };
+    nonGoals = {
+      h.nonGoal "Moving the arena. The component still holds it as an array of `main` until the implementation of the wiring item moves it. This item changes the exam and its test text only." h.agentDefault;
+      h.nonGoal "The reassembly heap and any size above 12 bytes. The exam measures the built size of 12 bytes and the stated size of 64, and it pins no value of `locals`." h.agentDefault;
+      h.nonGoal "That a static arena enters the stack need. A static is not on the stack, so the exam stops counting its bytes in `locals` once it moves, and the need falls by the arena's size. The judge bounds `locals` and pins none, so no line of the exam shows it. The implementation review checks that the test counts the arena in `locals` only while `main` holds it in its frame." h.agentDefault;
+      h.nonGoal "The other four exams that read `main.rs`. They pin `HOLDERS`, `ROWS`, the `Link` alias, the `SERVICE.params()` line and the link open line, and this item leaves them as they are." h.agentDefault;
+      h.nonGoal "The cases of the exam. They stay at 12." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-arena-may-be-a-static"
+        "The exam reads `main.rs`. When `main` holds `let mut arena = [0u8; ARENA_BYTES];` it requires the frame line to name `arena` before `page`, as before. When `main` holds `static mut ARENA: [u8; ARENA_BYTES] = [0; ARENA_BYTES];` once and no frame array of that name, it requires the frame line to leave `arena` out. A component that holds the arena as neither is refused."
+        { "zenoh_service_stack_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 154 corrupted records and sources: the 150 it refused before, and four for the static arena. They are a static arena with a transcript that still names `arena`, an array arena with a transcript that does not, a static declared twice, and a static of another size."
+        { "zenoh_service_stack_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_stack_check" {
+        h.count "casesObserved" 12;
+        h.count "negativeControlsRefused" 154;
+      };
+    };
+  };
+
+item

@@ -28,7 +28,7 @@ MAIN = ROOT / "components" / "services" / "zenoh-service" / "src" / "main.rs"
 RUNTIME = ROOT / "components" / "runtime" / "src" / "runtime.rs"
 SPEC = ROOT / "contracts" / "system-spec" / "v1" / "systems" / "sel4-zenoh-service-four.zti"
 CLIENT = ROOT / "contracts" / "zenoh-service-client" / "v1" / "schema.zt"
-ITEM = ROOT / ".tasks" / "items" / "zenoh-stack-arena.zt"
+ITEM = ROOT / ".tasks" / "items" / "zenoh-stack-static-arena.zt"
 
 # label, holders, ring slots, payload bytes, rows. The built size is the component's, 4 holders and 6 rows, the size the
 # composition `sel4-zenoh-service-four` runs. The stated size is the four
@@ -99,6 +99,19 @@ FRAME_ARRAYS = (
 )
 
 
+# The arena is an array of `main`'s frame, or a static of the component. The exam reads which from `main.rs`, so it holds
+# before and after the arena leaves the frame, and the frame line the Rust test prints follows it.
+ARENA_ARRAY = "let mut arena = [0u8; ARENA_BYTES];"
+ARENA_STATIC = "static mut ARENA: [u8; ARENA_BYTES] = [0; ARENA_BYTES];"
+
+
+def frame_arrays(text: str | None = None) -> tuple[str, ...]:
+    """The arrays of the main frame the component holds: the list, less the arena when the arena is a static."""
+    if ARENA_ARRAY in _read(MAIN, text):
+        return FRAME_ARRAYS
+    return tuple(array for array in FRAME_ARRAYS if array != ARENA_ARRAY)
+
+
 def link_line(label: str, payload: int) -> str:
     """The `Link` parameters the component builds, as the test must print them, from the alias in `main.rs`."""
     found = re.search(r"LinkOf<Stream<Wire<'a, 'b>>, ([^>]*)>;", LINK_ALIAS)
@@ -106,9 +119,9 @@ def link_line(label: str, payload: int) -> str:
     return f"stack link {label} {parameters}"
 
 
-def frame_line(label: str) -> str:
+def frame_line(label: str, text: str | None = None) -> str:
     """The arrays of the main frame, in order, as the test must print them."""
-    names = [re.match(r"let mut ([a-z_]+)", array).group(1) for array in FRAME_ARRAYS]
+    names = [re.match(r"let mut ([a-z_]+)", array).group(1) for array in frame_arrays(text)]
     return f"stack frame {label} {' '.join(names)}"
 
 
@@ -132,10 +145,16 @@ def built_binding(text: str | None = None) -> None:
         "stack: the component's `Link` type is not the one the exam measured",
     )
     arrays = re.findall(r"^\s*(let mut [a-z_]+(?:: [^=]+)? = \[.*\];)$", body, re.M)
+    expected = frame_arrays(body)
     _need(
-        tuple(arrays) == FRAME_ARRAYS,
-        f"stack: the arrays in the component's main frame are {arrays}, the exam measured {list(FRAME_ARRAYS)}",
+        tuple(arrays) == expected,
+        f"stack: the arrays in the component's main frame are {arrays}, the exam measured {list(expected)}",
     )
+    if ARENA_ARRAY not in body:
+        _need(
+            body.count(ARENA_STATIC) == 1,
+            f"stack: the component holds its arena as neither `{ARENA_ARRAY}` nor `{ARENA_STATIC}`",
+        )
 
 
 def runtime_stack(text: str | None = None) -> int:
@@ -237,7 +256,7 @@ HONEST = {
 }
 
 
-def good_lines() -> list[str]:
+def good_lines(main: str | None = None) -> list[str]:
     out = [
         "stack arch x86_64",
         "stack profile debug",
@@ -247,13 +266,13 @@ def good_lines() -> list[str]:
         value = HONEST[label]
         out.append(f"stack config {label} {holders} {slots} {payload} {rows}")
         out.append(link_line(label, payload))
-        out.append(frame_line(label))
+        out.append(frame_line(label, main))
         out += [f"stack size {label} {name} {value[name]}" for name in NAMES]
         out.append(f"stack depth {label} {value['depth']}")
     return out
 
 
-def _shapes() -> list[re.Pattern[str]]:
+def _shapes(main: str | None = None) -> list[re.Pattern[str]]:
     shapes = [
         re.compile("stack arch (" + "|".join(ARCHES) + ")"),
         re.compile("stack profile debug"),
@@ -262,7 +281,7 @@ def _shapes() -> list[re.Pattern[str]]:
     for label, holders, slots, payload, rows in CONFIGS:
         shapes.append(re.compile(f"stack config {label} {holders} {slots} {payload} {rows}"))
         shapes.append(re.compile(re.escape(link_line(label, payload))))
-        shapes.append(re.compile(re.escape(frame_line(label))))
+        shapes.append(re.compile(re.escape(frame_line(label, main))))
         shapes += [re.compile(f"stack size {label} {name} {NUMBER}") for name in NAMES]
         shapes.append(re.compile(f"stack depth {label} {NUMBER}"))
     return shapes
@@ -282,7 +301,7 @@ def judge(
     client: str | None = None,
 ) -> int:
     """Returns the number of cases that hold. Any case that fails raises."""
-    shapes = _shapes()
+    shapes = _shapes(main)
     _need(
         len(lines) == len(shapes),
         f"stack: the test printed {len(lines)} lines, the exam requires {len(shapes)}",
@@ -553,6 +572,21 @@ def source_controls() -> int:
     )
     for array in FRAME_ARRAYS:
         refused += _refused(f"a component without `{array}`", good, main=main.replace(array, ""))
+    # The arena may leave the frame for a static. The exam reads which from the component, and the frame line follows it.
+    held = main.replace(ARENA_ARRAY, "") + "\n" + ARENA_STATIC + "\n"
+    judge(good_lines(held), main=held)
+    refused += _refused("a component whose arena is a static and a transcript that still names it", good, main=held)
+    refused += _refused("a component whose arena is an array and a transcript that does not name it", good_lines(held), main=main)
+    refused += _refused(
+        "a component that declares its static arena twice",
+        good_lines(held),
+        main=held + ARENA_STATIC + "\n",
+    )
+    refused += _refused(
+        "a component whose static arena is another size",
+        good_lines(held),
+        main=held.replace(ARENA_STATIC, ARENA_STATIC.replace("[0; ARENA_BYTES]", "[0; 4096]")),
+    )
     refused += _refused(
         "a component with one more array in its main frame",
         good,
