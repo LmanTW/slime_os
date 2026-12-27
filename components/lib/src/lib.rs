@@ -78,6 +78,7 @@ mod zenoh_rmw_router_pair_tests;
 mod zenoh_rmw_router_tests;
 #[cfg(test)]
 mod zenoh_rmw_service;
+pub mod zenoh_rmw_shared_io;
 pub mod zenoh_scouting;
 #[cfg(test)]
 mod zenoh_send_window;
