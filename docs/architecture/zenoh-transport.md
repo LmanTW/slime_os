@@ -1327,8 +1327,51 @@ What the exam does not show:
   The captures hold one key.
 - The cut of the answer into its two messages is judged only through the bytes the caller's link writes.
 - One call is in flight at a time, as in the core. The pair declares one queryable and does not pass the core a second.
-- The node's stream wrapper holds `&mut NetworkIo`, so two links over one `NetworkIo` do not compile. Sharing it, a serving
-  component, a calling component and the boot are later items.
+- The node's own stream wrapper holds `&mut NetworkIo`, so two links over one `NetworkIo` do not compile with it. The shared
+  transport of the next section answers that, and no node uses it yet. A router node with two connections, a serving component, a
+  calling component and the boot are later items.
+
+### Sharing one transport between two links
+
+A node that holds two connections of the network service drives two links, and each link owns a connection that reaches the
+service through one `NetworkIo`. `NetworkIo` takes `&mut self` for every operation, so two links that each held `&mut NetworkIo`
+would not compile. Every node today keeps a private `Wire` that does. `zenoh_rmw_shared_io` replaces it with three pieces and
+changes no node, no `network_io.rs` and no file of the network service.
+
+| Piece | What it does |
+| --- | --- |
+| `Transport` | Names a connection's two non-blocking operations, `send` and `recv`, on a transport that names its connections. It is implemented for `NetworkIo` behind `component-runtime`, and a host test implements it for a scripted transport. |
+| `Shared` | Owns a transport behind a `RefCell`. |
+| `Wire` | One connection's view of a `Shared`, as the connection a `Stream` drives. It borrows the cell for one operation and releases it. |
+| `reply_from` | Reduces a service reply to its success, its status, the bytes it moved and whether it ended the stream. |
+
+A link never holds the transport between two calls, so the other link can run. A `Wire` that finds the cell already borrowed
+ends its stream as a reset and does not panic: a panic in a booted component has no recovery. The stream works again once the
+borrow is free. The module keeps no state per connection, so a reset on one connection ends that connection's stream and nothing
+else, and an end of stream sets the end flag of that stream only.
+
+A reply carries the end of stream when its flags equal the end flag, whatever its status says. Flags that merely contain that bit
+do not. A `Stream` sets its own end only when such a reply moved no bytes, so a reply that moved bytes and carries the end flag is
+data and the stream stays open.
+
+`just zenoh_rmw_shared_io_check` judges this. A scripted transport serves two connections, a `Wire` for each is the connection
+of a `Stream`, and the test is given two byte strings from the first captured run of `zenoh_rmw_router_forward_data`. The exam
+holds every expected line. It judges 19 cases and refuses 73 corrupted records: the bytes each stream reads and writes and the
+order in which the transport saw the connections, an idle read, a reset on one connection, an end on the other, a borrow held
+across a send and across a receive, and the reduction of seven replies with the flags as fed. A reply whose flags contain the end
+bit without equalling it, and a failed reply that carries the end flag, are among the seven.
+
+What the exam does not show:
+
+- The adapter that implements `Transport` for `NetworkIo` needs `component-runtime` and a service, so no host test reaches it. The
+  exam judges the reduction of a reply that the adapter calls. Only a build with the default features compiles the adapter, and the
+  seL4 lint job does.
+- The transport is scripted, not the network service, and the connections carry bytes of one captured run. No component, boot or
+  QEMU run carries the wrapper.
+- The `order` line lists the first four operations only. The idle read, the reset, the end and the held operations print no
+  connection.
+- The wrapper guards one thread's use of one transport. A borrow held across an operation is refused and not waited for.
+- Opening, accepting and closing connections stay with the owner, on the transport.
 
 ## Scouting
 
