@@ -259,6 +259,15 @@ zenoh_rmw_router_session_check:
 zenoh_rmw_router_link_forward_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-router-link-forward
 
+# Judges the shared transport: two connections of one network service transport, each driven by its own stream. NetworkIo takes
+# &mut self for every operation, so two links that each held it would not compile. The Rust test drives a scripted transport through
+# two wires, and the expectation is scripts/lib/zenoh_rmw_shared_io_exam.py. The adapter for NetworkIo itself needs the
+# component-runtime feature and a service, so no host test reaches it. Nothing here needs a registry or a ROS install. The recipe
+# fails until the wrapper exists.
+[group('hardware')]
+zenoh_rmw_shared_io_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-shared-io
+
 # Judges the router pair: two Profile 0 links with the router role and the router core, which move a ROS service call from a caller to
 # a server and the answer back. The links carry the sessions (zenoh_rmw_router_link_forward_check) and the core builds the messages
 # (zenoh_rmw_router_forward_check). The Rust test opens a link for the server and one for the caller of each run that
