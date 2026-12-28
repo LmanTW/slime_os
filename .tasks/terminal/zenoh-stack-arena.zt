@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2a3be-0e5b-75f5-80a5-5d5f7e5c25b9" "zenoh-stack-are
   "The stack exam counts the Zenoh service's arena in the main frame"
   "The stack exam reads `main.rs` and requires the arrays of its main frame to equal a fixed list, and it requires the Rust stack test to print the same names. The item `zenoh-service-ranges` stores the samples of the service in an arena that `main` holds, as one more array. The exam would refuse that component, and the exam is a grader of a promise, so the implementation pull request of that item cannot change it. This item adds the arena to the list and to the frame line the test must print, and raises the count of controls by the three that name it. The judge refuses the change until the implementation lands, because `main.rs` has no arena today.")
   with {
+    intent = #cancelled;
     supersedes = { "01a206d6-affa-7472-81d5-42e7b0257a4d/controls-are-refused"; };
     owns = {
       "components/lib/src/zenoh_service_stack*";
