@@ -101,6 +101,7 @@ mod zenoh_service_receive;
 mod zenoh_service_send;
 pub mod zenoh_service_server;
 pub mod zenoh_service_server_roster;
+pub mod zenoh_service_server_v2;
 #[cfg(test)]
 mod zenoh_service_stack;
 #[cfg(test)]
