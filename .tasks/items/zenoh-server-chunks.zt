@@ -1,0 +1,64 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2bb49-6a25-737a-bb9b-819dc42a7fda" "zenoh-server-chunks" "zenoh-service-client"
+  "The Zenoh service serves a take and a publication of up to 8176 bytes in chunks, to a holder of version 1 or 2"
+  "The service serves a sample of at most 4080 bytes, because its server writes a sample header and its payload to one data page of 4096 bytes. The version 2 client adapter moves a sample in two chunks, and no server answers a chunk. This item adds a version 2 server beside the version 1 server. A take moves a sample out of the ring on chunk 0 and reads its rest on chunk 1. A publication stages chunk 0 and sends the sample only after the last chunk, so a holder that stops halfway reaches nobody. The server pumps the link with the heap it is lent, because on a link that reassembles fragments a pump without a heap fails the link. It also answers a request of version 1, so the service can route every holder through one server. The version 1 server and its exam do not change.")
+  with {
+    depends = { "01a2a33a-b30e-74a2-9cb0-b69f494a5d61"; "01a2a6d1-fcd7-715b-bc13-1f34656027ab"; "01a2a755-2aa2-7770-b092-59d0028f268a"; };
+    owns = {
+      "components/lib/src/zenoh_service_server_v2.rs";
+      "components/lib/src/zenoh_service_server_v2/**";
+      "components/lib/src/lib.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A change to `Server`, its exam or `zenoh_service_server.rs`. A change to a holder of version 1 is outside this item, and the version 1 server still pumps with no heap, as it does today." h.agentDefault;
+      h.nonGoal "`components/services/zenoh-service/src/holders.rs` and `main.rs`. Lane A's wiring item chooses which server answers which request and lends the heap, and no booted exchange is claimed here." h.agentDefault;
+      h.nonGoal "More than two chunks, a sample over 8176 bytes, or more than one request outstanding for a holder." h.agentDefault;
+      h.nonGoal "A refused chunk's retry. A refusal drops the staged sample, and the holder decides whether to send it again." h.agentDefault;
+      h.nonGoal "A change to the core, the link or the client adapter." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-take-is-one-request-or-two"
+        "A holder takes a sample of 4, 4080, 4081 and 8176 bytes from a core over a link that reassembles fragments, after a peer sent it as a Put. It takes 1, 1, 2 and 2 requests. Chunk 0 writes the 16-byte header and up to 4080 payload bytes and states the whole length, with the more flag when the sample is longer. Chunk 1 writes the rest with no header, no more flag and the same length. Every request, completion and page is the bytes the version 2 layout and the seeded payload give."
+        { "zenoh_service_server_v2_check"; };
+      h.req "a-half-taken-sample-is-whole"
+        "Five publications by another holder arrive between the two chunks of a take of 8176 bytes. The ring drops its oldest sample and says so once, and chunk 1 still returns the rest of the sample that chunk 0 began. A take whose buffer is smaller than the next sample is refused as too large and leaves the sample in the ring, and the same sample is taken whole by a later take."
+        { "zenoh_service_server_v2_check"; };
+      h.req "a-publication-leaves-after-its-last-chunk"
+        "A holder publishes a sample of 4, 4080, 4081 and 8176 bytes in 1, 1, 2 and 2 requests. A first chunk of a sample over one chunk is answered with the more flag and reaches nobody. The last chunk reaches two holders and the peer. A sample over one frame leaves as fragments, with no more pump rounds than the bound of 8, and a sample of 8176 bytes needs at least one round for each fragment."
+        { "zenoh_service_server_v2_check"; };
+      h.req "a-refused-chunk-drops-the-sample"
+        "A chunk out of order, repeated, with another sequence, total or row, a second chunk that is short, a third chunk, a first chunk that is short, a total over two chunks, a row the holder lacks and a row it may not publish are each refused, and none leaves a chunk staged. A holder that is lost with a first chunk staged drops it and is refused from then on."
+        { "zenoh_service_server_v2_check"; };
+      h.req "a-holder-of-version-one-is-answered-in-version-one"
+        "A request of version 1 is answered in version 1 with no chunk. For attach, a publication of 3 and 10 bytes, a take, an empty take, a take into a page that is too small and its retry, a publication with no row, an ungranted row, a take with a sequence and an unknown operation, the completion and the page are the bytes the version 1 server gives. A publication of 4080 bytes needs fragments, and the version 1 server refuses it as a closed link because it pumps with no heap, while this server serves it. A publication of 4081 bytes in one request is refused, because a holder of version 1 cannot write it."
+        { "zenoh_service_server_v2_check"; };
+      h.req "exported-through-the-crate"
+        "`components/lib/src/lib.rs` holds the export of the version 2 server once, as a line of its own with no attribute above it. Twelve corrupted files are each refused."
+        { "zenoh_service_server_v2_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 265 corruptions before it runs any Rust. They are 216 transcript edits, 10 edits of one line, 21 completions the adapter must refuse, 6 corrupted layouts and 12 corrupted exports. No two controls are the same corruption, and no line of the exam repeats another apart from the two holders' attaches in the second service."
+        { "zenoh_service_server_v2_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_server_v2_check" {
+        h.count "casesObserved" 104;
+        h.count "negativeControlsRefused" 265;
+      };
+    };
+    decisions = {
+      h.decided "a-second-server-serves-both-versions"
+        "The version 2 server answers a request of version 1, so the service can route every holder through it. The version 1 server stays for host tests."
+        "on a link that reassembles fragments the version 1 server pumps with no heap, and a peer's Put that arrives during a publication fails the link as out of memory. The exam shows it: a publication of 4080 bytes is refused as a closed link by version 1 and served by version 2"
+        h.agentDefault
+        { "a-holder-of-version-one-is-answered-in-version-one"; };
+      h.decided "a-taken-sample-leaves-the-ring-on-chunk-zero"
+        "The server moves a sample out of the ring on chunk 0 into a stage the caller lends for the holder."
+        "the client treats a second answer that is not the same sample as malformed and poisons the session, and another holder's publication can evict the ring's head between the two requests"
+        h.agentDefault
+        { "a-half-taken-sample-is-whole"; };
+    };
+  };
+
+item

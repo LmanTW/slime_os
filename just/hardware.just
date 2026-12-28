@@ -751,6 +751,15 @@ zenoh_service_client_v2_io_check:
 zenoh_service_client_abort_check:
     python3 scripts/check/check-zenoh-profile0.py --slice client-abort
 
+# Judges the version 2 server half of the Zenoh service client protocol, which serves a take and a publication in chunks over a
+# real core and a link that reassembles fragments. The judge reads what the Rust test prints, writes every request, completion
+# and page from the version 2 layout, and requires a holder of version 1 to get the bytes the version 1 server gives, except for
+# the one publication that needs fragments. The expectation is scripts/lib/zenoh_server_v2_exam.py. The recipe fails until the
+# server lands.
+[group('hardware')]
+zenoh_service_server_v2_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice server-v2
+
 # Judges the Zenoh service core over a link. The core queues a declaration or a publication through the
 # link's single send slot and delivers to its rings after the slot flushed. The judge reads what the Rust
 # test prints. The expectation is scripts/lib/zenoh_service_link_exam.py. The subscribers, links and

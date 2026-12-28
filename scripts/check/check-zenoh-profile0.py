@@ -218,6 +218,7 @@ import zenoh_client_wire_exam
 import zenoh_grants_reader_exam
 import zenoh_grading_exam
 import zenoh_server_exam
+import zenoh_server_v2_exam
 import zenoh_holder_fault_exam
 import zenoh_lost_holder_exam
 import zenoh_tls_dependency_exam
@@ -5493,6 +5494,64 @@ def server_main(controls_only: bool) -> int:
     return 0
 
 
+SERVER_V2_PINNED_CASES = 104
+SERVER_V2_PINNED_CONTROLS = 265
+
+
+def run_server_v2() -> list[str]:
+    """The component library's test of the version 2 server half, run alone with `--lib` and `--exact`. The test drives a
+    real core over a link that reassembles fragments, so the run needs no other crate and no neighbour exam."""
+    exam = zenoh_server_v2_exam
+    host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True)
+    target = next(line.split(": ", 1)[1] for line in host.stdout.splitlines() if line.startswith("host: "))
+    command = [
+        "cargo", "test", "--target", target, "-p", "slime-components", "--no-default-features", "--lib",
+        "--", "--exact", exam.TEST, "--nocapture", "--test-threads=1",
+    ]
+    result = subprocess.run(command, cwd=ROOT / "components", capture_output=True, text=True, env={**_os.environ})
+    output = result.stdout + result.stderr
+    if result.returncode != 0:
+        _sys.stderr.write(output[-4000:])
+        fail(f"{' '.join(command)} exited {result.returncode}")
+    if not server_run_is_scoped(output, exam.TEST):
+        fail(f"server-v2: the run was not of {exam.TEST} alone")
+    return exam.exam_lines(result.stdout)
+
+
+def server_v2_main(controls_only: bool) -> int:
+    exam = zenoh_server_v2_exam
+    test = exam.TEST
+    alone = f"test {test} ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored\n"
+    two_tests = f"test {test} ... ok\ntest other ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored\n"
+    if not server_run_is_scoped(alone, test):
+        fail("control: a run of the server v2 test alone was read as not scoped")
+    for label, text in (("a run of two tests", two_tests), ("an empty run", "")):
+        if server_run_is_scoped(text, test):
+            fail(f"control: {label} was read as scoped")
+    try:
+        exam.check_sizes()
+        positive, refusals = exam.judge(exam.honest_run())
+        refused_controls = exam.all_controls()
+    except (exam.ServerV2ExamError, zenoh_client_wire_exam.WireError) as error:
+        fail(str(error))
+    if positive + refusals != SERVER_V2_PINNED_CASES:
+        fail(f"server-v2: an honest transcript is {positive + refusals} cases, the checker pins {SERVER_V2_PINNED_CASES}")
+    if refused_controls != SERVER_V2_PINNED_CONTROLS:
+        fail(f"server-v2: {refused_controls} controls, the checker pins {SERVER_V2_PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 server-v2 judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        exam.check_export()
+        positive, refusals = exam.judge(run_server_v2())
+    except (exam.ServerV2ExamError, zenoh_client_wire_exam.WireError) as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=server-v2 cases={positive + refusals} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=positive + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 server-v2 check: the server serves a take and a publication in chunks, stages nothing a refused chunk leaves, and answers a holder of version 1 as version 1")
+    return 0
+
+
 GRADING_PINNED_CASES = 60
 GRADING_PINNED_CONTROLS = 169
 
@@ -6999,7 +7058,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -7168,6 +7227,8 @@ def main() -> int:
         return service_ranges_main(arguments.controls_only)
     if arguments.slice == "service-send":
         return service_send_main(arguments.controls_only)
+    if arguments.slice == "server-v2":
+        return server_v2_main(arguments.controls_only)
     if arguments.slice == "service-receive":
         return service_receive_main(arguments.controls_only)
     if arguments.slice == "stored-subscription":
