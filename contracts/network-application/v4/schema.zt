@@ -7,6 +7,12 @@
 -- accepts. Each is a power of two from minBufferBytes to maxBufferBytes. A
 -- listener's byte budget covers both buffers of every socket it may accept.
 -- A client never chooses or changes either.
+--
+-- A loopback listener may admit two local client holders, as a router does for
+-- a server and a caller. The admitted-peer kind two-holders (3) names the
+-- second holder in `second_peer_identity`, carved from the first 32 bytes of the
+-- reserved tail. Every row of any other kind keeps that field zero, so a row
+-- that admits one peer or none is byte for byte what it was.
 env ::= import stdlib.env;
 fs ::= import stdlib.fs;
 gen ::= import "gen_rust.zt";
@@ -37,6 +43,7 @@ knownRights :: Int = 14;
 peerNone :: Int = 0;
 peerHolder :: Int = 1;
 peerIpv4 :: Int = 2;
+peerHolders :: Int = 3;
 minKeepaliveMs :: Int = 100;
 maxKeepaliveMs :: Int = 60000;
 minHopLimit :: Int = 1;
@@ -93,6 +100,7 @@ ApplicationEntry :: type {
   nagle : Int;
   rx_buffer_bytes : Int;
   tx_buffer_bytes : Int;
+  second_peer_identity : Int;
   reserved : Int;
 };
 entrySchema ::= schema ApplicationEntry;
@@ -125,7 +133,8 @@ entryLayout :: List WireField = {
   { name = "nagle"; width = 1; signed = false; byteArray = false; };
   { name = "rx_buffer_bytes"; width = 4; signed = false; byteArray = false; };
   { name = "tx_buffer_bytes"; width = 4; signed = false; byteArray = false; };
-  { name = "reserved"; width = 34; signed = false; byteArray = true; };
+  { name = "second_peer_identity"; width = 32; signed = false; byteArray = true; };
+  { name = "reserved"; width = 2; signed = false; byteArray = true; };
 };
 format ::= {
   formatVersion =;
@@ -153,6 +162,7 @@ format ::= {
   peerNone =;
   peerHolder =;
   peerIpv4 =;
+  peerHolders =;
   minKeepaliveMs =;
   maxKeepaliveMs =;
   minHopLimit =;

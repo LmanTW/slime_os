@@ -352,6 +352,8 @@ NetworkApplicationEntry :: type {
   localPort : Int;
   admittedPeer : Text;
   admittedPeerAddress : Text;
+  -- network-application/v4 peer kind two-holders: a loopback listener may admit a second local client holder.
+  secondAdmittedPeer? : Text;
   rights : List Text;
   backlog : Int;
   acceptedSocketLimit : Int;

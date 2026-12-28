@@ -30,6 +30,7 @@ Format :: type {
   peerNone : Int;
   peerHolder : Int;
   peerIpv4 : Int;
+  peerHolders : Int;
   minKeepaliveMs : Int;
   maxKeepaliveMs : Int;
   minHopLimit : Int;
@@ -72,6 +73,7 @@ pythonBindings :: Format -> Text = f => w.join {
   "NETWORK_APPLICATION_PEER_NONE = "; n.toText f.peerNone; "\n";
   "NETWORK_APPLICATION_PEER_HOLDER = "; n.toText f.peerHolder; "\n";
   "NETWORK_APPLICATION_PEER_IPV4 = "; n.toText f.peerIpv4; "\n";
+  "NETWORK_APPLICATION_PEER_HOLDERS = "; n.toText f.peerHolders; "\n";
   "NETWORK_APPLICATION_MIN_KEEPALIVE_MS = "; n.toText f.minKeepaliveMs; "\n";
   "NETWORK_APPLICATION_MAX_KEEPALIVE_MS = "; n.toText f.maxKeepaliveMs; "\n";
   "NETWORK_APPLICATION_MIN_HOP_LIMIT = "; n.toText f.minHopLimit; "\n";
@@ -110,6 +112,7 @@ rustBindings :: Format -> Text = f => r.join {
   "pub const PEER_NONE: u8 = "; n.toText f.peerNone; ";\n";
   "pub const PEER_HOLDER: u8 = "; n.toText f.peerHolder; ";\n";
   "pub const PEER_IPV4: u8 = "; n.toText f.peerIpv4; ";\n";
+  "pub const PEER_HOLDERS: u8 = "; n.toText f.peerHolders; ";\n";
   "pub const MIN_KEEPALIVE_MS: u32 = "; n.toText f.minKeepaliveMs; ";\n";
   "pub const MAX_KEEPALIVE_MS: u32 = "; n.toText f.maxKeepaliveMs; ";\n";
   "pub const MIN_HOP_LIMIT: u8 = "; n.toText f.minHopLimit; ";\n";

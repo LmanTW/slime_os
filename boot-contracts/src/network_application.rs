@@ -1,8 +1,9 @@
 //! Exact application bindings, bounded listener authority, declared TCP
 //! socket options and declared socket buffer sizes.
 //!
-//! A loopback listener admits one declared local client holder; an external
-//! listener admits one exact remote IPv4 address. Neither is a wildcard, and
+//! A loopback listener admits one declared local client holder, or two when its
+//! admitted-peer kind is [`PEER_HOLDERS`]; an external listener admits one exact
+//! remote IPv4 address. None is a wildcard, and
 //! an external listener's local address is checked against the service's
 //! declared interface where that declaration is visible, not here. Every row
 //! declares the TCP options the service applies to each socket it opens or
@@ -47,6 +48,10 @@ pub struct Application<'a> {
     pub request_notification: &'a [u8],
     pub completion_notification: &'a [u8],
     pub allowed_peer_identity: [u8; 32],
+    /// The second local client holder a loopback listener of kind [`PEER_HOLDERS`] admits; zero for every other row.
+    pub second_peer_identity: [u8; 32],
+    /// The admitted-peer kind the row declares: [`PEER_NONE`], [`PEER_HOLDER`], [`PEER_IPV4`] or [`PEER_HOLDERS`].
+    pub peer_kind: u8,
     /// The one remote address an external listener admits; zero otherwise.
     pub admitted_peer_ipv4: [u8; 4],
     pub local_ipv4: [u8; 4],
@@ -137,11 +142,15 @@ impl<'a> NetworkApplications<'a> {
         for index in 0..count {
             let entry = table.application(index).ok_or(DecodeError::Truncated)?;
             if entry.role == Role::Listener && entry.backend == Backend::Loopback {
-                let peer = table
-                    .by_holder(&entry.allowed_peer_identity)
-                    .ok_or(DecodeError::InvalidPeer)?;
-                if peer.role != Role::Client || peer.backend != Backend::Loopback {
-                    return Err(DecodeError::InvalidPeer);
+                for identity in [entry.allowed_peer_identity, entry.second_peer_identity] {
+                    // The second identity is zero for a row of one peer, and then there is nothing to look up.
+                    if identity == [0; 32] {
+                        continue;
+                    }
+                    let peer = table.by_holder(&identity).ok_or(DecodeError::InvalidPeer)?;
+                    if peer.role != Role::Client || peer.backend != Backend::Loopback {
+                        return Err(DecodeError::InvalidPeer);
+                    }
                 }
             }
             if entry.role == Role::Listener
@@ -229,6 +238,11 @@ fn decode_entry(bytes: &[u8]) -> Result<Application<'_>, DecodeError> {
             [OFF_ENTRY_ALLOWED_PEER_IDENTITY..OFF_ENTRY_ALLOWED_PEER_IDENTITY_END]
             .try_into()
             .unwrap(),
+        second_peer_identity: bytes
+            [OFF_ENTRY_SECOND_PEER_IDENTITY..OFF_ENTRY_SECOND_PEER_IDENTITY_END]
+            .try_into()
+            .unwrap(),
+        peer_kind,
         admitted_peer_ipv4: bytes[OFF_ENTRY_ADMITTED_PEER_IPV4..OFF_ENTRY_ADMITTED_PEER_IPV4_END]
             .try_into()
             .unwrap(),
@@ -281,6 +295,7 @@ fn decode_entry(bytes: &[u8]) -> Result<Application<'_>, DecodeError> {
                 || entry.local_ipv4 != [0; 4]
                 || entry.local_port != 0
                 || entry.allowed_peer_identity != [0; 32]
+                || entry.second_peer_identity != [0; 32]
                 || entry.admitted_peer_ipv4 != [0; 4]
                 || entry.rights != 0
                 || entry.backlog != 0
@@ -297,14 +312,28 @@ fn decode_entry(bytes: &[u8]) -> Result<Application<'_>, DecodeError> {
         Role::Listener => {
             let peer_valid = match backend {
                 Backend::Loopback => {
-                    peer_kind == PEER_HOLDER
+                    let first = entry.allowed_peer_identity != [0; 32]
+                        && entry.allowed_peer_identity != entry.holder_identity;
+                    // One peer keeps its second identity zero. Two peers name a second that is nonzero, is not the row's own
+                    // holder and is not the first, and the row has room for a socket for each.
+                    let second = match peer_kind {
+                        PEER_HOLDER => entry.second_peer_identity == [0; 32],
+                        PEER_HOLDERS => {
+                            entry.second_peer_identity != [0; 32]
+                                && entry.second_peer_identity != entry.holder_identity
+                                && entry.second_peer_identity != entry.allowed_peer_identity
+                                && entry.accepted_socket_limit >= 2
+                        }
+                        _ => false,
+                    };
+                    first
+                        && second
                         && entry.local_ipv4 == [127, 0, 0, 1]
-                        && entry.allowed_peer_identity != [0; 32]
-                        && entry.allowed_peer_identity != entry.holder_identity
                         && entry.admitted_peer_ipv4 == [0; 4]
                 }
                 Backend::External => {
                     peer_kind == PEER_IPV4
+                        && entry.second_peer_identity == [0; 32]
                         && unicast_host(entry.local_ipv4)
                         && unicast_host(entry.admitted_peer_ipv4)
                         && entry.admitted_peer_ipv4 != entry.local_ipv4
@@ -923,5 +952,95 @@ mod tests {
             NetworkApplications::decode(&version_three).err(),
             Some(DecodeError::UnsupportedVersion)
         );
+    }
+
+    /// A loopback listener of kind two-holders: the clients 1 and 3, and room for two sockets.
+    fn two_peer_listener() -> [u8; ENTRY_BYTES] {
+        let mut bytes = listener();
+        bytes[OFF_ENTRY_PEER_KIND] = PEER_HOLDERS;
+        bytes[OFF_ENTRY_SECOND_PEER_IDENTITY..OFF_ENTRY_SECOND_PEER_IDENTITY_END].fill(3);
+        put32(&mut bytes, OFF_ENTRY_ACCEPTED_SOCKET_LIMIT, 2);
+        put32(&mut bytes, OFF_ENTRY_BYTE_BUDGET, 8192);
+        bytes
+    }
+
+    #[test]
+    fn a_loopback_listener_admits_two_local_clients() {
+        let bytes = object(&[
+            client(1, BACKEND_LOOPBACK),
+            two_peer_listener(),
+            client(3, BACKEND_LOOPBACK),
+        ]);
+        let table = NetworkApplications::decode(&bytes).unwrap();
+        let row = table.by_holder(&[2; 32]).unwrap();
+        assert_eq!(row.allowed_peer_identity, [1; 32]);
+        assert_eq!(row.second_peer_identity, [3; 32]);
+        assert_eq!(row.accepted_socket_limit, 2);
+        // A row of one peer keeps its second identity zero, so its bytes are what they were.
+        let one = object(&[client(1, BACKEND_LOOPBACK), listener()]);
+        let one = NetworkApplications::decode(&one).unwrap();
+        assert_eq!(
+            one.by_holder(&[2; 32]).unwrap().second_peer_identity,
+            [0; 32]
+        );
+        assert_eq!(PEER_HOLDERS, 3);
+    }
+
+    #[test]
+    fn a_row_that_admits_two_clients_is_refused_for_each_way_it_can_be_wrong() {
+        let clients = [client(1, BACKEND_LOOPBACK), client(3, BACKEND_LOOPBACK)];
+        // Sorted by holder identity: 1, 2 (the listener), 3.
+        let sorted = |row: [u8; ENTRY_BYTES]| {
+            NetworkApplications::decode(&object(&[clients[0], row, clients[1]])).err()
+        };
+        assert_eq!(sorted(two_peer_listener()), None);
+        let mut zero = two_peer_listener();
+        zero[OFF_ENTRY_SECOND_PEER_IDENTITY..OFF_ENTRY_SECOND_PEER_IDENTITY_END].fill(0);
+        assert_eq!(sorted(zero), Some(DecodeError::InvalidEntry));
+        let mut same = two_peer_listener();
+        same[OFF_ENTRY_SECOND_PEER_IDENTITY..OFF_ENTRY_SECOND_PEER_IDENTITY_END].fill(1);
+        assert_eq!(sorted(same), Some(DecodeError::InvalidEntry));
+        let mut itself = two_peer_listener();
+        itself[OFF_ENTRY_SECOND_PEER_IDENTITY..OFF_ENTRY_SECOND_PEER_IDENTITY_END].fill(2);
+        assert_eq!(sorted(itself), Some(DecodeError::InvalidEntry));
+        let mut room = two_peer_listener();
+        put32(&mut room, OFF_ENTRY_ACCEPTED_SOCKET_LIMIT, 1);
+        assert_eq!(sorted(room), Some(DecodeError::InvalidEntry));
+        // A second identity that names no client row, or a row that is not a loopback client, is refused across rows.
+        let mut unknown = two_peer_listener();
+        unknown[OFF_ENTRY_SECOND_PEER_IDENTITY..OFF_ENTRY_SECOND_PEER_IDENTITY_END].fill(4);
+        assert_eq!(sorted(unknown), Some(DecodeError::InvalidPeer));
+        let bytes = object(&[
+            client(1, BACKEND_LOOPBACK),
+            two_peer_listener(),
+            client(3, BACKEND_EXTERNAL),
+        ]);
+        assert_eq!(
+            NetworkApplications::decode(&bytes).err(),
+            Some(DecodeError::InvalidPeer)
+        );
+        // A row of one peer that carries a second identity, and a client or an external row that does, are refused.
+        let mut one = listener();
+        one[OFF_ENTRY_SECOND_PEER_IDENTITY..OFF_ENTRY_SECOND_PEER_IDENTITY_END].fill(3);
+        assert_eq!(sorted(one), Some(DecodeError::InvalidEntry));
+        let mut client_row = client(1, BACKEND_LOOPBACK);
+        client_row[OFF_ENTRY_SECOND_PEER_IDENTITY] = 1;
+        assert_eq!(
+            NetworkApplications::decode(&object(&[client_row])).err(),
+            Some(DecodeError::InvalidEntry)
+        );
+        let mut external_row = external_listener();
+        external_row[OFF_ENTRY_SECOND_PEER_IDENTITY] = 1;
+        assert_eq!(
+            NetworkApplications::decode(&object(&[external_row])).err(),
+            Some(DecodeError::InvalidEntry)
+        );
+        // An external listener cannot take the new kind, and an unknown kind stays unknown.
+        let mut kind_external = external_listener();
+        kind_external[OFF_ENTRY_PEER_KIND] = PEER_HOLDERS;
+        assert!(NetworkApplications::decode(&object(&[kind_external])).is_err());
+        let mut unknown_kind = two_peer_listener();
+        unknown_kind[OFF_ENTRY_PEER_KIND] = 4;
+        assert_eq!(sorted(unknown_kind), Some(DecodeError::InvalidEntry));
     }
 }

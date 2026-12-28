@@ -621,8 +621,15 @@ def build_network_applications(manifest: dict) -> bytes:
             fail("network application: buffer sizes exceed contract")
         peer = declaration["admittedPeer"]
         peer_address_text = declaration["admittedPeerAddress"]
+        second_peer = declaration.get("secondAdmittedPeer", "")
         peer_kind = c.NETWORK_APPLICATION_PEER_NONE
         peer_address = bytes(4)
+        if second_peer and role == c.NETWORK_APPLICATION_ROLE_CLIENT:
+            fail("network application: a client row admits no second peer")
+        if second_peer and backend != c.NETWORK_APPLICATION_BACKEND_LOOPBACK:
+            fail("network application: an external listener admits no second peer")
+        if second_peer and not peer:
+            fail("network application: a second admitted peer needs a first")
         if role == c.NETWORK_APPLICATION_ROLE_CLIENT:
             if address != bytes(4) or port or peer or peer_address_text or rights or any(limits):
                 fail("network application: client row carries listener authority")
@@ -633,7 +640,7 @@ def build_network_applications(manifest: dict) -> bytes:
             if backend == c.NETWORK_APPLICATION_BACKEND_LOOPBACK:
                 if address != ipaddress.IPv4Address("127.0.0.1").packed or peer_address_text:
                     fail("network application: listener is not an exact authorized loopback endpoint")
-                peer_kind = c.NETWORK_APPLICATION_PEER_HOLDER
+                peer_kind = c.NETWORK_APPLICATION_PEER_HOLDERS if second_peer else c.NETWORK_APPLICATION_PEER_HOLDER
             else:
                 if peer or address not in interface_addresses:
                     fail("network application: external listener is not on a declared service interface address")
@@ -652,12 +659,18 @@ def build_network_applications(manifest: dict) -> bytes:
                 fail("network application: duplicate listener endpoint")
             listener_endpoints.add(endpoint)
             if backend == c.NETWORK_APPLICATION_BACKEND_LOOPBACK:
-                admitted = rows.get(peer)
-                if peer == holder or admitted is None or admitted["role"] != "client" or admitted["backend"] != "loopback":
-                    fail("network application: admitted peer is not a distinct declared local client")
+                for name in (peer, second_peer) if second_peer else (peer,):
+                    admitted = rows.get(name)
+                    if name == holder or admitted is None or admitted["role"] != "client" or admitted["backend"] != "loopback":
+                        fail("network application: admitted peer is not a distinct declared local client")
+                if second_peer == peer:
+                    fail("network application: the two admitted peers are not distinct")
+                if second_peer and sockets < 2:
+                    fail("network application: a listener that admits two peers needs room for two sockets")
         identity = network_destination_holder_identity(holder)
         peer_identity = network_destination_holder_identity(peer) if peer else bytes(32)
-        packed = c.NETWORK_APPLICATION_ENTRY.pack(identity, *encoded_names, peer_identity, address, port, rights, role, backend, peer_kind, bytes(1), *limits, peer_address, keepalive, idle_timeout, hop_limit, int(nagle), rx_buffer, tx_buffer, bytes(34))
+        second_identity = network_destination_holder_identity(second_peer) if second_peer else bytes(32)
+        packed = c.NETWORK_APPLICATION_ENTRY.pack(identity, *encoded_names, peer_identity, address, port, rights, role, backend, peer_kind, bytes(1), *limits, peer_address, keepalive, idle_timeout, hop_limit, int(nagle), rx_buffer, tx_buffer, second_identity, bytes(2))
         entries.append((identity, packed))
     entries.sort(key=lambda entry: entry[0])
     total = c.NETWORK_APPLICATION_HEADER_BYTES + len(entries) * c.NETWORK_APPLICATION_ENTRY_BYTES
