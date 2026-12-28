@@ -86,6 +86,13 @@ component_spec_check: contracts_check component_spec_validation_check
 # one shard of `check-system-spec.py`; the shards of one count together run
 # every check unit exactly once, so CI runs them as parallel jobs. The
 # generation-from-spec drift check does not shard and runs in shard 0 alone.
+# Judges how a loopback listener row admits two local client holders. The Python builder encodes each row, the Rust decoder reads the bytes
+# back through boot-contracts/examples/admit_network_applications.rs, and the expectation is scripts/lib/network_listener_peers_exam.py.
+# Nothing here needs the Zutai evaluator, a registry or a boot. The recipe fails until the contract names a second peer.
+[group('contracts')]
+network_listener_peers_check:
+    python3 scripts/check/check-network-listener-peers.py
+
 [group('contracts')]
 system_spec_check shard_index="0" shard_count="1": component_spec_validation_check
     python3 scripts/check/check-system-spec.py --shard-index {{ shard_index }} --shard-count {{ shard_count }}

@@ -1,0 +1,84 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2baef-cffa-75cf-a49f-5576deb0c7c2" "network-listener-peers" "network-coverage"
+  "A loopback listener row admits two local clients"
+  "A router accepts a server and a caller on one port, and the network application resource names exactly one admitted peer holder for a loopback listener. This item adds the admitted-peer kind two-holders to version 4 of the resource, as a peer kind and not a new format version. The second holder's identity takes the first 32 of the 34 reserved bytes of the entry, so every row that admits one peer or none is byte for byte what it was and no other system's object changes. The item changes the schema and its generated bindings, the decoder, the host builder, the system spec and generation manifest schemas, and the spec checker's controls. It does not change the network service: admitting a second connection from the second holder is the next item.")
+  with {
+    intent = #planned;
+    owns = {
+      "contracts/network-application/v4/**";
+      "contracts/system-spec/v1/schema.zt";
+      "contracts/generation-manifest/v1/schema.zt";
+      "boot-contracts/src/network_application.rs";
+      "boot-contracts/src/generated/network_application.rs";
+      "boot-contracts/examples/admit_network_applications.rs";
+      "scripts/lib/boot_contracts.py";
+      "scripts/build/generation_resources.py";
+    };
+    nonGoals = {
+      h.nonGoal "The network service. It still admits and connects by one identity, so a row of two holders is decoded and not yet served. Admitting the second holder's connection is the next item." h.agentDefault;
+      h.nonGoal "A system spec that uses the new kind. The router spec, its composition and its closure change in the router node item. No existing spec declares a second peer." h.agentDefault;
+      h.nonGoal "A third admitted peer, a peer that is not a loopback client, and a listener that admits an external address and a holder. The kind names two local client holders and nothing else." h.agentDefault;
+      h.nonGoal "A new format version. The header still carries format version 4, and a decoder of version 4 that predates the kind refuses it as an unknown discriminant." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-row-of-one-peer-is-what-it-was"
+        "A row that admits one peer or none encodes to the bytes it encoded to before: its second identity and the 2 bytes after it are zero, so every system whose application rows name no second holder produces the same object. The decoder reads such a row with a zero second identity and refuses one that carries a second."
+        { "network_listener_peers_check"; };
+      h.req "a-row-of-two-peers-names-both"
+        "A loopback listener row of the kind two-holders names a first and a second local client holder, each a distinct declared loopback client row other than the listener. The builder encodes both identities and the decoder reads both back, with the first in the allowed peer field and the second in the field carved from the reserved tail."
+        { "network_listener_peers_check"; };
+      h.req "the-builder-refuses-what-the-decoder-refuses"
+        "The builder refuses a second peer that is not a declared instance, is the listener itself, equals the first, sits on a client row, sits on an external listener or has no first peer, and a row of two peers with room for one socket. The decoder refuses an object that holds any of these: a zero, repeated or self-naming second identity, room for one socket, a second that names no client row, a second on a client, an external or a one-peer row, nonzero bytes after the second identity, and an unknown kind. Each refusal carries the reason it is named for."
+        { "network_listener_peers_check"; };
+      h.req "defaults-unchanged"
+        "The decoder's own tests and the repository's boot contract lint pass, and the 21 application objects of the derived compositions encode to the same bytes under the builder as before."
+        { "contracts_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 61 corrupted records before it judges the real run: transcript mutations."
+        { "network_listener_peers_check"; };
+    };
+    acceptance = {
+      h.observedWhere "network_listener_peers_check" {
+        h.count "casesObserved" 24;
+        h.count "negativeControlsRefused" 61;
+      };
+      h.observed "contracts_check";
+    };
+    decisions = {
+      h.decided "additive-in-v4"
+        "The second identity takes 32 of the 34 reserved bytes of a version 4 entry, and the new admitted-peer kind is 3. The format version stays 4."
+        "a version bump regenerates the application objects of 21 of the 89 system specs with their manifests and closures, and the additive kind changes only a row that uses it, which no spec does yet"
+        h.agentDefault
+        { "a-row-of-one-peer-is-what-it-was"; };
+      h.decided "the-expectation-is-the-declared-rows"
+        "The exam states each decoded row from the manifest fields that declared it, never from the bytes the builder wrote."
+        "an expectation read from the builder's own bytes moves with a builder that drops a field, so the exam would judge the builder against itself"
+        h.agentDefault
+        { "a-row-of-two-peers-names-both"; };
+      h.decided "a-checker-of-its-own"
+        "The slice is judged by `check-network-listener-peers.py`, which writes each object to disk with the builder and reads it back with a Rust example."
+        "the protocol is bytes written by one language and read by another, which no existing checker runs, and `check-contracts.py` runs the whole decoder suite with no cases"
+        h.agentDefault
+        { "the-builder-refuses-what-the-decoder-refuses"; };
+      h.decided "grader-first"
+        "The checker, its exam, the recipe and this item land in a planning pull request, and the implementation pull request changes only the paths in owns."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "a-row-of-two-peers-names-both"; };
+    };
+    knownLimits = {
+      h.knownLimit "network_listener_peers_check"
+        "The recipe encodes rows it builds itself and not the 21 shipped objects. `check-system-spec.py` encodes those, with controls for the second peer, and it cannot run in a worktree of 8 GB: it loads the whole component catalogue first. Its first run on this change is CI's."
+        h.agentDefault;
+      h.knownLimit "network_listener_peers_check"
+        "The byte identity of the 21 shipped application objects was shown by a script that encoded the derived manifests with the builder at `main` and with the builder here. That script is not part of the repository, and `contracts_check` does not repeat it."
+        h.agentDefault;
+      h.knownLimit "network_listener_peers_check"
+        "A nonzero second identity or tail on a row of one peer is refused by the decoder before the exam's `tail-zero` line is reached, so that line is a second guard and judges nothing the decoder's refusal does not."
+        h.agentDefault;
+    };
+  };
+
+item

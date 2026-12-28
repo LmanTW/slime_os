@@ -940,6 +940,59 @@ def network_application_controls(source: dict) -> int:
         else:
             fail(f"network application accepted external listener {field}={value!r}")
         refused += 1
+    # A loopback listener may admit a second local client: its row is peer kind two-holders, the second identity is carved from
+    # the reserved tail, and a row that admits one peer encodes exactly what it did before.
+    two = copy.deepcopy(manifest)
+    two["instances"].append({"name": "io-tcp-second"})
+    two["networkApplications"].append(dict(client, holder="io-tcp-second", controlBinding="second-service",
+                                           provisionBinding="second-provision"))
+    for name, transferable in (("second-service", False), ("second-provision", True)):
+        two["grants"].append({"name": name, "capabilityKind": "endpoint", "source": "network-service",
+                              "target": "io-tcp-second", "rights": ["send", "recv"], "transferable": transferable})
+    two["networkApplications"][1].update(secondAdmittedPeer="io-tcp-second", acceptedSocketLimit=2, byteBudget=8192)
+    encoded_two = BUILDER.build_network_applications(two)
+    rows_two = {
+        row[0]: row for row in (wire.NETWORK_APPLICATION_ENTRY.unpack_from(
+            encoded_two, wire.NETWORK_APPLICATION_HEADER_BYTES + index * wire.NETWORK_APPLICATION_ENTRY_BYTES)
+            for index in range(3))
+    }
+    two_row = rows_two[BUILDER.network_destination_holder_identity("io-network-intruder")]
+    if (two_row[12], two_row[6], two_row[28]) != (
+            wire.NETWORK_APPLICATION_PEER_HOLDERS, BUILDER.network_destination_holder_identity("io-tcp-probe"),
+            BUILDER.network_destination_holder_identity("io-tcp-second")):
+        fail("two-peer listener encoding lost its peer kind or one of its two holders")
+    one = BUILDER.build_network_applications(manifest)
+    one_row = wire.NETWORK_APPLICATION_ENTRY.unpack_from(
+        one, wire.NETWORK_APPLICATION_HEADER_BYTES + wire.NETWORK_APPLICATION_ENTRY_BYTES)
+    if one_row[28] != bytes(32) or one_row[29] != bytes(2):
+        fail("a listener of one peer carries a nonzero second identity or reserved tail")
+    for label, mutate, reason in (
+        ("a second peer that is not a declared instance", lambda value: value["networkApplications"][1].update(
+            secondAdmittedPeer="missing"), "admitted peer is not a distinct declared local client"),
+        ("a second peer that is the listener itself", lambda value: value["networkApplications"][1].update(
+            secondAdmittedPeer="io-network-intruder"), "admitted peer is not a distinct declared local client"),
+        ("a second peer equal to the first", lambda value: value["networkApplications"][1].update(
+            secondAdmittedPeer="io-tcp-probe"), "the two admitted peers are not distinct"),
+        ("two peers with room for one socket", lambda value: value["networkApplications"][1].update(
+            acceptedSocketLimit=1, byteBudget=4096), "needs room for two sockets"),
+        ("a second peer on a client row", lambda value: value["networkApplications"][2].update(
+            secondAdmittedPeer="io-tcp-probe"), "only a loopback listener with a first admitted peer admits a second"),
+        ("a second peer with no first", lambda value: value["networkApplications"][1].update(
+            admittedPeer=""), "only a loopback listener with a first admitted peer admits a second"),
+        ("a second peer on an external listener", lambda value: value["networkApplications"][1].update(
+            backend="external", localAddress=interface, admittedPeer="", admittedPeerAddress="10.0.0.2"),
+         "only a loopback listener with a first admitted peer admits a second"),
+    ):
+        altered = copy.deepcopy(two)
+        mutate(altered)
+        try:
+            BUILDER.build_network_applications(altered)
+        except SystemExit as error:
+            if reason not in str(error):
+                fail(f"network application {label} refused at wrong boundary: {error}")
+        else:
+            fail(f"network application accepted {label}")
+        refused += 1
     return refused
 
 
