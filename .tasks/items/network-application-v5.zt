@@ -21,7 +21,7 @@ item :: s.Item = (h.task "01a2bc75-74e4-7148-9f30-45377f412b2d" "network-applica
       h.nonGoal "The network service, `slime-root` and the runtime. They take the format version from the generated binding, so their fixtures that build version 4 objects are rebuilt in the implementation pull request, and the service still admits and connects by one identity." h.agentDefault;
       h.nonGoal "A system spec that uses the new kind. The router spec, its composition and its closure change in the router node item." h.agentDefault;
       h.nonGoal "A third admitted peer, a peer that is not a loopback client, and a listener that admits an external address and a holder." h.agentDefault;
-      h.nonGoal "A change to `scripts/lib/boot_contracts.py` and `scripts/check/check-system-spec.py`. Both grade bound targets. `boot_contracts.py` keeps its version 4 section, which no builder writes after this item, and the spec checker is moved to the version 5 layout in a planning pull request of its own." h.agentDefault;
+      h.nonGoal "A change to `scripts/lib/boot_contracts.py` and `scripts/check/check-system-spec.py`. Both grade bound targets. `boot_contracts.py` keeps its version 4 section, which no builder writes after this item. The spec checker already reads the layout through an alias that follows the version 5 module, and a planning pull request of its own adds its second-peer controls." h.agentDefault;
     };
     requirements = {
       h.req "a-row-of-one-peer-is-what-it-was"
@@ -79,7 +79,7 @@ item :: s.Item = (h.task "01a2bc75-74e4-7148-9f30-45377f412b2d" "network-applica
     };
     knownLimits = {
       h.knownLimit "network_application_v5_check"
-        "The recipe encodes rows it builds itself and not the 21 shipped objects. `check-system-spec.py` encodes those and still reads the version 4 layout from `boot_contracts.py`; moving it is a planning pull request of its own, and until then the five targets that grade it fail once the builder writes version 5."
+        "The recipe encodes rows it builds itself and not the 21 shipped objects. `check-system-spec.py` encodes those. It reads the layout through one alias, which names the version 5 module when that module exists and `boot_contracts.py` until then, so it follows the builder, and it carries no control for the second peer."
         h.agentDefault;
       h.knownLimit "network_application_v5_check"
         "A nonzero second identity or tail on a row of one peer is refused by the decoder before the exam's `tail-zero` line is reached, so that line judges nothing the decoder's refusal does not."
