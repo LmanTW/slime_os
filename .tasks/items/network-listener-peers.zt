@@ -3,7 +3,7 @@ h ::= import "./helpers.zt";
 
 item :: s.Item = (h.task "01a2baef-cffa-75cf-a49f-5576deb0c7c2" "network-listener-peers" "network-coverage"
   "A loopback listener row admits two local clients"
-  "A router accepts a server and a caller on one port, and the network application resource names exactly one admitted peer holder for a loopback listener. This item adds the admitted-peer kind two-holders to version 4 of the resource, as a peer kind and not a new format version. The second holder's identity takes the first 32 of the 34 reserved bytes of the entry, so every row that admits one peer or none is byte for byte what it was and no other system's object changes. The item changes the schema and its generated bindings, the decoder, the host builder, the system spec and generation manifest schemas, and the spec checker's controls. It does not change the network service: admitting a second connection from the second holder is the next item.")
+  "A router accepts a server and a caller on one port, and the network application resource names exactly one admitted peer holder for a loopback listener. This item adds the admitted-peer kind two-holders to version 4 of the resource, as a peer kind and not a new format version. The second holder's identity takes the first 32 of the 34 reserved bytes of the entry, so every row that admits one peer or none is byte for byte what it was and no other system's object changes. The item changes the schema and its generated bindings, the decoder, the host builder, and the system spec and generation manifest schemas. The spec checker is not changed: a control for the second peer there would call product code that a planning pull request cannot carry. It does not change the network service: admitting a second connection from the second holder is the next item.")
   with {
     intent = #planned;
     owns = {
@@ -33,7 +33,7 @@ item :: s.Item = (h.task "01a2baef-cffa-75cf-a49f-5576deb0c7c2" "network-listene
         "The builder refuses a second peer that is not a declared instance, is the listener itself, equals the first, sits on a client row, sits on an external listener or has no first peer, and a row of two peers with room for one socket. The decoder refuses an object that holds any of these: a zero, repeated or self-naming second identity, room for one socket, a second that names no client row, a second on a client, an external or a one-peer row, nonzero bytes after the second identity, and an unknown kind. Each refusal carries the reason it is named for."
         { "network_listener_peers_check"; };
       h.req "defaults-unchanged"
-        "The decoder's own tests and the repository's boot contract lint pass, and the 21 application objects of the derived compositions encode to the same bytes under the builder as before."
+        "The decoder's own tests and the repository's boot contract lint pass. That the 21 application objects of the derived compositions keep their bytes is not claimed here: the clause is judged for the cases the exam builds, by `a-row-of-one-peer-is-what-it-was`, and the item names the shipped objects as a limit."
         { "contracts_check"; };
       h.req "controls-are-refused"
         "The judge refuses 82 corrupted records before it judges the real run: transcript mutations."
@@ -70,7 +70,7 @@ item :: s.Item = (h.task "01a2baef-cffa-75cf-a49f-5576deb0c7c2" "network-listene
     };
     knownLimits = {
       h.knownLimit "network_listener_peers_check"
-        "The recipe encodes rows it builds itself and not the 21 shipped objects. `check-system-spec.py` encodes those, with controls for the second peer, and it cannot run in a worktree of 8 GB: it loads the whole component catalogue first. Its first run on this change is CI's."
+        "The recipe encodes rows it builds itself and not the 21 shipped objects. `check-system-spec.py` encodes those and carries no control for the second peer: the controls were drafted and removed from this item, because they call product code that the planning pull request cannot carry and a grader cannot change in the implementation pull request. The builder's second-peer refusals are judged by this recipe alone."
         h.agentDefault;
       h.knownLimit "network_listener_peers_check"
         "The byte identity of the 21 shipped application objects was shown by a script that encoded the derived manifests with the builder at `main` and with the builder here. That script is not part of the repository, and `contracts_check` does not repeat it."

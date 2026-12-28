@@ -19,8 +19,8 @@ the accepted-socket limit, or the name of the refusal. The Rust must print it, l
   second equal to the row or to the first, room for one socket, a second that names no client, a second that names an external client,
   a second on a client row, an external row or a row of one peer, and an unknown kind.
 
-The bytes the builder writes for the 21 shipped application objects are not judged here. `check-system-spec.py` encodes them, and
-CI runs it.
+The bytes the builder writes for the 21 shipped application objects are not judged here. The exam judges the same claim on the cases it
+builds: a loopback listener and an external listener of one peer must encode to the old layout's bytes.
 """
 
 from __future__ import annotations
