@@ -760,6 +760,14 @@ zenoh_service_client_abort_check:
 zenoh_service_server_v2_check:
     python3 scripts/check/check-zenoh-profile0.py --slice server-v2
 
+# Judges which declared limits a Zenoh service honors. The rule is `Limits::honored_by` in `slime-proto`: every limit is at
+# most its ceiling, and the ring depth equals it, because the core fixes the ring depth in its type. A sample size below the
+# ceiling is honored. The judge reads what the Rust test prints, one line for each declaration it asked about. The
+# expectation is scripts/lib/zenoh_limits_honor_exam.py. The recipe fails until the implementation lands.
+[group('hardware')]
+zenoh_service_limits_honor_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice limits-honor
+
 # Judges the Zenoh service core over a link. The core queues a declaration or a publication through the
 # link's single send slot and delivers to its rings after the slot flushed. The judge reads what the Rust
 # test prints. The expectation is scripts/lib/zenoh_service_link_exam.py. The subscribers, links and

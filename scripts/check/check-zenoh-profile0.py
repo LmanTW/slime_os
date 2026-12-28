@@ -235,6 +235,7 @@ import zenoh_service_four_exam
 import zenoh_service_peer_exam
 import zenoh_grants_table_exam
 import zenoh_limits_exam
+import zenoh_limits_honor_exam
 import zenoh_service_exam
 import zenoh_service_link_exam
 import zenoh_service_ranges_exam
@@ -5552,6 +5553,67 @@ def server_v2_main(controls_only: bool) -> int:
     return 0
 
 
+LIMITS_HONOR_PINNED_CASES = 15
+LIMITS_HONOR_PINNED_CONTROLS = 64
+
+
+def run_limits_honor() -> list[str]:
+    """The protocol crate's test of which declared limits a service honors, run alone with `--lib` and `--exact`. The rule is
+    plain Rust in `slime-proto`, so the run needs no other crate."""
+    exam = zenoh_limits_honor_exam
+    host = subprocess.run(["rustc", "-vV"], capture_output=True, text=True, check=True)
+    target = next(line.split(": ", 1)[1] for line in host.stdout.splitlines() if line.startswith("host: "))
+    command = [
+        "cargo", "test", "--target", target, "-p", "slime-proto", "--lib",
+        "--", "--exact", exam.TEST, "--nocapture", "--test-threads=1",
+    ]
+    result = subprocess.run(command, cwd=ROOT / "components", capture_output=True, text=True, env={**_os.environ})
+    output = result.stdout + result.stderr
+    if result.returncode != 0:
+        _sys.stderr.write(output[-4000:])
+        fail(f"{' '.join(command)} exited {result.returncode}")
+    if not server_run_is_scoped(output, exam.TEST):
+        fail(f"limits-honor: the run was not of {exam.TEST} alone")
+    return exam.exam_lines(result.stdout)
+
+
+def limits_honor_main(controls_only: bool) -> int:
+    exam = zenoh_limits_honor_exam
+    test = exam.TEST
+    alone = f"test {test} ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored\n"
+    two_tests = f"test {test} ... ok\ntest other ... ok\n\ntest result: ok. 2 passed; 0 failed; 0 ignored\n"
+    if not server_run_is_scoped(alone, test):
+        fail("control: a run of the limits-honor test alone was read as not scoped")
+    for label, text in (("a run of two tests", two_tests), ("an empty run", "")):
+        if server_run_is_scoped(text, test):
+            fail(f"control: {label} was read as scoped")
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        cases = exam.judge(exam.good_lines())
+    except exam.HonorError as error:
+        fail(str(error))
+    if cases != LIMITS_HONOR_PINNED_CASES:
+        fail(f"limits-honor: an honest transcript is {cases} cases, the checker pins {LIMITS_HONOR_PINNED_CASES}")
+    if refused_controls != LIMITS_HONOR_PINNED_CONTROLS:
+        fail(f"limits-honor: {refused_controls} controls, the checker pins {LIMITS_HONOR_PINNED_CONTROLS}")
+    if item_cases and item_cases != LIMITS_HONOR_PINNED_CASES:
+        fail(f"limits-honor: the item fixes {item_cases} cases, the checker pins {LIMITS_HONOR_PINNED_CASES}")
+    if item_controls and item_controls != LIMITS_HONOR_PINNED_CONTROLS:
+        fail(f"limits-honor: the item requires {item_controls} controls, the checker pins {LIMITS_HONOR_PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 limits-honor judge: refused {refused_controls} corrupted transcripts")
+        return 0
+    try:
+        observed = exam.judge(run_limits_honor())
+    except exam.HonorError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=limits-honor cases={observed} controls={refused_controls}")
+    devloop_observations.record(casesObserved=observed, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 limits-honor check: a service honors a declared sample size at or below its ceiling and refuses one above it")
+    return 0
+
+
 GRADING_PINNED_CASES = 60
 GRADING_PINNED_CONTROLS = 169
 
@@ -7058,7 +7120,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "limits-honor", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -7229,6 +7291,8 @@ def main() -> int:
         return service_send_main(arguments.controls_only)
     if arguments.slice == "server-v2":
         return server_v2_main(arguments.controls_only)
+    if arguments.slice == "limits-honor":
+        return limits_honor_main(arguments.controls_only)
     if arguments.slice == "service-receive":
         return service_receive_main(arguments.controls_only)
     if arguments.slice == "stored-subscription":
