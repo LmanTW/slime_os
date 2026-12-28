@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2bb49-6a25-737a-bb9b-819dc42a7fda" "zenoh-server-ch
   "The Zenoh service serves a take and a publication of up to 8176 bytes in chunks, to a holder of version 1 or 2"
   "The service serves a sample of at most 4080 bytes, because its server writes a sample header and its payload to one data page of 4096 bytes. The version 2 client adapter moves a sample in two chunks, and no server answers a chunk. This item adds a version 2 server beside the version 1 server. A take moves a sample out of the ring on chunk 0 and reads its rest on chunk 1. A publication stages chunk 0 and sends the sample only after the last chunk, so a holder that stops halfway reaches nobody. The server pumps the link with the heap it is lent, because on a link that reassembles fragments a pump without a heap fails the link. It also answers a request of version 1, so the service can route every holder through one server. The version 1 server and its exam do not change.")
   with {
+    intent = #active;
     depends = { "01a2a33a-b30e-74a2-9cb0-b69f494a5d61"; "01a2a6d1-fcd7-715b-bc13-1f34656027ab"; "01a2a755-2aa2-7770-b092-59d0028f268a"; };
     owns = {
       "components/lib/src/zenoh_service_server_v2.rs";
