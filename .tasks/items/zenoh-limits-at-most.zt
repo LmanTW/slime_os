@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2c3d4-5e6f-7a81-92b3-c4d5e6f70811" "zenoh-limits-at
   "The Zenoh service honors a declared sample size at or below its ceiling"
   "`Limits::honored_by` requires a generation's `sample_bytes` to equal the service's ceiling, and `ring_slots` to equal it too. The service is built for 8176-byte samples, and every composition declares 12, so the service would refuse every composition at boot. The core takes its cell size at run time and sizes the arena from it, so a declaration below the ceiling can be honored. The ring depth is a const generic of the core, so it stays equal. No bound target runs the proto unit test of this rule today. This item adds a target that does.")
   with {
+    intent = #active;
     owns = {
       "components/proto/src/zenoh_service_limits.rs";
       "scripts/lib/zenoh_limits_honor_exam.py";
