@@ -5553,8 +5553,8 @@ def server_v2_main(controls_only: bool) -> int:
     return 0
 
 
-LIMITS_HONOR_PINNED_CASES = 15
-LIMITS_HONOR_PINNED_CONTROLS = 64
+LIMITS_HONOR_PINNED_CASES = 32
+LIMITS_HONOR_PINNED_CONTROLS = 134
 
 
 def run_limits_honor() -> list[str]:
@@ -5567,7 +5567,9 @@ def run_limits_honor() -> list[str]:
         "cargo", "test", "--target", target, "-p", "slime-proto", "--lib",
         "--", "--exact", exam.TEST, "--nocapture", "--test-threads=1",
     ]
-    result = subprocess.run(command, cwd=ROOT / "components", capture_output=True, text=True, env={**_os.environ})
+    # The test builds every declaration from what it reads here, and prints the verdict of `honored_by` for each.
+    environment = {**_os.environ, exam.ENV: exam.runs()}
+    result = subprocess.run(command, cwd=ROOT / "components", capture_output=True, text=True, env=environment)
     output = result.stdout + result.stderr
     if result.returncode != 0:
         _sys.stderr.write(output[-4000:])

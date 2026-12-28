@@ -20,16 +20,16 @@ item :: s.Item = (h.task "01a2c3d4-5e6f-7a81-92b3-c4d5e6f70811" "zenoh-limits-at
         "`honored_by` returns true for a declaration whose `sample_bytes` is at most the ceiling's, and false for one above it. It still returns false for any other limit above its ceiling, and for a `ring_slots` that differs from the ceiling's."
         { "zenoh_service_limits_honor_check"; };
       h.req "the-honor-test-is-bound"
-        "The recipe `zenoh_service_limits_honor_check` runs the test `zenoh_service_limits::tests::the_honor_exam` alone, with `--lib` and `--exact`, on `slime-proto`. The judge reads the 15 lines it prints, and refuses a run of two tests or of none."
+        "The recipe `zenoh_service_limits_honor_check` runs the test `zenoh_service_limits::tests::the_honor_exam` alone, with `--lib` and `--exact`, on `slime-proto`. The judge sends the test two sets of ceilings through `ZENOH_LIMITS_HONOR_RUNS`, one case for each limit above and below its ceiling. The test builds each `Limits` from what it reads and prints the verdict of `honored_by` for each. The judge reads the 32 lines it prints, and refuses a run of two tests or of none."
         { "zenoh_service_limits_honor_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 64 corrupted transcripts: a line missing or repeated, a verdict flipped or removed, other ceilings, cases out of order or relabelled, the old rule that holds the sample size equal, and a rule that honors a ring below its ceiling."
+        "The judge refuses 134 corrupted transcripts: a line missing or repeated, a verdict flipped or removed, the two runs swapped or doubled or cut to one, other ceilings, cases out of order or relabelled, and four wrong rules: the old rule that holds the sample size equal, one that honors a ring below its ceiling, one that never looks at the stack, and one that allows one over each ceiling."
         { "zenoh_service_limits_honor_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_service_limits_honor_check" {
-        h.count "casesObserved" 15;
-        h.count "negativeControlsRefused" 64;
+        h.count "casesObserved" 32;
+        h.count "negativeControlsRefused" 134;
       };
     };
   };
