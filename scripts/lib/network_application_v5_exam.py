@@ -164,6 +164,10 @@ def two_peer_object() -> bytes:
     return from_builder
 
 
+def one_peer_object() -> bytes:
+    return _builder().build_network_applications(manifest([client("a"), listener("b", "a")]))
+
+
 def object_with(extra: dict) -> bytes:
     """A two-peer object of at most four rows: the listener `b` with its clients `a` and `c`, and one more declared row `extra`, so a
     forged second can name that row. The format holds four rows."""
@@ -213,6 +217,11 @@ FORGED = (
     ("room-for-one", lambda o: patched(o, "b", OFF_ACCEPTED_SOCKETS, struct.pack("<I", 1)), "refused InvalidEntry"),
     ("second-names-no-client", lambda o: patched(o, "b", OFF_SECOND_PEER, identity("missing")), "refused InvalidPeer"),
     ("unknown-kind", lambda o: patched(o, "b", OFF_PEER_KIND, bytes([4])), "refused InvalidEntry"),
+    # The unknown kind on a row of one peer, whose second identity is zero, so no second-peer rule refuses the row before the kind does.
+    ("unknown-kind-alone", lambda o: patched(one_peer_object(), "b", OFF_PEER_KIND, bytes([4])), "refused InvalidEntry"),
+    ("version-4", lambda o: o[:8] + struct.pack("<I", 4) + o[12:], "refused UnsupportedVersion"),
+    ("header-flag-set", lambda o: o[:16] + struct.pack("<Q", 1) + o[24:], "refused UnknownRequiredFlags"),
+    ("tail-last-byte", lambda o: patched(o, "b", OFF_SECOND_PEER_END + 1, bytes([1])), "refused InvalidEntry"),
     ("one-peer-with-a-second", lambda o: patched(o, "b", OFF_PEER_KIND, bytes([PEER_HOLDER])), "refused InvalidEntry"),
     ("client-with-a-second", lambda o: patched(o, "a", OFF_SECOND_PEER, identity("c")), "refused InvalidEntry"),
     ("tail-not-zero", lambda o: patched(o, "b", OFF_SECOND_PEER_END, bytes([1])), "refused InvalidEntry"),
@@ -327,7 +336,8 @@ def one_peer_matches_old_layout(label: str, rows: list[dict], obj: bytes) -> boo
     identities = {row["holder"]: identity(row["holder"]) for row in rows}
     expected = sorted((old_entry_bytes(row, identities) for row in rows), key=lambda entry: entry[:32])
     got = [obj[start:start + ENTRY_BYTES] for start in range(HEADER_BYTES, len(obj), ENTRY_BYTES)]
-    return got == expected
+    header = struct.pack("<8sIIQII", b"SLIMENA\0", 5, 32, 0, len(rows), 32 + len(rows) * 320)
+    return got == expected and obj[:HEADER_BYTES] == header
 
 
 def tail_is_zero(obj: bytes) -> bool:
@@ -469,8 +479,8 @@ def all_controls() -> int:
 
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
-PINNED_CASES = 36
-PINNED_CONTROLS = 82
+PINNED_CASES = 40
+PINNED_CONTROLS = 94
 
 
 def item_pins() -> tuple[int, int]:

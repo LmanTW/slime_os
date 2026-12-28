@@ -40,13 +40,13 @@ item :: s.Item = (h.task "01a2bc75-74e4-7148-9f30-45377f412b2d" "network-applica
         "The decoder's own tests and the repository's boot contract lint pass. That the 21 application objects of the derived compositions change only in their version word is judged for the cases the exam builds, by `a-row-of-one-peer-is-what-it-was`."
         { "contracts_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 82 corrupted records before it judges the real run: transcript mutations."
+        "The judge refuses 94 corrupted records before it judges the real run: transcript mutations."
         { "network_application_v5_check"; };
     };
     acceptance = {
       h.observedWhere "network_application_v5_check" {
-        h.count "casesObserved" 36;
-        h.count "negativeControlsRefused" 82;
+        h.count "casesObserved" 40;
+        h.count "negativeControlsRefused" 94;
       };
       h.observed "contracts_check";
     };
