@@ -38,7 +38,7 @@ CHECKS = ("advisories", "bans", "licenses", "sources")
 WATCHED = ("rustls", "rustls-webpki", "rustls-rustcrypto", "getrandom", "ring", "aws-lc-rs", "aws-lc-sys")
 FORBIDDEN = ("ring", "aws-lc-rs", "aws-lc-sys", "openssl", "openssl-sys", "native-tls")
 DECLARED = ("rustls", "getrandom")
-# `deny.toml` as it stood when the exam was written. The judge compares the whole parsed file with this document.
+# The policy `deny.toml` must hold, with no Git source allowed. The judge compares the whole parsed file with this document.
 POLICY = {'graph': {'all-features': True},
  'advisories': {'version': 2, 'yanked': 'deny'},
  'licenses': {'version': 2,
@@ -63,8 +63,7 @@ POLICY = {'graph': {'all-features': True},
                         {'name': 'sel4-runtime-common', 'depth': 20}]},
  'sources': {'unknown-registry': 'deny',
              'unknown-git': 'deny',
-             'allow-git': ['https://github.com/iceice666/zutai.git',
-                           'https://github.com/iceice666/dango.git']}}
+             'allow-git': []}}
 KEYS = ("build", "deny", "config", "declared", "features", "enablers", "defaultGraph", "tlsGraph")
 
 
