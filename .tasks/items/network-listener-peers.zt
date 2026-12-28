@@ -36,13 +36,13 @@ item :: s.Item = (h.task "01a2baef-cffa-75cf-a49f-5576deb0c7c2" "network-listene
         "The decoder's own tests and the repository's boot contract lint pass, and the 21 application objects of the derived compositions encode to the same bytes under the builder as before."
         { "contracts_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 68 corrupted records before it judges the real run: transcript mutations."
+        "The judge refuses 82 corrupted records before it judges the real run: transcript mutations."
         { "network_listener_peers_check"; };
     };
     acceptance = {
       h.observedWhere "network_listener_peers_check" {
-        h.count "casesObserved" 28;
-        h.count "negativeControlsRefused" 68;
+        h.count "casesObserved" 36;
+        h.count "negativeControlsRefused" 82;
       };
       h.observed "contracts_check";
     };

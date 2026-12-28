@@ -125,6 +125,10 @@ def manifest(rows: list[dict]) -> dict:
             "notificationGrants": [], "notificationBindings": [], "mintedBindings": []}
 
 
+# The accepted cases that admit one peer or none, whose bytes must equal the old layout's: a loopback listener of one holder, and an
+# external listener of one remote address. A case of two holders has no old layout.
+ONE_PEER_CASES = ("one-peer", "external-listener")
+
 # Three of the refusals below guard overlapping ground. A client row with a second, an external listener with a second, and a second with no
 # first are each refused by their own rule first. If that rule is removed, the next rule refuses the same row under its own message, and
 # this exam's reason check sees the other message. So a sabotage of one of those three rules fails here, through the neighbouring rule's
@@ -134,6 +138,7 @@ def manifest(rows: list[dict]) -> dict:
 BUILDER_CASES = (
     ("one-peer", [client("a"), listener("b", "a")], ""),
     ("two-peers", [client("a"), client("c"), listener("b", "a", "c", 2)], ""),
+    ("external-listener", [client("c"), listener("x", "", "", 1) | {"backend": "external", "localAddress": INTERFACE, "admittedPeerAddress": "10.0.0.2"}], ""),
     ("second-not-declared", [client("a"), listener("b", "a", "missing", 2)], "admitted peer is not a distinct declared local client"),
     ("second-is-the-row", [client("a"), listener("b", "a", "b", 2)], "admitted peer is not a distinct declared local client"),
     ("second-equals-first", [client("a"), listener("b", "a", "a", 2)], "the two admitted peers are not distinct"),
@@ -157,6 +162,29 @@ HOLDERS = ("a", "c", "b")  # sorted by identity below; the listener is `b`
 def two_peer_object() -> bytes:
     from_builder = _builder().build_network_applications(manifest([client("a"), client("c"), listener("b", "a", "c", 2)]))
     return from_builder
+
+
+def object_with(extra: dict) -> bytes:
+    """A two-peer object of at most four rows: the listener `b` with its clients `a` and `c`, and one more declared row `extra`, so a
+    forged second can name that row. The format holds four rows."""
+    rows = [client("a"), client("c"), listener("b", "a", "c", 2), extra]
+    return _builder().build_network_applications(manifest(rows))
+
+
+def wide_object() -> bytes:
+    """The object whose extra row is a second loopback listener `d` on another port, which admits `a`."""
+    return object_with(listener("d", "a", "", 1) | {"localPort": 7448})
+
+
+def external_client_object() -> bytes:
+    """The object whose extra row is a client `e` on the external backend."""
+    return object_with(client("e", "external"))
+
+
+def external_object() -> bytes:
+    """An object whose listener `x` is external, on the service's declared interface, admitting one remote address, with a client `c`."""
+    rows = [client("c"), listener("x", "", "", 1) | {"backend": "external", "localAddress": INTERFACE, "admittedPeerAddress": "10.0.0.2"}]
+    return _builder().build_network_applications(manifest(rows))
 
 
 def _builder():
@@ -188,6 +216,13 @@ FORGED = (
     ("one-peer-with-a-second", lambda o: patched(o, "b", OFF_PEER_KIND, bytes([PEER_HOLDER])), "refused InvalidEntry"),
     ("client-with-a-second", lambda o: patched(o, "a", OFF_SECOND_PEER, identity("c")), "refused InvalidEntry"),
     ("tail-not-zero", lambda o: patched(o, "b", OFF_SECOND_PEER_END, bytes([1])), "refused InvalidEntry"),
+    # A second identity on an external listener row: the object is built with an external listener, then given a second identity, so the
+    # only wrong thing about the row is the second.
+    ("external-listener-with-a-second", lambda o: patched(external_object(), "x", OFF_SECOND_PEER, identity("c")), "refused InvalidEntry"),
+    # A second that names a declared row which is not a loopback client: the listener `d` that the object also holds, and a client `e`
+    # that the object declares as external. Each is refused as a peer that is not a local client, across rows.
+    ("second-names-a-listener", lambda o: patched(wide_object(), "b", OFF_SECOND_PEER, identity("d")), "refused InvalidPeer"),
+    ("second-names-an-external-client", lambda o: patched(external_client_object(), "b", OFF_SECOND_PEER, identity("e")), "refused InvalidPeer"),
 )
 
 
@@ -206,6 +241,8 @@ def declared_lines(label: str, rows: list[dict]) -> list[str]:
         first, second = row.get("admittedPeer", ""), row.get("secondAdmittedPeer", "")
         if row["role"] == "client":
             kind = PEER_NONE
+        elif row["backend"] == "external":
+            kind = PEER_IPV4
         else:
             kind = PEER_HOLDERS if second else PEER_HOLDER
         sockets = row["acceptedSocketLimit"]
@@ -272,12 +309,16 @@ def old_entry_bytes(row: dict, identities: dict[str, bytes]) -> bytes:
             rights |= bit
     backend = wire.NETWORK_APPLICATION_BACKEND_LOOPBACK if row["backend"] == "loopback" else wire.NETWORK_APPLICATION_BACKEND_EXTERNAL
     role = wire.NETWORK_APPLICATION_ROLE_LISTENER if is_listener else wire.NETWORK_APPLICATION_ROLE_CLIENT
+    external = row["backend"] == "external"
+    address = bytes(int(part) for part in row["localAddress"].split(".")) if is_listener else bytes(4)
+    remote = bytes(int(part) for part in row["admittedPeerAddress"].split(".")) if external and row["admittedPeerAddress"] else bytes(4)
+    kind = PEER_NONE if not is_listener else PEER_IPV4 if external else PEER_HOLDER
     return OLD_ENTRY.pack(
         identities[row["holder"]], *names, identities[first] if first else bytes(32),
-        bytes([127, 0, 0, 1]) if is_listener else bytes(4), row["localPort"] if is_listener else 0, rights,
-        role, backend, PEER_HOLDER if is_listener else PEER_NONE, bytes(1),
+        address, row["localPort"] if is_listener else 0, rights,
+        role, backend, kind, bytes(1),
         row["backlog"], row["acceptedSocketLimit"], row["byteBudget"], row["timerBudget"], row["queueDepth"], row["retryLimit"],
-        row["reconnectLimit"], bytes(4), row["keepaliveMs"], row["idleTimeoutMs"], row["hopLimit"], int(row["nagle"]),
+        row["reconnectLimit"], remote, row["keepaliveMs"], row["idleTimeoutMs"], row["hopLimit"], int(row["nagle"]),
         row["rxBufferBytes"], row["txBufferBytes"], bytes(34))
 
 
@@ -307,7 +348,7 @@ def good_lines() -> list[str]:
         if not reason:
             lines += declared_lines(label, rows)
             lines.append(f"{KIND} {label} tail-zero")
-            if label == "one-peer":
+            if label in ONE_PEER_CASES:
                 lines.append(f"{KIND} {label} bytes-as-before")
     for label, _edit, verdict in FORGED:
         lines.append(f"{KIND} forged-{label} {verdict}")
@@ -323,7 +364,7 @@ def tail_lines(label: str, obj: bytes) -> list[str]:
         return []
     lines = [f"{KIND} {label} tail-zero"]
     rows = next(rows for name, rows, _reason in BUILDER_CASES if name == label)
-    if label == "one-peer" and one_peer_matches_old_layout(label, rows, obj):
+    if label in ONE_PEER_CASES and one_peer_matches_old_layout(label, rows, obj):
         lines.append(f"{KIND} {label} bytes-as-before")
     return lines
 
@@ -428,8 +469,8 @@ def all_controls() -> int:
 
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
-PINNED_CASES = 28
-PINNED_CONTROLS = 68
+PINNED_CASES = 36
+PINNED_CONTROLS = 82
 
 
 def item_pins() -> tuple[int, int]:

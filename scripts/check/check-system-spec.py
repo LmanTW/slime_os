@@ -979,13 +979,17 @@ def network_application_controls(source: dict) -> int:
             secondAdmittedPeer="io-tcp-probe"), "a client row admits no second peer"),
         ("a second peer with no first", lambda value: value["networkApplications"][1].update(
             admittedPeer=""), "a second admitted peer needs a first"),
-        # An external listener that names a first holder is refused for that, so the case drops the first and keeps the second: the
-        # builder must reach the external rule before it reaches the missing-first rule.
+        # The external rule comes before the missing-first rule, so an external listener that keeps its first holder in the manifest and
+        # names a second is refused for the second. Its own address is the service interface, as an external listener's must be.
         ("a second peer on an external listener", lambda value: value["networkApplications"][1].update(
             backend="external", localAddress=interface, admittedPeer="io-tcp-probe", admittedPeerAddress="10.0.0.2"),
          "an external listener admits no second peer"),
-        ("a second peer that names another listener", lambda value: value["networkApplications"][1].update(
-            secondAdmittedPeer="io-network-intruder"), "admitted peer is not a distinct declared local client"),
+        # A second that names a declared row which is another listener: the third row of this manifest, turned into a loopback listener.
+        ("a second peer that names another listener", lambda value: value["networkApplications"][2].update(
+            role="listener", localAddress="127.0.0.1", localPort=8081, admittedPeer="io-tcp-probe", rights=["listen", "send", "recv"],
+            backlog=1, acceptedSocketLimit=1, byteBudget=4096, timerBudget=1, queueDepth=4)
+         or value["networkApplications"][1].update(secondAdmittedPeer="io-tcp-second"),
+         "admitted peer is not a distinct declared local client"),
     ):
         altered = copy.deepcopy(two)
         mutate(altered)
