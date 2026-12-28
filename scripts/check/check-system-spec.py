@@ -976,12 +976,16 @@ def network_application_controls(source: dict) -> int:
         ("two peers with room for one socket", lambda value: value["networkApplications"][1].update(
             acceptedSocketLimit=1, byteBudget=4096), "needs room for two sockets"),
         ("a second peer on a client row", lambda value: value["networkApplications"][2].update(
-            secondAdmittedPeer="io-tcp-probe"), "only a loopback listener with a first admitted peer admits a second"),
+            secondAdmittedPeer="io-tcp-probe"), "a client row admits no second peer"),
         ("a second peer with no first", lambda value: value["networkApplications"][1].update(
-            admittedPeer=""), "only a loopback listener with a first admitted peer admits a second"),
+            admittedPeer=""), "a second admitted peer needs a first"),
+        # An external listener that names a first holder is refused for that, so the case drops the first and keeps the second: the
+        # builder must reach the external rule before it reaches the missing-first rule.
         ("a second peer on an external listener", lambda value: value["networkApplications"][1].update(
-            backend="external", localAddress=interface, admittedPeer="", admittedPeerAddress="10.0.0.2"),
-         "only a loopback listener with a first admitted peer admits a second"),
+            backend="external", localAddress=interface, admittedPeer="io-tcp-probe", admittedPeerAddress="10.0.0.2"),
+         "an external listener admits no second peer"),
+        ("a second peer that names another listener", lambda value: value["networkApplications"][1].update(
+            secondAdmittedPeer="io-network-intruder"), "admitted peer is not a distinct declared local client"),
     ):
         altered = copy.deepcopy(two)
         mutate(altered)

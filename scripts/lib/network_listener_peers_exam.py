@@ -43,7 +43,8 @@ PEER_NONE, PEER_HOLDER, PEER_IPV4, PEER_HOLDERS = (
     wire.NETWORK_APPLICATION_PEER_HOLDERS,
 )
 
-# The layout comes from the generated bindings, so the exam moves with the schema and not with a number typed here.
+# The layout comes from the generated bindings, and is pinned below. A schema that moved the second identity, or grew the entry, would
+# change every object of every system, and the exam must refuse that and not follow it.
 ENTRY_BYTES = wire.NETWORK_APPLICATION_ENTRY_BYTES
 HEADER_BYTES = wire.NETWORK_APPLICATION_HEADER_BYTES
 OFF_PEER_KIND = wire.NETWORK_APPLICATION_ENTRY_PEER_KIND_OFFSET
@@ -53,6 +54,10 @@ OFF_ACCEPTED_SOCKETS = wire.NETWORK_APPLICATION_ENTRY_ACCEPTED_SOCKET_LIMIT_OFFS
 OFF_ALLOWED_PEER = wire.NETWORK_APPLICATION_ENTRY_ALLOWED_PEER_IDENTITY_OFFSET
 
 
+PINNED_LAYOUT = {"entry": 320, "peer_kind": 234, "allowed_peer": 192, "second_peer": 286, "second_peer_end": 318,
+                 "accepted_sockets": 240, "kinds": (0, 1, 2, 3)}
+
+
 class ListenerPeersExamError(Exception):
     pass
 
@@ -60,6 +65,16 @@ class ListenerPeersExamError(Exception):
 def _need(condition: bool, message: str) -> None:
     if not condition:
         raise ListenerPeersExamError(message)
+
+
+def check_layout() -> None:
+    """The generated bindings must put the second identity where the item says: the first 32 of the 34 reserved bytes of a 320-byte entry."""
+    actual = {"entry": ENTRY_BYTES, "peer_kind": OFF_PEER_KIND, "allowed_peer": OFF_ALLOWED_PEER, "second_peer": OFF_SECOND_PEER,
+              "second_peer_end": OFF_SECOND_PEER_END, "accepted_sockets": OFF_ACCEPTED_SOCKETS,
+              "kinds": (PEER_NONE, PEER_HOLDER, PEER_IPV4, PEER_HOLDERS)}
+    _need(actual == PINNED_LAYOUT, f"the generated layout moved: {actual} is not {PINNED_LAYOUT}")
+    _need(OFF_SECOND_PEER_END - OFF_SECOND_PEER == 32, "the second identity is not 32 bytes")
+    _need(wire.NETWORK_APPLICATION_ENTRY.size == ENTRY_BYTES, "the entry struct is not the entry size")
 
 
 def identity(name: str) -> bytes:
@@ -93,6 +108,9 @@ def listener(holder: str, first: str, second: str = "", sockets: int = 1) -> dic
     return row
 
 
+INTERFACE = "10.0.0.1"
+
+
 def manifest(rows: list[dict]) -> dict:
     """The manifest fields `build_network_applications` reads: instances, endpoint grants and the rows themselves."""
     grants = []
@@ -101,10 +119,16 @@ def manifest(rows: list[dict]) -> dict:
             grants.append({"name": row[field], "capabilityKind": "endpoint", "source": "network-service", "target": row["holder"],
                            "rights": ["send", "recv"], "transferable": transferable})
     instances = [{"name": "network-service"}] + [{"name": row["holder"]} for row in rows]
-    return {"instances": instances, "grants": grants, "networkApplications": rows, "networkInterfaces": [],
+    interfaces = [{"holder": "network-service", "address": INTERFACE, "prefixLen": 24, "gateway": "10.0.0.254",
+                   "mac": "02:00:00:00:00:01", "stackBytes": 65536}]
+    return {"instances": instances, "grants": grants, "networkApplications": rows, "networkInterfaces": interfaces,
             "notificationGrants": [], "notificationBindings": [], "mintedBindings": []}
 
 
+# Three of the refusals below guard overlapping ground. A client row with a second, an external listener with a second, and a second with no
+# first are each refused by their own rule first. If that rule is removed, the next rule refuses the same row under its own message, and
+# this exam's reason check sees the other message. So a sabotage of one of those three rules fails here, through the neighbouring rule's
+# reason, and not through its own: the three are caught together and not separately.
 # What the builder must say about each declared row set: the encoded object, or the reason it refuses. Each entry is
 # (label, rows, refusal reason or ""). The decoder is run only over the objects the builder encodes.
 BUILDER_CASES = (
@@ -114,8 +138,15 @@ BUILDER_CASES = (
     ("second-is-the-row", [client("a"), listener("b", "a", "b", 2)], "admitted peer is not a distinct declared local client"),
     ("second-equals-first", [client("a"), listener("b", "a", "a", 2)], "the two admitted peers are not distinct"),
     ("room-for-one", [client("a"), client("c"), listener("b", "a", "c", 1)], "needs room for two sockets"),
-    ("second-on-a-client", [client("a"), dict(client("c"), secondAdmittedPeer="a")], "only a loopback listener with a first admitted peer admits a second"),
-    ("second-without-first", [client("a"), client("c"), listener("b", "", "c", 2)], "only a loopback listener with a first admitted peer admits a second"),
+    ("second-on-a-client", [client("a"), dict(client("c"), secondAdmittedPeer="a")], "a client row admits no second peer"),
+    ("second-without-first", [client("a"), client("c"), listener("b", "", "c", 2)], "a second admitted peer needs a first"),
+    ("second-on-an-external-listener", [client("a"), listener("b", "", "a", 2) | {"backend": "external", "localAddress": INTERFACE, "admittedPeerAddress": "10.0.0.2"}],
+     "an external listener admits no second peer"),
+    # A second that names a row which is declared but is not a loopback client: another listener, and an external client.
+    ("second-is-another-listener", [client("a"), listener("d", "a"), listener("b", "a", "d", 2) | {"localPort": 7448}],
+     "admitted peer is not a distinct declared local client"),
+    ("second-is-an-external-client", [client("a"), client("c", "external"), listener("b", "a", "c", 2)],
+     "admitted peer is not a distinct declared local client"),
 )
 
 # Objects forged at the byte level from a valid two-peer object, so a decoder rule is reached on its own. Each is
@@ -222,6 +253,42 @@ def builder_refusals() -> list[tuple[str, str]]:
     return out
 
 
+# The entry as version 4 laid it out before the second identity: the same fields, with a 34-byte reserved tail. The exam packs a row
+# of one peer with this format itself, from the declared fields, and the builder's bytes must equal it. This is the claim that every
+# row which admits one peer or none is what it was, stated with no help from the generated bindings or the builder.
+OLD_ENTRY = struct.Struct("<32s32s32s32s32s32s32s4sHHBBB1sIIIIIII4sIIBBII34s")
+
+
+def old_entry_bytes(row: dict, identities: dict[str, bytes]) -> bytes:
+    """The bytes the entry of a row of one peer or none had before the second identity, packed from its declared fields."""
+    is_listener = row["role"] == "listener"
+    names = [row[field].encode().ljust(32, b"\0") for field in
+             ("controlBinding", "provisionBinding", "supervisionBinding", "requestNotification", "completionNotification")]
+    first = row.get("admittedPeer", "")
+    rights = 0
+    for right, bit in (("listen", wire.NETWORK_APPLICATION_RIGHT_LISTEN), ("send", wire.NETWORK_APPLICATION_RIGHT_SEND),
+                       ("recv", wire.NETWORK_APPLICATION_RIGHT_RECV)):
+        if right in row["rights"]:
+            rights |= bit
+    backend = wire.NETWORK_APPLICATION_BACKEND_LOOPBACK if row["backend"] == "loopback" else wire.NETWORK_APPLICATION_BACKEND_EXTERNAL
+    role = wire.NETWORK_APPLICATION_ROLE_LISTENER if is_listener else wire.NETWORK_APPLICATION_ROLE_CLIENT
+    return OLD_ENTRY.pack(
+        identities[row["holder"]], *names, identities[first] if first else bytes(32),
+        bytes([127, 0, 0, 1]) if is_listener else bytes(4), row["localPort"] if is_listener else 0, rights,
+        role, backend, PEER_HOLDER if is_listener else PEER_NONE, bytes(1),
+        row["backlog"], row["acceptedSocketLimit"], row["byteBudget"], row["timerBudget"], row["queueDepth"], row["retryLimit"],
+        row["reconnectLimit"], bytes(4), row["keepaliveMs"], row["idleTimeoutMs"], row["hopLimit"], int(row["nagle"]),
+        row["rxBufferBytes"], row["txBufferBytes"], bytes(34))
+
+
+def one_peer_matches_old_layout(label: str, rows: list[dict], obj: bytes) -> bool:
+    """Whether the builder's bytes for a case of one peer equal the old layout's bytes for the same declared rows."""
+    identities = {row["holder"]: identity(row["holder"]) for row in rows}
+    expected = sorted((old_entry_bytes(row, identities) for row in rows), key=lambda entry: entry[:32])
+    got = [obj[start:start + ENTRY_BYTES] for start in range(HEADER_BYTES, len(obj), ENTRY_BYTES)]
+    return got == expected
+
+
 def tail_is_zero(obj: bytes) -> bool:
     """Whether every row of the object keeps the 34 bytes from the second identity to the end of the row zero, except the second
     identity of a row of kind two-holders. A row of one peer, a client row and an external row must keep them zero, which is what
@@ -234,11 +301,14 @@ def tail_is_zero(obj: bytes) -> bool:
 
 
 def good_lines() -> list[str]:
+    check_layout()
     lines: list[str] = []
     for label, rows, reason in BUILDER_CASES:
         if not reason:
             lines += declared_lines(label, rows)
             lines.append(f"{KIND} {label} tail-zero")
+            if label == "one-peer":
+                lines.append(f"{KIND} {label} bytes-as-before")
     for label, _edit, verdict in FORGED:
         lines.append(f"{KIND} forged-{label} {verdict}")
     for label, _reason in expected_refusals():
@@ -247,8 +317,15 @@ def good_lines() -> list[str]:
 
 
 def tail_lines(label: str, obj: bytes) -> list[str]:
-    """The line for an object the builder encoded whose rows keep their reserved bytes zero, read from the bytes themselves."""
-    return [f"{KIND} {label} tail-zero"] if not label.startswith("forged-") and tail_is_zero(obj) else []
+    """The lines for an object the builder encoded: its reserved bytes are zero, read from the bytes themselves, and for a case of one
+    peer its rows equal the rows the old layout packed from the same declared fields."""
+    if label.startswith("forged-") or not tail_is_zero(obj):
+        return []
+    lines = [f"{KIND} {label} tail-zero"]
+    rows = next(rows for name, rows, _reason in BUILDER_CASES if name == label)
+    if label == "one-peer" and one_peer_matches_old_layout(label, rows, obj):
+        lines.append(f"{KIND} {label} bytes-as-before")
+    return lines
 
 
 def observed_lines() -> list[str]:
@@ -351,8 +428,8 @@ def all_controls() -> int:
 
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
-PINNED_CASES = 24
-PINNED_CONTROLS = 61
+PINNED_CASES = 28
+PINNED_CONTROLS = 68
 
 
 def item_pins() -> tuple[int, int]:
