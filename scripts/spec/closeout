@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Open one closeout pull request per item that is done or cancelled.
 
-    scripts/spec/closeout [--forge github|local] [--remote origin] [--dry-run]
+    scripts/spec/closeout [--forge github|gitlab|local] [--remote origin] [--dry-run]
 
 Runs on `main` after the evidence workflow. An item in `.tasks/items/` is
 ready when its intent is #cancelled or the evidence ref carries a valid

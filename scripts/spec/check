@@ -3,7 +3,7 @@
 
     scripts/spec/check
     scripts/spec/check --base REV [--evidence REV] [--author LOGIN] [--approvers a,b]
-                       [--forge github|local] [--report]
+                       [--forge github|gitlab|local] [--report]
 
 Without `--base`: the store alone — every item and area, the task schema
 copies, links, the Zutai pin.

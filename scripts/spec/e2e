@@ -151,7 +151,7 @@ class Fixture:
             "GIT_AUTHOR_NAME": "e2e", "GIT_AUTHOR_EMAIL": "e2e@example",
             "GIT_COMMITTER_NAME": "e2e", "GIT_COMMITTER_EMAIL": "e2e@example",
         }
-        for key in ("SPEC_ROOT", "SPEC_JUDGE", "GITHUB_ACTIONS", "DEVLOOP_JUST_TARGET"):
+        for key in ("SPEC_ROOT", "SPEC_JUDGE", "GITHUB_ACTIONS", "GITLAB_CI", "DEVLOOP_JUST_TARGET"):
             self.env.pop(key, None)
 
     def run(self, *args: str, check: bool = True) -> subprocess.CompletedProcess:
