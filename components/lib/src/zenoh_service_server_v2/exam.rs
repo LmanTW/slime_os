@@ -1,5 +1,6 @@
-//! The v2 server exam, take half: a real core over a heap-mode link takes an inbound Put in fragments from a peer, and a
-//! holder takes the sample through the version 2 server in one request or two. The test prints one
+//! The v2 server exam: a real core over a heap-mode link takes an inbound Put in fragments from a peer, a holder takes
+//! the sample through the version 2 server in one request or two, publishes one in one request or two, and speaks
+//! version 1. The test prints one
 //! `[zenoh-exam] serverv2 ...` line for each thing it did. `scripts/lib/zenoh_server_v2_exam.py` owns what those lines
 //! must be: it writes each request and completion with `struct` from the version 2 layout, and each payload from a seed.
 
@@ -880,7 +881,7 @@ pub fn run() {
     );
     line(&format!("midway after-third {}", rig.server.midway(1)));
 
-    // A request that is not a take of the second version is refused and changes nothing.
+    // A publication by a holder with no grant on the row is refused and changes nothing.
     one(
         &mut rig,
         1,
@@ -920,6 +921,56 @@ pub fn run() {
     // `declare` made the peer subscribe to both keys, so a publication on the first is sent as well as delivered.
     publish_run(&mut fresh);
     compat();
+}
+
+/// A take and a publication of one holder share its stage, so the chunk 0 of one that needs it ends the other. The judge
+/// reads no line of this: the checker runs `the_server_v2_exam` alone, and this test asserts the rule itself.
+pub fn stage_is_shared() {
+    let mut rig = Rig::open();
+    rig.declare();
+    for holder in [0usize, 1] {
+        let _ = rig.server.control(&rig.core, holder, &attach());
+    }
+    let p = pattern(60, 8176);
+
+    // A take half done, then a publication begins: both end, and the take's second chunk is refused with no page.
+    rig.put(KEYS[0], 60, 8176);
+    one(
+        &mut rig,
+        0,
+        "shared take",
+        request(wire::OP_TAKE, 0, BUFFER),
+    );
+    assert!(rig.server.midway(0), "the take is half done");
+    chunk(&mut rig, "shared publish", 0, 0, 0, 61, 8176, &p[..4080]);
+    assert!(!rig.server.midway(0), "the publication ended the take");
+    assert!(!rig.server.staged(0), "the publication did not begin");
+    let (answer, _) = rig.ask(0, &request(wire::OP_TAKE, 1, BUFFER));
+    assert_eq!(answer.page_len, 0, "no rest of the taken sample is served");
+
+    // A publication half done, then a take that needs the stage: both end, and the sample stays in the ring.
+    chunk(&mut rig, "shared publish", 0, 0, 0, 62, 8176, &p[..4080]);
+    assert!(rig.server.staged(0), "the publication is half done");
+    rig.put(KEYS[0], 63, 8176);
+    one(
+        &mut rig,
+        0,
+        "shared take",
+        request(wire::OP_TAKE, 0, BUFFER),
+    );
+    assert!(!rig.server.staged(0), "the take ended the publication");
+    assert!(!rig.server.midway(0), "the take did not begin");
+    assert!(
+        matches!(rig.core.peek(0), Ok(Some(Item::Sample(_)))),
+        "the sample is still in the ring"
+    );
+    one(
+        &mut rig,
+        0,
+        "shared take",
+        request(wire::OP_TAKE, 0, BUFFER),
+    );
+    assert!(rig.server.midway(0), "a take after the refusal begins");
 }
 
 fn attach() -> [u8; 32] {

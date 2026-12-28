@@ -1,6 +1,7 @@
-//! The server half of the chunked Zenoh service client protocol, version 2: the take path.
+//! The server half of the chunked Zenoh service client protocol, version 2: take, publish and
+//! attach.
 //!
-//! `zenoh_service_client_v2` is the holder's half. This half answers one request of a take at a time. A sample of no more
+//! `zenoh_service_client_v2` is the holder's half. This half answers one request at a time. A sample of no more
 //! than one first chunk travels as one request. A longer sample moves in two: chunk 0 writes the sample header and the
 //! first 4080 payload bytes to the data page, and chunk 1 writes the rest. The sample leaves the ring on chunk 0, and its
 //! remaining bytes wait in a stage the caller lends for that holder, so another holder's publication cannot evict half
@@ -9,17 +10,26 @@
 //! A request outside the protocol changes nothing. A chunk the server cannot take in order is malformed and ends the
 //! partial sample: a repeated first chunk, a second chunk with no first, a second chunk that changes the total, and any
 //! chunk past the second. A holder that stops halfway holds no ring slot, and its session ends with the roster's expiry.
-//! A publish is outside this module and is answered as unsupported.
+//!
+//! A publication stages chunk 0 in the same stage and sends the sample after its last chunk, pumping the link with the
+//! heap the caller lends, because a pump with no heap fails a link that reassembles fragments. A take and a publication
+//! of one holder share the stage, so a chunk 0 of one that needs it ends the other. A request of version 1 is answered in
+//! version 1.
 
 #[cfg(test)]
 mod exam;
 
 #[cfg(test)]
 mod tests {
-    /// The v2 server exam, take half. The checker looks for this test by its path.
+    /// The v2 server exam. The checker looks for this test by its path.
     #[test]
     fn the_server_v2_exam() {
         super::exam::run();
+    }
+
+    #[test]
+    fn a_take_and_a_publication_share_one_stage() {
+        super::exam::stage_is_shared();
     }
 }
 
@@ -414,6 +424,10 @@ impl<const H: usize> ServerV2<H> {
         }
         match staged {
             None if rest > 0 => {
+                // A half-taken sample waits in this stage, so a publication cannot begin over it. Both end.
+                if self.taking[holder].take().is_some() {
+                    return refusal(op, STATUS_MALFORMED, row, chunk);
+                }
                 stage[..first].copy_from_slice(payload);
                 self.publishing[holder] = Some(Publishing {
                     row,
@@ -583,6 +597,11 @@ impl<const H: usize> ServerV2<H> {
                     || length - first > stage.len()
                 {
                     return refusal(op, STATUS_TOO_LARGE, 0, 0);
+                }
+                // A staged publication waits in this stage, so a take that needs it cannot begin. Both end, and the sample
+                // stays in the ring.
+                if length > first && self.publishing[holder].take().is_some() {
+                    return refusal(op, STATUS_MALFORMED, 0, 0);
                 }
                 let Some(row) = core.row_of(holder, sample.subscription) else {
                     return refusal(op, STATUS_DENIED, 0, 0);
