@@ -77,7 +77,8 @@ impl Limits {
 
     /// Whether the service built with `ceilings` honors these limits. Every limit is at most its ceiling. The ring depth is
     /// equal to it, because the core fixes the depth in its type and cannot enforce a smaller declaration. The sample size
-    /// may be below it: the core takes the size of a cell at run time, so the service sizes its cells from the declaration.
+    /// may be below it: the core takes the size of a cell at run time, so a service can size its cells from the
+    /// declaration. A service that does not do so accepts a smaller declaration and holds samples of the ceiling.
     /// The holders, subscriptions and key length are held by the rows, which the builder compares with the record, so a
     /// declaration below the ceiling is honored for them.
     pub fn honored_by(&self, ceilings: &Ceilings) -> bool {
