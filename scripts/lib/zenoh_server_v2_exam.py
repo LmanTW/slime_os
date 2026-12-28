@@ -707,7 +707,3 @@ def all_controls() -> int:
 
 def exam_lines(stdout: str) -> list[str]:
     return [match.group(1).strip() for line in stdout.splitlines() if (match := LINE.search(line))]
-
-
-PINNED_CASES = 0
-PINNED_CONTROLS = 0
