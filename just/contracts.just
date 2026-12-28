@@ -92,11 +92,15 @@ system_spec_check shard_index="0" shard_count="1": component_spec_validation_che
     {{ if shard_index == "0" { "python3 scripts/generate/generate-generation-from-spec.py --check" } else { "true" } }}
 
 # Judges how a loopback listener row admits two local client holders. The Python builder encodes each row, the Rust decoder reads the bytes
-# back through boot-contracts/examples/admit_network_applications.rs, and the expectation is scripts/lib/network_listener_peers_exam.py.
-# Nothing here needs the Zutai evaluator, a registry or a boot. The recipe fails until the contract names a second peer.
+# back through boot-contracts/examples/admit_network_applications.rs, and the expectation is scripts/lib/network_application_v5_exam.py.
+# Nothing here needs the Zutai evaluator, a registry or a boot. The recipe fails until the builder writes network-application/v5.
 [group('contracts')]
-network_listener_peers_check:
-    python3 scripts/check/check-network-listener-peers.py
+network_application_v5_check:
+    python3 scripts/check/check-network-application-v5.py
+
+# Retired: the cancelled item network-listener-peers binds this name. It runs the version 5 judge and nothing else.
+[group('contracts')]
+network_listener_peers_check: network_application_v5_check
 
 [group('contracts')]
 system_composition_closure_check: system_spec_check composition_inventory_check
