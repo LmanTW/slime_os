@@ -86,6 +86,11 @@ def declared_stack(text: str | None = None) -> int:
 
 
 LINK_ALIAS = "pub type Link<'a, 'b> = LinkOf<Stream<Wire<'a, 'b>>, 514, 2, 5, 129, PAYLOAD, 8, 4>;"
+# The service's link is a fixed link of the framed 514 bytes, or a heap link of a batch of 2048 that copies no payload into a
+# notice. The exam reads which from `main.rs`, so it holds before and after the wiring changes the link, and the link line
+# the Rust test prints follows it.
+HEAP_LINK_ALIAS = "pub type Link<'a, 'b> = LinkOf<Stream<Wire<'a, 'b>>, 2048, 2, 5, 129, 0, 8, 4>;"
+LINK_ALIASES = (LINK_ALIAS, HEAP_LINK_ALIAS)
 FRAME_ARRAYS = (
     "let mut record = [0u8; limits_wire::RECORD_LEN];",
     "let mut object = [0u8; TABLE_BYTES];",
@@ -112,9 +117,17 @@ def frame_arrays(text: str | None = None) -> tuple[str, ...]:
     return tuple(array for array in FRAME_ARRAYS if array != ARENA_ARRAY)
 
 
-def link_line(label: str, payload: int) -> str:
+def link_alias(text: str | None = None) -> str:
+    """The `Link` alias the component holds: the fixed one unless `main.rs` holds only the heap one."""
+    body = _read(MAIN, text)
+    if LINK_ALIAS not in body and HEAP_LINK_ALIAS in body:
+        return HEAP_LINK_ALIAS
+    return LINK_ALIAS
+
+
+def link_line(label: str, payload: int, text: str | None = None) -> str:
     """The `Link` parameters the component builds, as the test must print them, from the alias in `main.rs`."""
-    found = re.search(r"LinkOf<Stream<Wire<'a, 'b>>, ([^>]*)>;", LINK_ALIAS)
+    found = re.search(r"LinkOf<Stream<Wire<'a, 'b>>, ([^>]*)>;", link_alias(text))
     parameters = found.group(1).replace("PAYLOAD", str(payload))
     return f"stack link {label} {parameters}"
 
@@ -141,7 +154,7 @@ def built_binding(text: str | None = None) -> None:
             f"stack: the component declares {name} = {found.group(1)}, the exam measured {value}",
         )
     _need(
-        body.count(LINK_ALIAS) == 1,
+        sum(body.count(alias) for alias in LINK_ALIASES) == 1,
         "stack: the component's `Link` type is not the one the exam measured",
     )
     arrays = re.findall(r"^\s*(let mut [a-z_]+(?:: [^=]+)? = \[.*\];)$", body, re.M)
@@ -265,7 +278,7 @@ def good_lines(main: str | None = None) -> list[str]:
     for label, holders, slots, payload, rows in CONFIGS:
         value = HONEST[label]
         out.append(f"stack config {label} {holders} {slots} {payload} {rows}")
-        out.append(link_line(label, payload))
+        out.append(link_line(label, payload, main))
         out.append(frame_line(label, main))
         out += [f"stack size {label} {name} {value[name]}" for name in NAMES]
         out.append(f"stack depth {label} {value['depth']}")
@@ -280,7 +293,7 @@ def _shapes(main: str | None = None) -> list[re.Pattern[str]]:
     ]
     for label, holders, slots, payload, rows in CONFIGS:
         shapes.append(re.compile(f"stack config {label} {holders} {slots} {payload} {rows}"))
-        shapes.append(re.compile(re.escape(link_line(label, payload))))
+        shapes.append(re.compile(re.escape(link_line(label, payload, main))))
         shapes.append(re.compile(re.escape(frame_line(label, main))))
         shapes += [re.compile(f"stack size {label} {name} {NUMBER}") for name in NAMES]
         shapes.append(re.compile(f"stack depth {label} {NUMBER}"))
@@ -569,6 +582,17 @@ def source_controls() -> int:
         "a component with no Link alias",
         good,
         main=main.replace(LINK_ALIAS, ""),
+    )
+    # The link may be a heap link. The exam reads which from the component, and the link line follows it.
+    heap = main.replace(LINK_ALIAS, HEAP_LINK_ALIAS)
+    judge(good_lines(heap), main=heap)
+    refused += _refused("a component whose link is a heap link and a transcript that still names the fixed one", good, main=heap)
+    refused += _refused("a component whose link is fixed and a transcript that names the heap one", good_lines(heap), main=main)
+    refused += _refused("a component that holds both link types", good, main=main + "\n" + HEAP_LINK_ALIAS + "\n")
+    refused += _refused(
+        "a component whose heap link is another batch",
+        good_lines(heap),
+        main=heap.replace("2048, 2, 5", "2049, 2, 5"),
     )
     for array in FRAME_ARRAYS:
         refused += _refused(f"a component without `{array}`", good, main=main.replace(array, ""))

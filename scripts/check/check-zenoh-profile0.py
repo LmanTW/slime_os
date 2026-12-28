@@ -6419,7 +6419,7 @@ def service_link_main(controls_only: bool) -> int:
 
 
 SERVICE_STACK_CASES = 12
-SERVICE_STACK_CONTROLS = 154
+SERVICE_STACK_CONTROLS = 158
 SERVICE_STACK_FILTER = "zenoh_service_stack::"
 # The exam's own Rust test, by name: a filter that matches nothing passes silently.
 SERVICE_STACK_TESTS = ("zenoh_service_stack::the_stack_exam",)
@@ -6475,7 +6475,7 @@ def service_stack_main(controls_only: bool) -> int:
 
 
 LINK_V3_READER_CASES = 14
-LINK_V3_READER_CONTROLS = 41
+LINK_V3_READER_CONTROLS = 82
 LINK_V3_READER_FILTER = "zenoh_link_limits_v3::"
 # The exam's own Rust test, by name: a filter that matches nothing passes silently.
 LINK_V3_READER_TESTS = ("zenoh_link_limits_v3::the_reader_exam",)
