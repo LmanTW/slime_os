@@ -101,6 +101,7 @@ zenoh_service_limits_builder_check = 1
 zenoh_service_limits_check = 0
 zenoh_service_link_check = 123
 zenoh_service_server_check = 2
+zenoh_service_server_v2_check = 4
 zenoh_session_check = 4
 zenoh_stock_check = 1
 zenoh_subscribers_check = 127
