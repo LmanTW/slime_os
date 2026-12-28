@@ -1,0 +1,50 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2ae2c-1a3f-75ab-bb82-921ecce4ed33" "image-attestation-gitlab-schedule" "contracts"
+  "A GitLab pipeline runs the image attestation writer every night"
+  "The promise 01a1b49c-ae0a-7351-94b8-f5a0f7b242a3 names a GitHub workflow file and a GitHub runner. The repository moves to GitLab, which reads neither. Without a new promise, no gate judges the job that writes `refs/notes/image-attestations` after the move.")
+  with {
+    supersedes = { "01a1b49c-ae0a-7351-94b8-f5a0f7b242a3"; };
+    owns = { "contracts/image-attestation/v1/README.md"; };
+    nonGoals = {
+      h.nonGoal "The nightly time, the schedule that starts the pipeline, and the parent pipeline that selects this file. They are GitLab settings and a file of another project, and the exam reads neither." h.agentDefault;
+      h.nonGoal "What `.gitlab/ci/slime-env.yml` puts into the job. The exam reads the keys that the job itself sets." h.agentDefault;
+      h.nonGoal "An observed nightly run on GitLab. The exam judges the writer in a scratch clone and the job as text." h.agentDefault;
+      h.nonGoal "The day on which the schedule starts. The writer refuses a commit that already has a note, whatever its host class. The GitHub notes reach GitLab through the mirror, so the schedule must start after the last mirror push." h.agentDefault;
+      h.nonGoal "The credential that lets the job push the notes. It is a GitLab setting." h.agentDefault;
+      h.nonGoal "The GitHub workflow. No gate judges it after this item lands, and the move removes it." h.agentDefault;
+      h.nonGoal "A comparison between the notes of two host classes. A note from an x86_64 runner never conflicts with an earlier AArch64 note, because the host class differs." h.agentDefault;
+    };
+    requirements = {
+      h.req "one-job-on-the-default-branch"
+        "`.gitlab/ci/image-attestations.yml` at HEAD defines one job, `image_attestations`, and includes only `.gitlab/ci/slime-env.yml`. It has no other top-level key, and no YAML tag, anchor, alias or merge key. The job extends `.slime-env` and has the one tag `x86_64`. Its one rule is `$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH`. Its timeout is a whole number of hours in the form `2h`."
+        { "image_attestation_check"; };
+      h.req "runs-queue-and-never-cancel"
+        "The job names one `resource_group`, which starts with a lowercase letter and holds only lowercase letters, digits and hyphens. It sets `interruptible` to false."
+        { "image_attestation_check"; };
+      h.req "the-writer-runs-once"
+        "The job sets `GIT_SUBMODULE_STRATEGY` to `normal`. Its script is a list of one command, `nix develop --command python3 scripts/build/attest-system-images.py`, whose words the shell reads literally. The command passes `--notes-ref refs/notes/image-attestations`, `--remote origin`, an absolute path as `--output`, and exactly the six closures that the workflow of the superseded promise attests."
+        { "image_attestation_check"; };
+      h.req "no-key-hides-the-writer"
+        "The job sets no key outside `extends`, `interruptible`, `resource_group`, `rules`, `script`, `tags`, `timeout` and `variables`, and no variable outside `GIT_SUBMODULE_STRATEGY` and `SLIME_ATTESTATION_RUNNER`."
+        { "image_attestation_check"; };
+    };
+    acceptance = {
+      h.observed "image_attestation_check";
+    };
+    decisions = {
+      h.decided "one-spelling-per-key"
+        "The exam accepts one spelling of each key and option. `include` is a list of one `local` path without a leading slash. `extends` is a string, the rule holds only its `if`, and a space separates each option from its value. The command holds only letters, digits, spaces and the characters `.`, `_`, `/` and `-`."
+        "GitLab and the shell read some other spellings the same way, and a judge that models each of them can also accept a wrong one"
+        h.agentDefault
+        { "one-job-on-the-default-branch"; "the-writer-runs-once"; };
+      h.decided "a-file-of-its-own"
+        "The job lives in its own file, and the parent pipeline starts that file instead of the CI jobs."
+        "a job inside the CI pipeline would start every CI job each night"
+        h.agentDefault
+        { "one-job-on-the-default-branch"; };
+    };
+  };
+
+item

@@ -7,7 +7,7 @@ judgements live here, so the controls can exercise them without a build:
   attached to and the host class and build outputs the judge observed itself;
 * the invariant across notes: one derivation id and one host class give one set of output digests;
 * the writer's refusal line;
-* the workflow that runs the writer.
+* the GitLab job that runs the writer.
 
 Every judgement returns findings, and an empty list means it holds.
 """
@@ -24,10 +24,25 @@ import yaml
 SCHEMA = "contracts/image-attestation/v1/schema.zt"
 NOTES_REF = "refs/notes/image-attestations"
 WRITER = "scripts/build/attest-system-images.py"
-WORKFLOW = ".github/workflows/image-attestations.yml"
-RUNNER_LABEL = "ubuntu-24.04-arm"
-# The closures the first workflow attests: the closure-derivation exam's sample.
-WORKFLOW_CLOSURES = (
+PIPELINE = ".gitlab/ci/image-attestations.yml"
+# The file that defines `ENVIRONMENT`, the job environment every CI job extends.
+ENVIRONMENT_FILE = ".gitlab/ci/slime-env.yml"
+ENVIRONMENT = ".slime-env"
+RUNNER_TAG = "x86_64"
+DEFAULT_BRANCH_RULE = "$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH"
+# Every key the job may set. Any other key, such as `allow_failure`, `when`, `needs` or `before_script`,
+# could skip the writer, hide its failure or run something else.
+JOB_KEYS = ("extends", "interruptible", "resource_group", "rules", "script", "tags", "timeout", "variables")
+JOB = "image_attestations"
+# The command holds only characters that the shell reads literally, so the words this module splits are the
+# words the writer receives. An unset `$VAR` after `--output` would otherwise take the first closure's place.
+LITERAL_COMMAND = re.compile(r"[A-Za-z0-9._/ -]+")
+OUTPUT = re.compile(r"/[A-Za-z0-9._/-]+")
+TIMEOUT = re.compile(r"[1-9][0-9]*h")
+GROUP = re.compile(r"[a-z][a-z0-9-]*")
+JOB_VARIABLES = ("GIT_SUBMODULE_STRATEGY", "SLIME_ATTESTATION_RUNNER")
+# The closures the job attests: the closure-derivation exam's sample.
+PIPELINE_CLOSURES = (
     "sel4-call", "sel4-channel", "sel4-io-driver-reset-in-flight", "sel4-private-memory-adaptive-rv64",
     "sel4-private-memory-stress-injected", "sel4-zenoh",
 )
@@ -172,83 +187,80 @@ def refusal_class(stderr: str) -> str | None:
     return match.group(1) if match else None
 
 
-def _job(document: dict) -> tuple[dict | None, list[str]]:
-    jobs = document.get("jobs")
-    if not isinstance(jobs, dict) or len(jobs) != 1:
-        return None, [f"the workflow defines {len(jobs) if isinstance(jobs, dict) else 'no'} jobs, not one"]
-    job = next(iter(jobs.values()))
-    return (job, []) if isinstance(job, dict) else (None, ["the workflow's job is not a mapping"])
+def _is_plain(text: str) -> bool:
+    """Whether the YAML has no tag, anchor, alias or merge key. Parsers resolve these differently, so GitLab
+    could run a job this module never judged."""
+    return not any(
+        isinstance(event, yaml.AliasEvent) or getattr(event, "tag", None) is not None
+        or getattr(event, "anchor", None) is not None or getattr(event, "value", None) == "<<"
+        for event in yaml.parse(text)
+    )
 
 
-def workflow_findings(text: str) -> list[str]:
-    """Findings for the workflow that runs the writer."""
+def pipeline_findings(text: str) -> list[str]:
+    """Findings for the GitLab file whose one job runs the writer."""
     try:
+        if not _is_plain(text):
+            return ["the file uses a YAML tag, anchor, alias or merge key"]
         document = yaml.safe_load(text)
     except yaml.YAMLError as error:
-        return [f"the workflow is not YAML: {error}"]
+        return [f"the file is not YAML: {error}"]
     if not isinstance(document, dict):
-        return ["the workflow is not a mapping"]
+        return ["the file is not a mapping"]
     findings = []
-    # YAML 1.1 reads a bare `on` key as true.
-    triggers = document.get("on", document.get(True))
-    if not isinstance(triggers, dict) or set(triggers) != {"schedule", "workflow_dispatch"}:
-        findings.append(f"the workflow's triggers are {sorted(triggers) if isinstance(triggers, dict) else triggers!r}, "
-                        "not exactly schedule and workflow_dispatch")
-    elif not isinstance(triggers["schedule"], list) or not triggers["schedule"] or not all(
-            isinstance(entry, dict) and isinstance(entry.get("cron"), str) for entry in triggers["schedule"]):
-        findings.append("the workflow's schedule names no cron entry")
-    concurrency = document.get("concurrency")
-    if not isinstance(concurrency, dict) or not isinstance(concurrency.get("group"), str) or not concurrency["group"]:
-        findings.append("the workflow sets no concurrency group")
-    elif "${{" in concurrency["group"]:
-        # Every run must land in one group. An expression can name a per-run value, so only a literal
-        # group is admitted.
-        findings.append(f"the workflow's concurrency group {concurrency['group']!r} is not a literal name")
-    elif concurrency.get("cancel-in-progress") is not False:
-        findings.append("the workflow's concurrency does not set cancel-in-progress: false")
-    if document.get("permissions") != {"contents": "write"}:
-        findings.append(f"the workflow's permissions are {document.get('permissions')!r}, not contents: write only")
-    job, problems = _job(document)
-    findings += problems
-    if job is None:
+    if document.get("include") != [{"local": ENVIRONMENT_FILE}]:
+        findings.append(f"the file includes {document.get('include')!r}, not only {ENVIRONMENT_FILE}")
+    names = [name for name in document if name != "include"]
+    if names != [JOB] or not isinstance(document[JOB], dict):
+        findings.append(f"the file defines {names}, not the one job {JOB}")
         return findings
-    if "permissions" in job:
-        findings.append("the job overrides the workflow's permissions")
-    for key in ("if", "continue-on-error"):
-        if key in job:
-            findings.append(f"the job sets {key}, so the writer may not run or may fail unseen")
-    if job.get("runs-on") != RUNNER_LABEL:
-        findings.append(f"the job runs on {job.get('runs-on')!r}, not {RUNNER_LABEL}")
-    if not isinstance(job.get("timeout-minutes"), int):
-        findings.append("the job sets no timeout-minutes")
-    steps = job.get("steps") if isinstance(job.get("steps"), list) else []
-    checkouts = [step for step in steps if isinstance(step, dict) and str(step.get("uses", "")).startswith("actions/checkout@")]
-    if len(checkouts) != 1 or not isinstance(checkouts[0].get("with"), dict) or checkouts[0]["with"].get("submodules") != "recursive":
-        findings.append("the job does not check out once with submodules: recursive")
-    writers = [step for step in steps if isinstance(step, dict) and WRITER in str(step.get("run", ""))]
-    if len(writers) != 1:
-        findings.append(f"{len(writers)} steps run {WRITER}, not one")
+    job = document[JOB]
+    extra = sorted(set(job) - set(JOB_KEYS), key=str)
+    if extra:
+        findings.append(f"the job sets {extra}, so the writer may not run or may fail unseen")
+    if job.get("extends") != ENVIRONMENT:
+        findings.append(f"the job extends {job.get('extends')!r}, not {ENVIRONMENT}")
+    if job.get("tags") != [RUNNER_TAG]:
+        findings.append(f"the job's tags are {job.get('tags')!r}, not only {RUNNER_TAG}")
+    if job.get("rules") != [{"if": DEFAULT_BRANCH_RULE}]:
+        findings.append(f"the job's rules are {job.get('rules')!r}, not the default branch alone")
+    if TIMEOUT.fullmatch(str(job.get("timeout"))) is None:
+        findings.append(f"the job's timeout is {job.get('timeout')!r}, not a number of hours")
+    group = job.get("resource_group")
+    # Every run must land in one group. A variable can name a per-run value, so only a literal group is
+    # admitted.
+    if GROUP.fullmatch(str(group)) is None or not isinstance(group, str):
+        findings.append(f"the job's resource_group is {group!r}, not a literal name")
+    if job.get("interruptible") is not False:
+        findings.append("the job does not set interruptible: false")
+    variables = job.get("variables")
+    if not isinstance(variables, dict) or variables.get("GIT_SUBMODULE_STRATEGY") != "normal":
+        findings.append("the job does not check out the submodules")
+    elif set(variables) - set(JOB_VARIABLES):
+        findings.append(f"the job sets the variables {sorted(set(variables) - set(JOB_VARIABLES))}")
+    script = job.get("script")
+    if not isinstance(script, list) or len(script) != 1 or not isinstance(script[0], str):
+        findings.append("the job's script is not exactly one command")
         return findings
-    step = writers[0]
-    for key in ("if", "continue-on-error"):
-        if key in step:
-            findings.append(f"the writer step sets {key}, so the writer may not run or may fail unseen")
-    if step.get("shell", "bash") != "bash":
-        findings.append(f"the writer step runs in shell {step.get('shell')!r}, not bash")
-    command = str(step["run"]).replace("\\\n", " ").strip()
-    # The step must be exactly one writer invocation: nothing before it, no second command, no operator
-    # that could skip it or hide its exit status.
-    if "\n" in command or any(token in command for token in (";", "&", "|", "<", ">", "#", "`", "$(")):
-        findings.append("the writer step is not exactly one command")
-        return findings
-    words = command.split()
+    return findings + _command_findings(script[0])
+
+
+def _command_findings(text: str) -> list[str]:
+    """Findings for the job's one command, which must be exactly one writer invocation: nothing before it, no
+    second command, no operator that could skip it or hide its exit status."""
+    # The shell drops these at either end. It keeps a Unicode space as part of a word.
+    text = text.strip(" \n")
+    if LITERAL_COMMAND.fullmatch(text) is None:
+        return ["the script is not exactly one command of literal words"]
+    words = text.split()
     prefix = ["nix", "develop", "--command", "python3", WRITER]
     if words[:len(prefix)] != prefix:
-        findings.append(f"the writer step does not start with `{' '.join(prefix)}`")
-        return findings
+        return [f"the script does not start with `{' '.join(prefix)}`"]
+    findings = []
     arguments = words[len(prefix):]
     options: dict[str, str] = {}
     names: list[str] = []
+    positions: list[int] = []
     index = 0
     while index < len(arguments):
         word = arguments[index]
@@ -256,21 +268,27 @@ def workflow_findings(text: str) -> list[str]:
             if index + 1 >= len(arguments):
                 findings.append(f"the writer option {word} has no value")
                 break
+            if word in options:
+                findings.append(f"the writer option {word} repeats")
             options[word] = arguments[index + 1]
             index += 2
         else:
             names.append(word)
+            positions.append(index)
             index += 1
     if options.get("--notes-ref") != NOTES_REF:
-        findings.append(f"the writer step's --notes-ref is {options.get('--notes-ref')!r}, not {NOTES_REF}")
+        findings.append(f"the script's --notes-ref is {options.get('--notes-ref')!r}, not {NOTES_REF}")
     if options.get("--remote") != "origin":
-        findings.append(f"the writer step's --remote is {options.get('--remote')!r}, not origin")
-    if "--output" not in options:
-        findings.append("the writer step passes no --output")
+        findings.append(f"the script's --remote is {options.get('--remote')!r}, not origin")
+    if OUTPUT.fullmatch(options.get("--output", "")) is None:
+        findings.append(f"the script's --output is {options.get('--output')!r}, not an absolute path")
     if set(options) - {"--notes-ref", "--remote", "--output"}:
-        findings.append(f"the writer step passes unexpected options {sorted(set(options) - {'--notes-ref', '--remote', '--output'})}")
-    if sorted(names) != list(WORKFLOW_CLOSURES) or len(set(names)) != len(names):
-        findings.append(f"the writer step attests {names}, not {list(WORKFLOW_CLOSURES)}")
+        findings.append(f"the script passes unexpected options {sorted(set(options) - {'--notes-ref', '--remote', '--output'})}")
+    # The writer's argument parser refuses names on both sides of an option.
+    if positions and positions[-1] - positions[0] >= len(positions):
+        findings.append("the script splits the closure names")
+    if sorted(names) != list(PIPELINE_CLOSURES):
+        findings.append(f"the script attests {names}, not {list(PIPELINE_CLOSURES)}")
     return findings
 
 
@@ -374,93 +392,121 @@ def _refusal_controls() -> Iterator[tuple[str, bool]]:
     yield "refusal-trailing-text", refusal_class("attest-system-images: refused mismatch now\n") is None
 
 
-HONEST_WORKFLOW = f"""\
-name: Image attestations
-on:
-  schedule:
-    - cron: "17 3 * * *"
-  workflow_dispatch:
-concurrency:
-  group: image-attestations
-  cancel-in-progress: false
-permissions:
-  contents: write
-jobs:
-  attest:
-    runs-on: {RUNNER_LABEL}
-    timeout-minutes: 120
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-      - run: >
-          nix develop --command python3 {WRITER}
-          --notes-ref {NOTES_REF} --remote origin --output "$RUNNER_TEMP/attest"
-          {' '.join(WORKFLOW_CLOSURES)}
+HONEST_PIPELINE = f"""\
+include:
+  - local: {ENVIRONMENT_FILE}
+image_attestations:
+  extends: {ENVIRONMENT}
+  tags: [{RUNNER_TAG}]
+  rules:
+    - if: {DEFAULT_BRANCH_RULE}
+  resource_group: image-attestations
+  interruptible: false
+  timeout: 2h
+  variables:
+    GIT_SUBMODULE_STRATEGY: normal
+  script:
+    - >-
+      nix develop --command python3 {WRITER}
+      --notes-ref {NOTES_REF} --remote origin --output /tmp/attest
+      {' '.join(PIPELINE_CLOSURES)}
 """
 
 
-def _workflow_controls() -> Iterator[tuple[str, bool]]:
-    yield "workflow-honest", not workflow_findings(HONEST_WORKFLOW)
-    base = yaml.safe_load(HONEST_WORKFLOW)
+def _pipeline_controls() -> Iterator[tuple[str, bool]]:
+    yield "pipeline-honest", not pipeline_findings(HONEST_PIPELINE)
+    base = yaml.safe_load(HONEST_PIPELINE)
 
     def variant(change) -> str:
-        document = json.loads(json.dumps(base, default=str).replace('"true":', '"on":'))
+        document = json.loads(json.dumps(base))
         change(document)
+        if document == base:
+            raise AssertionError("a control equals the honest file")
         return yaml.safe_dump(document, sort_keys=False)
 
-    yield "workflow-roundtrip", not workflow_findings(variant(lambda d: None))
-    job = lambda d: d["jobs"]["attest"]  # noqa: E731
-    writer = lambda d: job(d)["steps"][1]  # noqa: E731
+    job = lambda d: d["image_attestations"]  # noqa: E731
+
+    def command(old: str, new: str):
+        return lambda d: job(d).update(script=[job(d)["script"][0].replace(old, new)])
+
+    def around(before: str, after: str):
+        return lambda d: job(d).update(script=[before + job(d)["script"][0] + after])
+
+    # Each case names the start of the one finding that must refuse it.
     cases = {
-        "workflow-push-trigger": lambda d: d["on"].update(push={"branches": ["main"]}),
-        "workflow-no-dispatch": lambda d: d["on"].pop("workflow_dispatch"),
-        "workflow-no-schedule": lambda d: d["on"].pop("schedule"),
-        "workflow-empty-schedule": lambda d: d["on"].update(schedule=[]),
-        "workflow-no-concurrency": lambda d: d.pop("concurrency"),
-        "workflow-cancels": lambda d: d["concurrency"].update({"cancel-in-progress": True}),
-        "workflow-cancel-unset": lambda d: d["concurrency"].pop("cancel-in-progress"),
-        "workflow-broad-permissions": lambda d: d["permissions"].update({"pull-requests": "write"}),
-        "workflow-read-permissions": lambda d: d.update(permissions={"contents": "read"}),
-        "workflow-job-permissions": lambda d: job(d).update(permissions={"contents": "read"}),
-        "workflow-second-job": lambda d: d["jobs"].update(other={"runs-on": RUNNER_LABEL, "steps": []}),
-        "workflow-runner": lambda d: job(d).update({"runs-on": "ubuntu-latest"}),
-        "workflow-no-timeout": lambda d: job(d).pop("timeout-minutes"),
-        "workflow-no-submodules": lambda d: job(d)["steps"][0].pop("with"),
-        "workflow-no-writer": lambda d: job(d)["steps"].pop(1),
-        "workflow-two-writers": lambda d: job(d)["steps"].append(dict(writer(d))),
-        "workflow-outside-nix": lambda d: writer(d).update(run=writer(d)["run"].replace("nix develop --command ", "")),
-        "workflow-other-ref": lambda d: writer(d).update(run=writer(d)["run"].replace(NOTES_REF, "refs/notes/other")),
-        "workflow-other-remote": lambda d: writer(d).update(run=writer(d)["run"].replace("--remote origin", "--remote fork")),
-        "workflow-no-output": lambda d: writer(d).update(run=re.sub(r'--output \S+ ', "", writer(d)["run"])),
-        "workflow-extra-option": lambda d: writer(d).update(run=writer(d)["run"].replace("--remote origin", "--remote origin --force yes")),
-        "workflow-missing-closure": lambda d: writer(d).update(run=writer(d)["run"].replace(" sel4-zenoh", "")),
-        "workflow-extra-closure": lambda d: writer(d).update(run=writer(d)["run"].rstrip() + " sel4-boot\n"),
-        "workflow-repeated-closure": lambda d: writer(d).update(run=writer(d)["run"].replace("sel4-zenoh", "sel4-channel")),
-        "workflow-run-id-group": lambda d: d["concurrency"].update(group="image-attestations-${{ github.run_id }}"),
-        "workflow-expression-group": lambda d: d["concurrency"].update(group="${{ github.workflow }}"),
-        "workflow-echo": lambda d: writer(d).update(run="echo " + writer(d)["run"]),
-        "workflow-prefixed-command": lambda d: writer(d).update(run="true && " + writer(d)["run"]),
-        "workflow-or-true": lambda d: writer(d).update(run=writer(d)["run"].rstrip() + " || true\n"),
-        "workflow-second-command": lambda d: writer(d).update(run=writer(d)["run"].rstrip() + "; exit 0\n"),
-        "workflow-second-line": lambda d: writer(d).update(run=writer(d)["run"].rstrip() + "\nexit 0\n"),
-        "workflow-comment": lambda d: writer(d).update(run="# " + writer(d)["run"]),
-        "workflow-pipe": lambda d: writer(d).update(run=writer(d)["run"].rstrip() + " | tee log\n"),
-        "workflow-step-if": lambda d: writer(d).update({"if": False}),
-        "workflow-step-continue": lambda d: writer(d).update({"continue-on-error": True}),
-        "workflow-step-shell": lambda d: writer(d).update(shell="sh -c 'exit 0' {0}"),
-        "workflow-job-if": lambda d: job(d).update({"if": False}),
-        "workflow-job-continue": lambda d: job(d).update({"continue-on-error": True}),
+        "pipeline-no-include": (lambda d: d.pop("include"), "the file includes"),
+        "pipeline-second-include": (lambda d: d["include"].append({"local": ".gitlab/ci/host-jobs.yml"}), "the file includes"),
+        "pipeline-second-job": (lambda d: d.update(other={"script": ["true"]}), "the file defines"),
+        "pipeline-default": (lambda d: d.update(default={"before_script": ["exit 0"]}), "the file defines"),
+        "pipeline-hidden-job": (lambda d: d.update({".hidden": d.pop("image_attestations")}), "the file defines"),
+        "pipeline-allow-failure": (lambda d: job(d).update(allow_failure=True), "the job sets ['allow_failure']"),
+        "pipeline-manual": (lambda d: job(d).update(when="manual"), "the job sets ['when']"),
+        "pipeline-before-script": (lambda d: job(d).update(before_script=["true"]), "the job sets ['before_script']"),
+        "pipeline-other-environment": (lambda d: job(d).update(extends=".slime-image"), "the job extends"),
+        "pipeline-other-tag": (lambda d: job(d).update(tags=["aarch64"]), "the job's tags"),
+        "pipeline-no-rules": (lambda d: job(d).pop("rules"), "the job's rules"),
+        "pipeline-any-branch": (lambda d: job(d).update(rules=[{"when": "always"}]), "the job's rules"),
+        "pipeline-rule-allows-failure": (lambda d: job(d)["rules"][0].update(allow_failure=True), "the job's rules"),
+        "pipeline-no-timeout": (lambda d: job(d).pop("timeout"), "the job's timeout"),
+        "pipeline-timeout-zero": (lambda d: job(d).update(timeout="0h"), "the job's timeout"),
+        "pipeline-timeout-minutes": (lambda d: job(d).update(timeout="2h30m"), "the job's timeout"),
+        "pipeline-timeout-unreadable": (lambda d: job(d).update(timeout="soon"), "the job's timeout"),
+        "pipeline-no-group": (lambda d: job(d).pop("resource_group"), "the job's resource_group"),
+        "pipeline-variable-group": (lambda d: job(d).update(resource_group="attest-$CI_PIPELINE_ID"), "the job's resource_group"),
+        "pipeline-uppercase-group": (lambda d: job(d).update(resource_group="Image_Attestations"), "the job's resource_group"),
+        "pipeline-percent-group": (lambda d: job(d).update(resource_group="attest-%CI_PIPELINE_ID%"), "the job's resource_group"),
+        "pipeline-interruptible": (lambda d: job(d).update(interruptible=True), "the job does not set interruptible"),
+        "pipeline-interruptible-unset": (lambda d: job(d).pop("interruptible"), "the job does not set interruptible"),
+        "pipeline-no-submodules": (lambda d: job(d).pop("variables"), "the job does not check out the submodules"),
+        "pipeline-submodules-none": (lambda d: job(d)["variables"].update(GIT_SUBMODULE_STRATEGY="none"), "the job does not check out the submodules"),
+        "pipeline-other-variable": (lambda d: job(d)["variables"].update(GIT_STRATEGY="none"), "the job sets the variables"),
+        "pipeline-no-script": (lambda d: job(d).pop("script"), "the job's script is not exactly one command"),
+        "pipeline-second-entry": (lambda d: job(d)["script"].append("true"), "the job's script is not exactly one command"),
+        "pipeline-second-command": (around("", "; exit 0"), "the script is not exactly one command"),
+        "pipeline-second-line": (around("", "\nexit 0"), "the script is not exactly one command"),
+        "pipeline-or-true": (around("", " || true"), "the script is not exactly one command"),
+        "pipeline-pipe": (around("", " | tee log"), "the script is not exactly one command"),
+        "pipeline-comment": (around("# ", ""), "the script is not exactly one command"),
+        "pipeline-echo": (around("echo ", ""), "the script does not start with"),
+        "pipeline-outside-nix": (command("nix develop --command ", ""), "the script does not start with"),
+        "pipeline-other-ref": (command(NOTES_REF, "refs/notes/other"), "the script's --notes-ref"),
+        "pipeline-other-remote": (command("--remote origin", "--remote fork"), "the script's --remote"),
+        "pipeline-repeated-option": (command("--remote origin", "--remote origin --remote origin"), "the writer option --remote repeats"),
+        "pipeline-option-without-value": (around("", " --output"), "the writer option --output has no value"),
+        "pipeline-no-output": (command("--output /tmp/attest ", ""), "the script's --output"),
+        "pipeline-relative-output": (command("/tmp/attest", "attest"), "the script's --output"),
+        "pipeline-output-is-an-option": (command("/tmp/attest", "--check"), "the script's --output"),
+        "pipeline-unicode-space": (around("", "\u00a0"), "the script is not exactly one command"),
+        "pipeline-unset-variable": (command("/tmp/attest", "$ATTEST_DIR"), "the script is not exactly one command"),
+        "pipeline-appended-closure": (around("", " sel4-call"), "the script attests"),
+        "pipeline-split-names": (command("--output /tmp/attest sel4-call", "sel4-call --output /tmp/attest"), "the script splits the closure names"),
+        "pipeline-joined-names": (command(" sel4-zenoh", "\\\nsel4-zenoh"), "the script is not exactly one command"),
+        "pipeline-extra-option": (command("--remote origin", "--remote origin --force yes"), "the script passes unexpected options"),
+        "pipeline-missing-closure": (command(" sel4-zenoh", ""), "the script attests"),
+        "pipeline-extra-closure": (around("", " sel4-boot"), "the script attests"),
+        "pipeline-repeated-closure": (command("sel4-zenoh", "sel4-channel"), "the script attests"),
     }
-    for label, change in cases.items():
-        yield label, bool(workflow_findings(variant(change)))
-    yield "workflow-not-yaml", bool(workflow_findings("on: [\n"))
+    for label, (change, wanted) in cases.items():
+        findings = pipeline_findings(variant(change))
+        yield label, len(findings) == 1 and findings[0].startswith(wanted)
+    yield "pipeline-folded-with-newline", not pipeline_findings(variant(around("", "\n")))
+    # The dumper writes none of these forms, so the controls edit the text.
+    for label, old, new in (
+        ("pipeline-merged-key", "  timeout: 2h\n", "  timeout: 2h\n  <<: {interruptible: true}\n"),
+        ("pipeline-merged-job", "include:\n", "<<: {image_attestations: {script: ['true']}}\ninclude:\n"),
+        ("pipeline-tag", "resource_group: image-attestations", "resource_group: !!str {str: a, !!value x: image-attestations}"),
+        ("pipeline-anchor", "timeout: 2h", "timeout: &limit 2h"),
+    ):
+        text = HONEST_PIPELINE.replace(old, new)
+        yield label, text != HONEST_PIPELINE and pipeline_findings(text) == ["the file uses a YAML tag, anchor, alias or merge key"]
+    yield "pipeline-not-yaml", pipeline_findings("on: [\n")[0].startswith("the file is not YAML")
+    yield "pipeline-not-a-mapping", pipeline_findings("- a\n") == ["the file is not a mapping"]
 
 
 def controls() -> list[tuple[str, bool]]:
     """Each control and whether it held."""
     return [*_record_controls(), *_conflict_controls(), *_observed_controls(), *_refusal_controls(),
-            *_workflow_controls()]
+            *_pipeline_controls()]
 
 
 def decode_note(text: str, directory: Path) -> tuple[dict, dict]:

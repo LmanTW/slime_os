@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 
-"""Judge the image attestation writer and the workflow that runs it.
+"""Judge the image attestation writer and the GitLab job that runs it.
 
 The expectation lives in `scripts/lib/image_attestation_exam.py`. This script runs the writer, the closure
 resolver and nothing else of the product, as commands. The writer must offer:
@@ -38,9 +38,10 @@ Steps:
       the concurrent note and compare again.
    e. `--check` accepts the remote's honest notes, and refuses a conflicting pair as `conflict` and a
       malformed note or a note naming another commit as `malformed`.
-3. `.github/workflows/image-attestations.yml` runs the writer nightly and on demand, one run at a time,
-   in `nix develop` on `ubuntu-24.04-arm`, for the six sampled closures, pushing
-   `refs/notes/image-attestations` to `origin`.
+3. The one job of `.gitlab/ci/image-attestations.yml` runs the writer on the default branch, one run at a
+   time, in `nix develop` on a runner with the tag `x86_64`, for the six sampled closures, pushing
+   `refs/notes/image-attestations` to `origin`. The schedule that starts it is a GitLab setting, which this
+   script does not read.
 
 `--controls-only` runs step 1.
 """
@@ -424,12 +425,12 @@ def step_writer(state: Scratch, findings: Findings) -> None:
     print(f"image attestations: {state.runs} writer run(s) judged against {len(honest)} remote note(s)")
 
 
-def step_workflow(findings: Findings) -> None:
-    text = git("show", f"HEAD:{exam.WORKFLOW}", check=False)
+def step_pipeline(findings: Findings) -> None:
+    text = git("show", f"HEAD:{exam.PIPELINE}", check=False)
     if not text:
-        findings.add("workflow", [f"{exam.WORKFLOW} does not exist at HEAD"])
+        findings.add("pipeline", [f"{exam.PIPELINE} does not exist at HEAD"])
         return
-    findings.add("workflow", exam.workflow_findings(text))
+    findings.add("pipeline", exam.pipeline_findings(text))
 
 
 def main() -> int:
@@ -449,13 +450,13 @@ def main() -> int:
     findings = Findings()
     with scratch() as state:
         step_writer(state, findings)
-    step_workflow(findings)
+    step_pipeline(findings)
     for finding in findings:
         print(f"image attestations: FAIL: {finding}")
     if findings:
         return 1
     print("image attestations: PASS: the writer attests, reproduces, refuses and checks as specified; "
-          "the workflow runs it as specified")
+          "the GitLab job runs it as specified")
     return 0
 
 
