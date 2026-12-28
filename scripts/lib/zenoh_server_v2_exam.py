@@ -274,18 +274,24 @@ def good_lines(text: str | None = None) -> list[str]:
             one(f"publish {length} 0", sent, comp(publish, length=REACHED, flags=FLAG_PEER_SENT, text=text))
         # The rounds a publication takes are judged against a rule, and the line carries the count the test saw.
         out.append(f"{KIND} publish {length} requests {2 if two else 1} rounds {{rounds:{length}}}")
-        out.append(f"{KIND} publish {length} held 1")
-        out.extend(take_lines(f"after-publish-{length}", length, seed, clock, text))
+        # Both holders subscribe the key, so the sample is in both rings. The peer's own link reports what it joined: the length
+        # and digest of the payload and the sequence of the attachment. These are the independent witnesses of a delivery.
+        out.append(f"{KIND} publish {length} held 1 1")
+        out.append(f"{KIND} publish {length} peer {length} {digest(body)} sequence {seed}")
+        for holder in (0, 1):
+            out.extend(take_lines(f"publish-{length}-holder-{holder}", length, seed, clock, text))
         clock += 1
-        del body, first
+        del first
 
     # A first chunk alone reaches nobody, and the second completes the sample.
     seed = 30
     one("half 0", req(publish, sequence=seed, total=MAX_SAMPLE, text=text), comp(publish, flags=FLAG_MORE, text=text))
-    out.append(f"{KIND} half held 0 staged true")
+    out.append(f"{KIND} half held 0 0 staged true")
     one("half 1", req(publish, chunk=1, sequence=seed, total=MAX_SAMPLE, text=text), comp(publish, chunk=1, length=REACHED, flags=FLAG_PEER_SENT, text=text))
-    out.append(f"{KIND} half after 1 staged false")
-    out.extend(take_lines("after-half", MAX_SAMPLE, seed, clock, text))
+    out.append(f"{KIND} half after 1 1 staged false")
+    out.append(f"{KIND} half peer {MAX_SAMPLE} {digest(pattern(seed, MAX_SAMPLE))} sequence {seed}")
+    for holder in (0, 1):
+        out.extend(take_lines(f"half-holder-{holder}", MAX_SAMPLE, seed, clock, text))
 
     # A chunk the server cannot take in order is malformed and drops what was staged.
     def chunk(words: str, row: int, index: int, sequence: int, total: int, status: int, answer_row: int | None = None) -> None:
@@ -296,12 +302,14 @@ def good_lines(text: str | None = None) -> list[str]:
         else:
             reply = comp(publish, status, row=shown, chunk=index, text=text)
         one(words, sent, reply)
+        # A refused chunk leaves nothing staged, and a line says so for each refusal.
+        if words.startswith("refused "):
+            out.append(f"{KIND} staged after-{words[len('refused '):]} false")
 
     # Each refusal has its own sequence, so no two lines of the exam are the same bytes.
     chunk("refused second-without-first", 0, 1, 31, MAX_SAMPLE, MALFORMED)
     chunk("setup first", 0, 0, 40, MAX_SAMPLE, OK)
     chunk("refused repeated-first", 0, 0, 40, MAX_SAMPLE, MALFORMED)
-    out.append(f"{KIND} refused after-repeat staged false")
     chunk("setup first", 0, 0, 41, MAX_SAMPLE, OK)
     chunk("refused another-sequence", 0, 1, 42, MAX_SAMPLE, MALFORMED)
     chunk("setup first", 0, 0, 43, MAX_SAMPLE, OK)
@@ -353,6 +361,13 @@ def compat_lines() -> list[str]:
     # A publication above one frame leaves as fragments. The version 1 server pumps the link with no heap, so on a link that
     # reassembles it is refused as a closed link. The version 2 server pumps with the heap it is lent and serves it.
     both("publish-4080", v1.request(p, 0, 6), v1.completion(p, LINK_CLOSED, row=0), stored)
+    # The version 1 server delivered it to nobody. The version 2 server delivered it to both holders, and the peer joined the
+    # same payload. Each reader is independent of the server's own completion.
+    body = pattern(6, 4080)
+    out.append(f"{KIND} version-one publish-4080 v1 held 0 0")
+    out.append(f"{KIND} version-one publish-4080 v2 peer 4080 {digest(body)} sequence 6")
+    for holder in (0, 1):
+        out.append(f"{KIND} version-one publish-4080 delivered {holder} sequence 6 length 4080 digest {digest(body)}")
     both("publish-10", v1.request(p, 0, 7), stored, stored)
     reply = v1.completion(t, TOO_LARGE)
     both("take-too-small", v1.request(t), reply, reply)
@@ -509,7 +524,7 @@ def transcript_controls() -> int:
 
 def rule_controls() -> int:
     """Edits to one line of the honest transcript. The first three break a rule the judge states: how many pump rounds a
-    publication may take. The other seven change a fact the transcript fixes, such as whether a Put fragmented or how many
+    publication may take. The other ten change a fact the transcript fixes, such as whether a Put fragmented or how many
     requests a sample took, and are refused because the line is not the expected line. The label of each says which."""
     good = honest_run()
 
@@ -533,8 +548,11 @@ def rule_controls() -> int:
         ("a publication of 8176 bytes that the line says took one request", edit(f"{KIND} publish 8176 requests", "requests 2", "requests 1"), "the exam requires"),
         ("a take of 8176 bytes that the line says took one request", edit(f"{KIND} took 8176 requests", "requests 2", "requests 1"), "the exam requires"),
         ("a ring that the line says holds five of five", edit(f"{KIND} midway held", f"held {RING} {5 - RING}", "held 5 0"), "the exam requires"),
-        ("a refused chunk that the line says leaves the sample staged", edit(f"{KIND} refused after-repeat", "staged false", "staged true"), "the exam requires"),
+        ("a refused chunk that the line says leaves the sample staged", edit(f"{KIND} staged after-repeated-first", "false", "true"), "the exam requires"),
         ("a lost holder that the line says keeps its staged chunk", edit(f"{KIND} lose after", "staged false", "staged true"), "the exam requires"),
+        ("a publication of 8176 bytes that the peer says it received as one chunk", edit(f"{KIND} publish 8176 peer", "peer 8176", "peer 4080"), "the exam requires"),
+        ("a publication of 8176 bytes that the second holder says it never received", edit(f"{KIND} publish 8176 held", "held 1 1", "held 1 0"), "the exam requires"),
+        ("a short second chunk that the line says keeps the first staged", edit(f"{KIND} staged after-short-second", "false", "true"), "the exam requires"),
     ]
     _distinct([(label, lines) for label, lines, _ in cases], "transcript")
     refused = 0

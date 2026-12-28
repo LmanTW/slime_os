@@ -5494,8 +5494,8 @@ def server_main(controls_only: bool) -> int:
     return 0
 
 
-SERVER_V2_PINNED_CASES = 104
-SERVER_V2_PINNED_CONTROLS = 265
+SERVER_V2_PINNED_CASES = 132
+SERVER_V2_PINNED_CONTROLS = 324
 
 
 def run_server_v2() -> list[str]:
