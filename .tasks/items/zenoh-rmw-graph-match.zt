@@ -13,31 +13,32 @@ item :: s.Item = (h.task "01a2c1c0-6e45-7468-bd43-9ee404c835cf" "zenoh-rmw-graph
       h.nonGoal "The stricter ROS 2 reading of requested and offered QoS. rmw_zenoh_cpp reports no QoS error, so a graph that excluded a pair for its reliability, durability, deadline, liveliness or lease would disagree with the reference." h.agentDefault;
       h.nonGoal "A matched event, a callback, or a change to what the session or the link does when a token arrives. The graph answers a count when it is asked. It raises nothing." h.agentDefault;
       h.nonGoal "A count for a service server or a service client. `graph_cache.cpp` counts services in other functions, and a service is not a topic here." h.agentDefault;
+      h.nonGoal "The order of the two QoS that each count passes to the check. The check never reports an error, so no count changes with the order, and the exam cannot observe it." h.agentDefault;
       h.nonGoal "History, depth and lifespan. The check reads none of them, so no row of this exam varies them to change a count, and a row that varies them shows only that the count stays." h.agentDefault;
       h.nonGoal "A live `ros2` run. Two probes of a stock `rclpy` pair through `rmw_zenohd` disagreed with each other and with the source, so they are not evidence and no fixture comes from them." h.agentDefault;
       h.nonGoal "A change to `docs/plans/ros2-wire-compatibility.md`. A docs pull request corrects its wording." h.agentDefault;
     };
     requirements = {
       h.req "same-topic-and-type-match"
-        "A publisher's count of matched subscriptions equals the number of live subscriptions with its topic name and its type name. A subscription's count of matched publishers equals the number of live publishers with its topic name and its type name. The type hash, the node, the namespace and the Zenoh ID are not compared. A topic name or a type name that differs gives no match."
+        "A publisher's count of matched subscriptions equals the number of live subscriptions with its topic name and its type name. A subscription's count of matched publishers equals the number of live publishers with its topic name and its type name. The type hash, the enclave, the namespace, the node and the Zenoh ID are not compared, and the exam varies each of them. A topic name or a type name that differs gives no match."
         { "zenoh_rmw_graph_match_check"; };
       h.req "qos-never-excludes-a-pair"
         "A pair that names one topic and one type matches whatever its reliability, durability, history, depth, deadline, lifespan, liveliness and lease. The exam holds a best-effort publisher against a reliable subscription, a volatile publisher against a transient-local subscription, a subscription deadline against a publisher with none, and a manual-by-topic subscription against an automatic publisher. Each counts as a match."
         { "zenoh_rmw_graph_match_check"; };
       h.req "the-warning-does-not-change-a-count"
-        "A transient-local publisher against a volatile subscription is a warning of the check and counts as a match. The check reports a warning for that order and OK for the reverse and for every other pair, in both argument orders. The two counts use the two argument orders of `graph_cache.cpp`, and each equals the number of matches whatever the order."
+        "A transient-local publisher against a volatile subscription is a warning of the check and counts as a match. The check reports a warning for that order and OK for the reverse and for every other pair, in both argument orders. Each count equals the number of matches whatever the order of the two QoS."
         { "zenoh_rmw_graph_match_check"; };
       h.req "a-count-follows-the-live-graph"
         "A subscription withdrawn from the graph leaves a publisher's count one lower. A service server and a service client on the topic's name change neither count. Each count comes from the entities the graph holds when it is asked."
         { "zenoh_rmw_graph_match_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 218 corrupted records before it judges the real run. They are the mutated transcripts, and the transcripts built with seven wrong readings of the rule: the ROS 2 `rmw_dds_common` rule, a reliability exclusion, a durability exclusion, a warning read as an error, a type name that is not compared, a type hash that is compared, and service entities counted."
+        "The judge refuses 230 corrupted transcripts before it judges the real run, and no two are the same transcript. They are the mutated transcripts and the transcripts built with nine wrong readings of the rule: the ROS 2 `rmw_dds_common` rule, a reliability exclusion, a durability exclusion, a warning read as an error, a type name that is not compared, a type hash that is compared, service entities counted, a namespace that is compared and an enclave that is compared."
         { "zenoh_rmw_graph_match_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_rmw_graph_match_check" {
-        h.count "casesObserved" 97;
-        h.count "negativeControlsRefused" 218;
+        h.count "casesObserved" 107;
+        h.count "negativeControlsRefused" 230;
       };
     };
     decisions = {

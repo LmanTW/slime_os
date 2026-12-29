@@ -67,8 +67,8 @@ def qos(**changes: object) -> graph.Qos:
     return dataclasses.replace(graph.DEFAULT_QOS, **changes)  # type: ignore[arg-type]
 
 
-def entity(kind: str, ident: int, topic: str, *, type_name: str = STRING, type_hash: str = HASH, level: graph.Qos | None = None, zid: str = ZID, node: str = "n") -> graph.Entity:
-    return graph.Entity(DOMAIN, zid, 0, ident, kind, "%", "%", node, topic, type_name, type_hash, level or graph.DEFAULT_QOS)
+def entity(kind: str, ident: int, topic: str, *, type_name: str = STRING, type_hash: str = HASH, level: graph.Qos | None = None, zid: str = ZID, node: str = "n", enclave: str = "%", namespace: str = "%") -> graph.Entity:
+    return graph.Entity(DOMAIN, zid, 0, ident, kind, enclave, namespace, node, topic, type_name, type_hash, level or graph.DEFAULT_QOS)
 
 
 # ------------------------------------------------------------------------------------------------- the reference
@@ -83,6 +83,8 @@ class Rule:
     compare_type: bool = True
     compare_hash: bool = False
     count_services: bool = False
+    compare_namespace: bool = False
+    compare_enclave: bool = False
 
 
 def upstream_compatibility(first: graph.Qos, second: graph.Qos) -> str:
@@ -125,6 +127,8 @@ WRONG_RULES = (
     Rule("type-ignored", upstream_compatibility, compare_type=False),
     Rule("hash-compared", upstream_compatibility, compare_hash=True),
     Rule("services-counted", upstream_compatibility, count_services=True),
+    Rule("namespace-compared", upstream_compatibility, compare_namespace=True),
+    Rule("enclave-compared", upstream_compatibility, compare_enclave=True),
 )
 
 
@@ -139,6 +143,10 @@ def count(rule: Rule, held: list[graph.Entity], asker: graph.Entity, direction: 
         if held_entity.kind not in others or held_entity.topic != asker.topic:
             continue
         if rule.compare_type and held_entity.type_name != asker.type_name:
+            continue
+        if rule.compare_namespace and held_entity.namespace != asker.namespace:
+            continue
+        if rule.compare_enclave and held_entity.enclave != asker.enclave:
             continue
         if rule.compare_hash and held_entity.type_hash != asker.type_hash:
             continue
@@ -176,6 +184,8 @@ def scenarios() -> list[Op]:
     both("other-type", entity("MP", 1, chatter), entity("MS", 2, chatter, type_name=INT32))
     both("other-type-hash", entity("MP", 1, chatter), entity("MS", 2, chatter, type_hash=OTHER_HASH))
     both("other-session", entity("MP", 1, chatter), entity("MS", 2, chatter, zid=OTHER_ZID, node="m"))
+    both("other-namespace", entity("MP", 1, chatter), entity("MS", 2, chatter, namespace="%robot"))
+    both("other-enclave", entity("MP", 1, chatter), entity("MS", 2, chatter, enclave="%secure"))
     both("best-effort-publisher-reliable-subscription", entity("MP", 1, chatter, level=qos(reliability=BEST_EFFORT)), entity("MS", 2, chatter, level=qos(reliability=RELIABLE)))
     both("volatile-publisher-transient-local-subscription", entity("MP", 1, chatter, level=qos(durability=VOLATILE)), entity("MS", 2, chatter, level=qos(durability=TRANSIENT_LOCAL)))
     both("transient-local-publisher-volatile-subscription", entity("MP", 1, chatter, level=qos(durability=TRANSIENT_LOCAL)), entity("MS", 2, chatter, level=qos(durability=VOLATILE)))
@@ -348,31 +358,28 @@ def transcript_controls() -> int:
     return refused
 
 
-def reference_controls() -> int:
-    """The reference reads the two upstream functions, so a wrong reading of either must change what it prints."""
-    refused = 0
-    good = good_lines()
-    for rule in WRONG_RULES:
-        _need(lines_for(rule) != good, f"control: the rule `{rule.name}` builds the same transcript as the upstream rule")
-        refused += 1
+def reference_checks() -> None:
+    """Self-checks of the reference. They refuse no record, so they are not counted as controls."""
     for label, first, second, expected in (
         ("transient local then volatile", qos(durability=TRANSIENT_LOCAL), qos(durability=VOLATILE), "warning"),
         ("volatile then transient local", qos(durability=VOLATILE), qos(durability=TRANSIENT_LOCAL), "ok"),
         ("best effort then reliable", qos(reliability=BEST_EFFORT), qos(reliability=RELIABLE), "ok"),
     ):
-        _need(upstream_compatibility(first, second) == expected, f"control: the reference reports {label} as not {expected}")
-        refused += 1
-    return refused
+        _need(upstream_compatibility(first, second) == expected, f"check: the reference reports {label} as not {expected}")
 
 
 def all_controls() -> int:
-    return transcript_controls() + reference_controls()
+    """The count of refused corrupted transcripts. Each is a distinct record, and each wrong rule is one of them."""
+    reference_checks()
+    distinct = {tuple(lines) for _, lines in transcript_mutations()}
+    _need(len(distinct) == len(transcript_mutations()), "control: two controls are the same transcript")
+    return transcript_controls()
 
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to
 # .tasks/terminal. While the item is open its stored predicates are compared with these. Both are exact.
-PINNED_CASES = 97
-PINNED_CONTROLS = 218
+PINNED_CASES = 107
+PINNED_CONTROLS = 230
 
 
 def item_pins() -> tuple[int, int]:
