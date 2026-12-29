@@ -610,6 +610,14 @@
     };
     {
       baseline = "";
+      composition = "sel4-usb-hub";
+      deferralReason = "";
+      owningGate = "usb_hub_enumeration_check";
+      state = "specNative";
+      systemSpec = "contracts/system-spec/v1/systems/sel4-usb-hub.zti";
+    };
+    {
+      baseline = "";
       composition = "sel4-usb-storage";
       deferralReason = "";
       owningGate = "usb_storage_block_check";

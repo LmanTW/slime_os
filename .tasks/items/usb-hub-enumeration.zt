@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a28347-959e-710f-8e25-e66b1f6fee9d" "usb-hub-enumera
   "The xHCI driver addresses 58 USB devices behind full-speed hubs on qemu-arm-virt"
   "The xHCI driver addresses the device on one root port and fails when a second root port reports a device. It sends no hub request, so no device behind a hub is reachable. H3 of the Framework plan needs root-hub and bounded hub enumeration.")
   with {
-    intent = #planned;
+    intent = #active;
     depends = { "01a258b1-8303-7f74-a517-573282848e42"; };
     owns = {
       "components/services/xhci-driver/**";

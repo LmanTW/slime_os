@@ -1,11 +1,12 @@
 #![no_std]
 #![no_main]
 
-//! A userspace xHCI driver that addresses the one device attached to a root
-//! port, reads its device descriptor and its configuration, and, for a boot
-//! keyboard, reads one key's press and release. For a bulk-only mass storage
-//! device it reads the device's identity, its capacity, and its first and
-//! last blocks.
+//! A userspace xHCI driver that addresses every attached device and reads its
+//! device descriptor and its configuration. For a device alone on the bus, it
+//! also reads one key's press and release from a boot keyboard, or the
+//! identity, the capacity, and the first and last blocks of a bulk-only mass
+//! storage device. Behind hubs, or beside another device, it configures the
+//! hubs alone, as `hub` states.
 //!
 //! The driver holds one PCI function's BAR 0, its interrupt source and one DMA
 //! account, all granted by its generation. It never learns the function's bus
@@ -45,6 +46,7 @@ use slime_rt::wait_set::Kind;
 use slime_rt::{WaitSet, exit, io_device_bind, io_irq_ack, io_mmio_map, io_queue_map, yield_now};
 
 mod block;
+mod hub;
 
 slime_rt::entry!(main);
 
@@ -100,6 +102,12 @@ const BLOCK: usize = 3 * PAGE + 0xC00;
 const BLOCK_MAX: usize = PAGE - 0xC00;
 const RING_TRBS: usize = 16;
 const TRB_BYTES: usize = 16;
+/// Behind the fixed pages in this task: the slot region, which holds an output
+/// device context and an endpoint 0 transfer ring for each slot. The driver
+/// maps it when it addresses a second device.
+const SLOT_REGION: usize = DMA_PAGES as usize * PAGE;
+/// The contexts of one output device context: the slot's and 31 endpoints'.
+const DEVICE_CONTEXTS: usize = 32;
 
 // Capability registers.
 const CAPLENGTH: usize = 0x00;
@@ -176,6 +184,7 @@ const EP_BULK_IN: u32 = 6;
 const EP_INTERRUPT_IN: u32 = 7;
 
 const SPEED_FULL: u32 = 1;
+const SPEED_LOW: u32 = 2;
 const SPEED_HIGH: u32 = 3;
 const SPEED_SUPER: u32 = 4;
 /// USB 2.0 GET_DESCRIPTOR(DEVICE) for 18 bytes, device-to-host.
@@ -189,6 +198,7 @@ const CONFIGURATION_MAX: usize = 64;
 const DESCRIPTOR_INTERFACE: u8 = 4;
 const DESCRIPTOR_ENDPOINT: u8 = 5;
 const DESCRIPTOR_SUPERSPEED_COMPANION: u8 = 0x30;
+const CLASS_HUB: u8 = 9;
 const CLASS_HID: u8 = 3;
 const SUBCLASS_BOOT: u8 = 1;
 const PROTOCOL_KEYBOARD: u8 = 1;
@@ -244,62 +254,25 @@ fn main(_startup_arg: u32) {
         .bytes(b"\n")
         .emit();
 
-    let port = xhci.connected_port(ports);
-    let speed = xhci.reset_port(port);
-    Line::<96>::new()
-        .bytes(b"[xhci-driver] port=")
-        .decimal(u64::from(port))
-        .bytes(b" connected speed=")
-        .decimal(u64::from(speed))
-        .bytes(b"\n")
-        .emit();
-
-    let slot = xhci.enable_slot();
-    let address = xhci.address_device(slot, port, speed);
-    Line::<96>::new()
-        .bytes(b"[xhci-driver] slot=")
-        .decimal(u64::from(slot))
-        .bytes(b" port=")
-        .decimal(u64::from(port))
-        .bytes(b" address=")
-        .decimal(u64::from(address))
-        .bytes(b"\n")
-        .emit();
-
-    let descriptor = xhci.read_device_descriptor(slot);
-    Line::<128>::new()
-        .bytes(b"[xhci-driver] device descriptor port=")
-        .decimal(u64::from(port))
-        .bytes(b" address=")
-        .decimal(u64::from(address))
-        .bytes(b" bytes=")
-        .hex_bytes(&descriptor)
-        .bytes(b"\n")
-        .emit();
-
-    let (configuration, length) = xhci.read_configuration(slot);
-    let configuration = &configuration[..length];
-    Line::<192>::new()
-        .bytes(b"[xhci-driver] configuration port=")
-        .decimal(u64::from(port))
-        .bytes(b" address=")
-        .decimal(u64::from(address))
-        .bytes(b" bytes=")
-        .hex_bytes(configuration)
-        .bytes(b"\n")
-        .emit();
-
-    if let Some(keyboard) = boot_keyboard(configuration) {
-        read_key(&mut xhci, slot, port, speed, &keyboard);
-    } else if let Some(storage) = mass_storage(configuration) {
-        read_storage(&mut xhci, slot, port, speed, &storage, service.take());
-    } else {
-        Line::<96>::new()
-            .bytes(b"[xhci-driver] no boot keyboard port=")
-            .decimal(u64::from(port))
-            .bytes(b"\n")
-            .emit();
+    let connected = (1..=ports).filter(|port| xhci.connected(*port)).count();
+    if connected == 0 {
+        fail(b"no connected port");
     }
+    let mut tree = hub::Tree::default();
+    for port in 1..=ports {
+        if !xhci.connected(port) {
+            continue;
+        }
+        let speed = xhci.reset_port(port);
+        let mut device = xhci.address_device(Place::root(port, speed));
+        let description = xhci.describe(&mut device);
+        if connected == 1 && !description.is_hub() {
+            run_alone(&mut xhci, &mut device, &description, &mut service);
+        } else {
+            tree.visit(&mut xhci, device, &description);
+        }
+    }
+    tree.report();
 
     if service.is_some() {
         fail(b"block client without a mass storage device");
@@ -317,20 +290,76 @@ fn main(_startup_arg: u32) {
     exit(0);
 }
 
+/// Report the one device on the bus, then read its key or its storage.
+fn run_alone(
+    xhci: &mut Controller,
+    device: &mut Device,
+    description: &Description,
+    service: &mut Option<block::Service>,
+) {
+    let port = device.place.root;
+    Line::<96>::new()
+        .bytes(b"[xhci-driver] port=")
+        .decimal(u64::from(port))
+        .bytes(b" connected speed=")
+        .decimal(u64::from(device.place.speed))
+        .bytes(b"\n")
+        .emit();
+    Line::<96>::new()
+        .bytes(b"[xhci-driver] slot=")
+        .decimal(u64::from(device.slot))
+        .bytes(b" port=")
+        .decimal(u64::from(port))
+        .bytes(b" address=")
+        .decimal(u64::from(device.address))
+        .bytes(b"\n")
+        .emit();
+    Line::<128>::new()
+        .bytes(b"[xhci-driver] device descriptor port=")
+        .decimal(u64::from(port))
+        .bytes(b" address=")
+        .decimal(u64::from(device.address))
+        .bytes(b" bytes=")
+        .hex_bytes(&description.device)
+        .bytes(b"\n")
+        .emit();
+    let configuration = description.configuration();
+    Line::<192>::new()
+        .bytes(b"[xhci-driver] configuration port=")
+        .decimal(u64::from(port))
+        .bytes(b" address=")
+        .decimal(u64::from(device.address))
+        .bytes(b" bytes=")
+        .hex_bytes(configuration)
+        .bytes(b"\n")
+        .emit();
+
+    if let Some(keyboard) = boot_keyboard(configuration) {
+        read_key(xhci, device, &keyboard);
+    } else if let Some(storage) = mass_storage(configuration) {
+        read_storage(xhci, device, &storage, service.take());
+    } else {
+        Line::<96>::new()
+            .bytes(b"[xhci-driver] no boot keyboard port=")
+            .decimal(u64::from(port))
+            .bytes(b"\n")
+            .emit();
+    }
+}
+
 /// Configure the boot keyboard, then report one key's press and release.
-fn read_key(xhci: &mut Controller, slot: u8, port: u32, speed: u32, keyboard: &Keyboard) {
+fn read_key(xhci: &mut Controller, device: &mut Device, keyboard: &Keyboard) {
+    let slot = device.slot;
     // xHCI's interval is 2^n microframes: a full-speed bInterval counts
     // frames, a high-speed one is already the exponent plus one.
-    let interval = match speed {
+    let interval = match device.place.speed {
         SPEED_FULL => (u32::from(keyboard.interval).max(1) * 8)
             .ilog2()
             .clamp(3, 10),
         _ => u32::from(keyboard.interval).clamp(1, 16) - 1,
     };
     xhci.configure_endpoints(
-        slot,
-        port,
-        speed,
+        device,
         &[EndpointSetup {
             dci: keyboard.dci(),
             kind: EP_INTERRUPT_IN,
@@ -342,22 +371,9 @@ fn read_key(xhci: &mut Controller, slot: u8, port: u32, speed: u32, keyboard: &K
             payload: u32::from(keyboard.max_packet),
         }],
     );
+    xhci.control(device, set_configuration(keyboard.configuration), 0);
     xhci.control(
-        slot,
-        [
-            0x00,
-            0x09,
-            keyboard.configuration,
-            0x00,
-            0x00,
-            0x00,
-            0x00,
-            0x00,
-        ],
-        0,
-    );
-    xhci.control(
-        slot,
+        device,
         [0x21, 0x0B, 0x00, 0x00, keyboard.interface, 0x00, 0x00, 0x00],
         0,
     );
@@ -368,7 +384,7 @@ fn read_key(xhci: &mut Controller, slot: u8, port: u32, speed: u32, keyboard: &K
         .bytes(b"[xhci-driver] boot keyboard slot=")
         .decimal(u64::from(slot))
         .bytes(b" port=")
-        .decimal(u64::from(port))
+        .decimal(u64::from(device.place.root))
         .bytes(b" configuration=")
         .decimal(u64::from(keyboard.configuration))
         .bytes(b" endpoint=0x")
@@ -567,12 +583,11 @@ fn mass_storage(configuration: &[u8]) -> Option<Storage> {
 /// stops; without one, read the first and last blocks.
 fn read_storage(
     xhci: &mut Controller,
-    slot: u8,
-    port: u32,
-    speed: u32,
+    device: &mut Device,
     storage: &Storage,
     service: Option<block::Service>,
 ) {
+    let slot = device.slot;
     let setup = |endpoint: &BulkEndpoint, kind: u32, ring: usize| EndpointSetup {
         dci: endpoint.dci(),
         kind,
@@ -584,33 +599,18 @@ fn read_storage(
         payload: 0,
     };
     xhci.configure_endpoints(
-        slot,
-        port,
-        speed,
+        device,
         &[
             setup(&storage.bulk_out, EP_BULK_OUT, BULK_OUT_RING),
             setup(&storage.bulk_in, EP_BULK_IN, BULK_IN_RING),
         ],
     );
-    xhci.control(
-        slot,
-        [
-            0x00,
-            0x09,
-            storage.configuration,
-            0x00,
-            0x00,
-            0x00,
-            0x00,
-            0x00,
-        ],
-        0,
-    );
+    xhci.control(device, set_configuration(storage.configuration), 0);
     Line::<160>::new()
         .bytes(b"[xhci-driver] mass storage slot=")
         .decimal(u64::from(slot))
         .bytes(b" port=")
-        .decimal(u64::from(port))
+        .decimal(u64::from(device.place.root))
         .bytes(b" configuration=")
         .decimal(u64::from(storage.configuration))
         .bytes(b" interface=")
@@ -800,6 +800,91 @@ impl Bot<'_> {
     }
 }
 
+/// Where a device sits on the bus.
+#[derive(Clone, Copy)]
+struct Place {
+    /// The root port the device is attached to, itself or through hubs.
+    root: u32,
+    /// The hub port numbers from the root port down, four bits each, the
+    /// first in the lowest bits. Zero for a device on a root port.
+    route: u32,
+    /// The hubs between the root port and the device.
+    tier: u32,
+    speed: u32,
+    /// The slot of the device's hub and the port on it, or zero and zero.
+    hub: u8,
+    port: u32,
+    /// The slot and port of the high-speed hub whose transaction translator
+    /// carries a full-speed device's transfers, or zero and zero.
+    translator: (u8, u32),
+}
+
+impl Place {
+    const fn root(root: u32, speed: u32) -> Self {
+        Self {
+            root,
+            route: 0,
+            tier: 0,
+            speed,
+            hub: 0,
+            port: 0,
+            translator: (0, 0),
+        }
+    }
+}
+
+/// What a hub's slot context states of the hub.
+#[derive(Clone, Copy)]
+struct HubShape {
+    ports: u32,
+    /// The transaction translator's think time, zero below high speed.
+    think_time: u32,
+}
+
+/// One addressed device and the ring of its endpoint 0.
+struct Device {
+    slot: u8,
+    address: u8,
+    place: Place,
+    shape: Option<HubShape>,
+    ep0: Ring,
+}
+
+impl Device {
+    /// Write this device's slot context, whose last valid context is `last`,
+    /// at DMA offset `at`.
+    fn write_slot_context(&self, at: usize, last: u32) {
+        let (ports, think_time) = self
+            .shape
+            .map_or((0, 0), |shape| (shape.ports, shape.think_time));
+        let hub = u32::from(self.shape.is_some());
+        let (slot, port) = self.place.translator;
+        dma_write32(
+            at,
+            (last << 27) | (hub << 26) | (self.place.speed << 20) | self.place.route,
+        );
+        dma_write32(at + 4, (ports << 24) | (self.place.root << 16));
+        dma_write32(at + 8, (think_time << 16) | (port << 8) | u32::from(slot));
+    }
+}
+
+/// The two descriptors the driver reads from every device.
+struct Description {
+    device: [u8; DESCRIPTOR_BYTES],
+    configuration: [u8; CONFIGURATION_MAX],
+    length: usize,
+}
+
+impl Description {
+    fn configuration(&self) -> &[u8] {
+        &self.configuration[..self.length]
+    }
+
+    fn is_hub(&self) -> bool {
+        self.device[4] == CLASS_HUB
+    }
+}
+
 /// One endpoint that Configure Endpoint adds.
 struct EndpointSetup {
     dci: u32,
@@ -840,50 +925,45 @@ impl Event {
     }
 }
 
-/// A producer ring of TRBs in the DMA pages. When a transfer descriptor does
-/// not fit before the ring's end, a link TRB at the next free position returns
-/// the controller to the ring's start and toggles the producer cycle. Every
-/// queued transfer is waited for before the next is queued, so the controller
-/// has consumed each TRB the wrap reuses.
+/// A producer ring of TRBs in the DMA pages. The last position always holds the
+/// link TRB, which returns the controller to the ring's start and toggles the
+/// producer cycle. Were it to move between passes, a TRB behind it would keep
+/// the cycle bit of two passes ago, and the controller would take it as new.
+/// Every queued transfer is waited for before the next is queued, so the
+/// controller has consumed each TRB the wrap reuses.
 struct Ring {
     offset: usize,
+    /// The device address of the ring's first TRB.
+    start: u64,
     next: usize,
     cycle: u32,
 }
 
 impl Ring {
-    const fn new(offset: usize) -> Self {
+    const fn new(offset: usize, start: u64) -> Self {
         Self {
             offset,
+            start,
             next: 0,
             cycle: TRB_NORMAL_CYCLE,
         }
     }
 
-    /// Wrap to the ring's start unless `count` TRBs and a link TRB still fit.
-    /// `push` never fills the last position, so the link TRB always has one.
-    fn reserve(&mut self, iova: u64, count: usize) {
-        if count + 1 > RING_TRBS {
-            fail(b"transfer longer than a ring");
+    /// Queue one TRB with the producer cycle bit, and return its offset. One
+    /// transfer descriptor holds fewer TRBs than the ring has positions.
+    fn push(&mut self, parameter: u64, status: u32, control: u32) -> usize {
+        let at = self.write(parameter, status, control);
+        if self.next == RING_TRBS - 1 {
+            // A link TRB inside a chained transfer carries the chain on.
+            let chain = control & TRB_CHAIN;
+            self.write(self.start, 0, (TRB_LINK << 10) | TRB_TOGGLE_CYCLE | chain);
+            self.next = 0;
+            self.cycle ^= TRB_NORMAL_CYCLE;
         }
-        if self.next + count < RING_TRBS {
-            return;
-        }
-        let at = self.offset + self.next * TRB_BYTES;
-        dma_write64(at, iova + self.offset as u64);
-        dma_write32(at + 8, 0);
-        fence(Ordering::Release);
-        dma_write32(at + 12, (TRB_LINK << 10) | TRB_TOGGLE_CYCLE | self.cycle);
-        self.next = 0;
-        self.cycle ^= TRB_NORMAL_CYCLE;
+        at
     }
 
-    /// Queue one TRB with the producer cycle bit, and return its offset. The
-    /// last position of a ring is kept for a link TRB.
-    fn push(&mut self, parameter: u64, status: u32, control: u32) -> usize {
-        if self.next + 1 >= RING_TRBS {
-            fail(b"ring full");
-        }
+    fn write(&mut self, parameter: u64, status: u32, control: u32) -> usize {
         let at = self.offset + self.next * TRB_BYTES;
         self.next += 1;
         dma_write64(at, parameter);
@@ -904,8 +984,13 @@ struct Controller {
     runtime: usize,
     doorbells: usize,
     context_bytes: usize,
+    /// The slots the driver enabled.
+    slots: usize,
+    /// Whether an addressed device holds `OUTPUT_CONTEXT` and `EP0_RING`.
+    fixed_taken: bool,
+    /// The slot region's device address, once it is mapped.
+    region: Option<u64>,
     commands: Ring,
-    ep0: Ring,
     reports: Ring,
     bulk_out: Ring,
     bulk_in: Ring,
@@ -920,10 +1005,7 @@ impl Controller {
         let runtime = (mmio_read(RTSOFF) & !0x1F) as usize;
         let doorbells = (mmio_read(DBOFF) & !0x3) as usize;
         let parameters = mmio_read(HCCPARAMS1);
-        if parameters & 0x1 == 0 && iova + u64::from(DMA_PAGES) * PAGE as u64 > u64::from(u32::MAX)
-        {
-            fail(b"controller cannot reach the dma pages");
-        }
+        require_reach(parameters, iova, DMA_PAGES as usize);
         let context_bytes = if parameters & (1 << 2) != 0 { 64 } else { 32 };
         Self {
             iova,
@@ -934,11 +1016,13 @@ impl Controller {
             runtime,
             doorbells,
             context_bytes,
-            commands: Ring::new(COMMAND_RING),
-            ep0: Ring::new(EP0_RING),
-            reports: Ring::new(INTERRUPT_RING),
-            bulk_out: Ring::new(BULK_OUT_RING),
-            bulk_in: Ring::new(BULK_IN_RING),
+            slots: 0,
+            fixed_taken: false,
+            region: None,
+            commands: Ring::new(COMMAND_RING, iova + COMMAND_RING as u64),
+            reports: Ring::new(INTERRUPT_RING, iova + INTERRUPT_RING as u64),
+            bulk_out: Ring::new(BULK_OUT_RING, iova + BULK_OUT_RING as u64),
+            bulk_in: Ring::new(BULK_IN_RING, iova + BULK_IN_RING as u64),
             event_index: 0,
             event_cycle: 1,
             interrupts: 0,
@@ -984,6 +1068,7 @@ impl Controller {
         if max_slots == 0 || max_slots as usize * 8 >= ERST {
             fail(b"slot count");
         }
+        self.slots = max_slots as usize;
         self.op_write(CONFIG, max_slots);
         self.op_write64(DCBAAP, self.iova + DCBAA as u64);
         self.op_write64(CRCR, (self.iova + COMMAND_RING as u64) | CRCR_CYCLE);
@@ -1006,18 +1091,8 @@ impl Controller {
         (max_slots, ports)
     }
 
-    /// The one port that reports a connected device.
-    fn connected_port(&self, ports: u32) -> u32 {
-        let mut connected = None;
-        for port in 1..=ports {
-            if self.op_read(self.portsc(port)) & PORTSC_CONNECTED != 0 {
-                if connected.is_some() {
-                    fail(b"more than one connected port");
-                }
-                connected = Some(port);
-            }
-        }
-        connected.unwrap_or_else(|| fail(b"no connected port"))
+    fn connected(&self, port: u32) -> bool {
+        self.op_read(self.portsc(port)) & PORTSC_CONNECTED != 0
     }
 
     /// Reset `port` alone, wait for its status change, and return its speed.
@@ -1049,44 +1124,102 @@ impl Controller {
         slot
     }
 
-    /// Address `slot` on `port`, and return the USB address the controller
-    /// assigned, read from the output slot context.
-    fn address_device(&mut self, slot: u8, port: u32, speed: u32) -> u8 {
-        let packet: u32 = match speed {
+    /// The device address of DMA offset `at`, in the fixed pages or in the slot
+    /// region.
+    fn device_address(&self, at: usize) -> u64 {
+        match self.region {
+            Some(region) if at >= SLOT_REGION => region + (at - SLOT_REGION) as u64,
+            _ => self.iova + at as u64,
+        }
+    }
+
+    /// The DMA offsets of `slot`'s output device context and endpoint 0 ring.
+    /// The first device addressed takes the fixed ones, so a device alone on
+    /// the bus needs no slot region. Every other slot has its own in the
+    /// region. Contexts and rings have power-of-two sizes and fill whole
+    /// pages, so none crosses a page boundary.
+    fn slot_memory(&mut self, slot: u8) -> (usize, usize) {
+        if !self.fixed_taken {
+            self.fixed_taken = true;
+            return (OUTPUT_CONTEXT, EP0_RING);
+        }
+        let index = usize::from(slot) - 1;
+        if index >= self.slots {
+            fail(b"slot past the enabled slots");
+        }
+        let context = DEVICE_CONTEXTS * self.context_bytes;
+        let ring = RING_TRBS * TRB_BYTES;
+        let rings = SLOT_REGION + self.slots.div_ceil(PAGE / context) * PAGE;
+        if self.region.is_none() {
+            let end = rings + self.slots.div_ceil(PAGE / ring) * PAGE;
+            let pages = (end - SLOT_REGION) / PAGE;
+            let base = DMA_BASE + SLOT_REGION as u64;
+            let mapping = io_queue_map(DMA_SLOT, self.epoch, base, pages as u32)
+                .unwrap_or_else(|_| fail(b"slot region map"));
+            require_reach(mmio_read(HCCPARAMS1), mapping.iova, pages);
+            for at in (SLOT_REGION..end).step_by(8) {
+                dma_write64(at, 0);
+            }
+            self.region = Some(mapping.iova);
+        }
+        (SLOT_REGION + index * context, rings + index * ring)
+    }
+
+    /// Enable a slot and address the device at `place` in it. The USB address
+    /// is the one the controller assigned, read from the output slot context.
+    fn address_device(&mut self, place: Place) -> Device {
+        let packet: u32 = match place.speed {
             SPEED_FULL => 8,
             SPEED_HIGH => 64,
             SPEED_SUPER => 512,
             _ => fail(b"unsupported port speed"),
         };
-        dma_write64(
-            DCBAA + 8 * usize::from(slot),
-            self.iova + OUTPUT_CONTEXT as u64,
-        );
+        let slot = self.enable_slot();
+        let (output, ring) = self.slot_memory(slot);
+        let mut device = Device {
+            slot,
+            address: 0,
+            place,
+            shape: None,
+            ep0: Ring::new(ring, self.device_address(ring)),
+        };
+        dma_write64(DCBAA + 8 * usize::from(slot), self.device_address(output));
         let size = self.context_bytes;
+        dma_bytes()[INPUT_CONTEXT..INPUT_CONTEXT + 3 * size].fill(0);
         // Input control context: add the slot context (A0) and endpoint 0 (A1).
         dma_write32(INPUT_CONTEXT + 4, 0x3);
-        let slot_context = INPUT_CONTEXT + size;
-        dma_write32(slot_context, (1 << 27) | (speed << 20));
-        dma_write32(slot_context + 4, port << 16);
+        device.write_slot_context(INPUT_CONTEXT + size, CONTROL_DCI);
         let ep0 = INPUT_CONTEXT + 2 * size;
         // Error count 3, control endpoint, the speed's maximum packet size.
         dma_write32(ep0 + 4, (3 << 1) | (4 << 3) | (packet << 16));
-        dma_write64(ep0 + 8, (self.iova + EP0_RING as u64) | 1);
+        dma_write64(ep0 + 8, self.device_address(ring) | 1);
         dma_write32(ep0 + 16, 8);
         self.command(
             self.iova + INPUT_CONTEXT as u64,
             (u32::from(slot) << 24) | (TRB_ADDRESS_DEVICE << 10),
         );
-        let state = dma_read32(OUTPUT_CONTEXT + 12);
+        let state = dma_read32(output + 12);
         if state >> 27 != 2 {
             fail(b"slot not addressed");
         }
-        (state & 0xFF) as u8
+        device.address = (state & 0xFF) as u8;
+        device
+    }
+
+    /// Read the device descriptor, then the configuration.
+    fn describe(&mut self, device: &mut Device) -> Description {
+        let descriptor = self.read_device_descriptor(device);
+        let (configuration, length) = self.read_configuration(device);
+        Description {
+            device: descriptor,
+            configuration,
+            length,
+        }
     }
 
     /// GET_DESCRIPTOR for the 18-byte device descriptor.
-    fn read_device_descriptor(&mut self, slot: u8) -> [u8; DESCRIPTOR_BYTES] {
-        self.control(slot, GET_DEVICE_DESCRIPTOR, DESCRIPTOR_BYTES);
+    fn read_device_descriptor(&mut self, device: &mut Device) -> [u8; DESCRIPTOR_BYTES] {
+        self.control(device, GET_DEVICE_DESCRIPTOR, DESCRIPTOR_BYTES);
         let mut descriptor = [0u8; DESCRIPTOR_BYTES];
         descriptor.copy_from_slice(&dma_bytes()[BUFFER..BUFFER + DESCRIPTOR_BYTES]);
         descriptor
@@ -1094,9 +1227,9 @@ impl Controller {
 
     /// GET_DESCRIPTOR for the configuration's 9-byte header, then for the
     /// wTotalLength it states. Returns the configuration and its length.
-    fn read_configuration(&mut self, slot: u8) -> ([u8; CONFIGURATION_MAX], usize) {
+    fn read_configuration(&mut self, device: &mut Device) -> ([u8; CONFIGURATION_MAX], usize) {
         self.control(
-            slot,
+            device,
             get_configuration(CONFIGURATION_HEADER),
             CONFIGURATION_HEADER,
         );
@@ -1105,53 +1238,51 @@ impl Controller {
         if header[1] != 2 || !(CONFIGURATION_HEADER..=CONFIGURATION_MAX).contains(&total) {
             fail(b"configuration length");
         }
-        self.control(slot, get_configuration(total), total);
+        self.control(device, get_configuration(total), total);
         let mut configuration = [0u8; CONFIGURATION_MAX];
         configuration[..total].copy_from_slice(&dma_bytes()[BUFFER..BUFFER + total]);
         (configuration, total)
     }
 
     /// One control transfer on endpoint 0, with an interrupt on the status
-    /// stage alone. A nonzero `length` reads that many bytes into `BUFFER`.
-    fn control(&mut self, slot: u8, setup: [u8; 8], length: usize) {
+    /// stage alone. A nonzero `length` reads that many bytes into `BUFFER`,
+    /// which holds zeros past the bytes a short data stage carried.
+    fn control(&mut self, device: &mut Device, setup: [u8; 8], length: usize) {
         let setup = u64::from_le_bytes(setup);
         let status = if length == 0 {
-            self.ep0
+            device
+                .ep0
                 .push(setup, 8, TRANSFER_NONE | (TRB_SETUP << 10) | TRB_IDT);
-            self.ep0
+            device
+                .ep0
                 .push(0, 0, DIRECTION_IN | (TRB_STATUS << 10) | TRB_IOC)
         } else {
-            self.ep0
+            dma_bytes()[BUFFER..BUFFER + length].fill(0);
+            device
+                .ep0
                 .push(setup, 8, TRANSFER_IN | (TRB_SETUP << 10) | TRB_IDT);
-            self.ep0.push(
+            device.ep0.push(
                 self.iova + BUFFER as u64,
                 length as u32,
                 DIRECTION_IN | (TRB_DATA << 10),
             );
-            self.ep0.push(0, 0, (TRB_STATUS << 10) | TRB_IOC)
+            device.ep0.push(0, 0, (TRB_STATUS << 10) | TRB_IOC)
         };
-        self.transfer(slot, CONTROL_DCI, status);
+        self.transfer(device.slot, CONTROL_DCI, status);
         fence(Ordering::Acquire);
     }
 
-    /// Configure Endpoint for `endpoints` alone, each on its own ring.
-    fn configure_endpoints(
-        &mut self,
-        slot: u8,
-        port: u32,
-        speed: u32,
-        endpoints: &[EndpointSetup],
-    ) {
+    /// Configure Endpoint for the device's slot context and `endpoints` alone,
+    /// each on its own ring.
+    fn configure_endpoints(&mut self, device: &Device, endpoints: &[EndpointSetup]) {
         let size = self.context_bytes;
-        let last = endpoints.iter().map(|e| e.dci).max().unwrap_or(1);
+        let last = endpoints.iter().map(|e| e.dci).max().unwrap_or(CONTROL_DCI);
         dma_bytes()[INPUT_CONTEXT..INPUT_CONTEXT + (2 + last as usize) * size].fill(0);
         // Input control context: no drop, add the slot context (A0) and each
         // endpoint. Endpoint 0 (A1) must stay clear.
         let added = endpoints.iter().fold(1, |added, e| added | (1 << e.dci));
         dma_write32(INPUT_CONTEXT + 4, added);
-        let slot_context = INPUT_CONTEXT + size;
-        dma_write32(slot_context, (last << 27) | (speed << 20));
-        dma_write32(slot_context + 4, port << 16);
+        device.write_slot_context(INPUT_CONTEXT + size, last);
         for setup in endpoints {
             let endpoint = INPUT_CONTEXT + (1 + setup.dci as usize) * size;
             dma_write32(endpoint, setup.interval << 16);
@@ -1164,7 +1295,7 @@ impl Controller {
         }
         self.command(
             self.iova + INPUT_CONTEXT as u64,
-            (u32::from(slot) << 24) | (TRB_CONFIGURE_ENDPOINT << 10),
+            (u32::from(device.slot) << 24) | (TRB_CONFIGURE_ENDPOINT << 10),
         );
     }
 
@@ -1202,13 +1333,14 @@ impl Controller {
         } else {
             ((end - 1) / SEGMENT - buffer / SEGMENT + 1) as usize
         };
-        let iova = self.iova;
+        if count >= RING_TRBS {
+            fail(b"transfer longer than a ring");
+        }
         let ring = if dci & 1 == 1 {
             &mut self.bulk_in
         } else {
             &mut self.bulk_out
         };
-        ring.reserve(iova, count);
         let mut start = buffer;
         let mut trb = 0;
         for index in 0..count {
@@ -1280,7 +1412,7 @@ impl Controller {
 
     /// Wait for the successful transfer event of the TRB at `at`.
     fn transfer_event(&mut self, slot: u8, dci: u32, at: usize) -> Event {
-        let trb = self.iova + at as u64;
+        let trb = self.device_address(at);
         let event = self.wait_event(|event| {
             event.kind() == TRB_TRANSFER_EVENT
                 && event.slot() == slot
@@ -1402,6 +1534,19 @@ fn get_configuration(length: usize) -> [u8; 8] {
     [0x80, 0x06, 0x00, 0x02, 0x00, 0x00, low, high]
 }
 
+/// USB 2.0 SET_CONFIGURATION for configuration `value`.
+fn set_configuration(value: u8) -> [u8; 8] {
+    [0x00, 0x09, value, 0x00, 0x00, 0x00, 0x00, 0x00]
+}
+
+/// Refuse `pages` DMA pages at `iova` that a controller with the HCCPARAMS1
+/// value `parameters` cannot address: without AC64 it drives 32 bits.
+fn require_reach(parameters: u32, iova: u64, pages: usize) {
+    if parameters & 0x1 == 0 && iova + (pages * PAGE) as u64 > u64::from(u32::MAX) {
+        fail(b"controller cannot reach the dma pages");
+    }
+}
+
 fn mmio_read(offset: usize) -> u32 {
     // SAFETY: the root mapped the whole 16 KiB BAR 0 at `BAR_BASE` for this
     // task, and every offset this driver reads is a 4-byte aligned register
@@ -1421,8 +1566,9 @@ fn dma_bytes() -> &'static mut [u8] {
 }
 
 fn dma_read32(offset: usize) -> u32 {
-    // SAFETY: `offset` is 4-byte aligned and inside the DMA pages, which the
-    // controller also writes, so the read is volatile.
+    // SAFETY: `offset` is 4-byte aligned and inside the fixed DMA pages or the
+    // slot region, which `slot_memory` maps before it returns an offset in it.
+    // The controller also writes both, so the read is volatile.
     unsafe { ((DMA_BASE as usize + offset) as *const u32).read_volatile() }
 }
 
