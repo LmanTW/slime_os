@@ -33,9 +33,13 @@ ITEM = ROOT / ".tasks" / "items" / "zenoh-link-heap-exams.zt"
 # label, holders, ring slots, payload bytes, rows. The built size is the component's, 4 holders and 6 rows, the size the
 # composition `sel4-zenoh-service-four` runs. The stated size is the four
 # components of the `sel4-robot-runtime` composition, with the 64-byte bound of its `TelemetrySample`.
+# The built size takes its payload from `PAYLOAD` in `main.rs`: 12 bytes, or 8176 once the service is built for the largest sample
+# a holder moves. The stated size is fixed.
+BUILT_PAYLOADS = (12, 8176)
+STATED = ("stated", 4, 4, 64, 6)
 CONFIGS = (
     ("built", 4, 4, 12, 6),
-    ("stated", 4, 4, 64, 6),
+    STATED,
 )
 PARTS = ("slot", "row", "holder", "fixed")
 FRAMES = ("core", "link", "over", "server", "locals")
@@ -117,6 +121,14 @@ def frame_arrays(text: str | None = None) -> tuple[str, ...]:
     return tuple(array for array in FRAME_ARRAYS if array != ARENA_ARRAY)
 
 
+def configs(text: str | None = None) -> tuple[tuple[str, int, int, int, int], ...]:
+    """The two sizes the exam measures. The built size has the payload `main.rs` declares, when it is one of the two the exam
+    knows. Any other value is refused by `built_binding`, so it is read here as the first."""
+    found = re.search(r"^(?:pub )?const PAYLOAD: usize = (\d+);$", _read(MAIN, text), re.M)
+    payload = int(found.group(1)) if found and int(found.group(1)) in BUILT_PAYLOADS else BUILT_PAYLOADS[0]
+    return (("built", 4, 4, payload, 6), STATED)
+
+
 def link_alias(text: str | None = None) -> str:
     """The `Link` alias the component holds: the fixed one unless `main.rs` holds only the heap one."""
     body = _read(MAIN, text)
@@ -145,7 +157,7 @@ def built_binding(text: str | None = None) -> None:
     the component that the restatement does not follow is refused.
     """
     body = _read(MAIN, text)
-    _, holders, slots, payload, rows = CONFIGS[0]
+    _, holders, slots, payload, rows = configs(body)[0]
     for name, value in (("HOLDERS", holders), ("ROWS", rows), ("SLOTS", slots), ("PAYLOAD", payload), ("PAGE_ROWS", 6)):
         found = re.search(rf"^(?:pub )?const {name}: usize = (\d+);$", body, re.M)
         _need(found is not None, f"the component does not declare {name} as `const {name}: usize = <n>;`")
@@ -275,7 +287,7 @@ def good_lines(main: str | None = None) -> list[str]:
         "stack profile debug",
         f"stack calibration {CALIBRATION_BYTES} 8200",
     ]
-    for label, holders, slots, payload, rows in CONFIGS:
+    for label, holders, slots, payload, rows in configs(main):
         value = HONEST[label]
         out.append(f"stack config {label} {holders} {slots} {payload} {rows}")
         out.append(link_line(label, payload, main))
@@ -291,7 +303,7 @@ def _shapes(main: str | None = None) -> list[re.Pattern[str]]:
         re.compile("stack profile debug"),
         re.compile(rf"stack calibration {CALIBRATION_BYTES} {NUMBER}"),
     ]
-    for label, holders, slots, payload, rows in CONFIGS:
+    for label, holders, slots, payload, rows in configs(main):
         shapes.append(re.compile(f"stack config {label} {holders} {slots} {payload} {rows}"))
         shapes.append(re.compile(re.escape(link_line(label, payload, main))))
         shapes.append(re.compile(re.escape(frame_line(label, main))))
@@ -340,7 +352,7 @@ def judge(
     )
     cases += 1
     limit = bounds()
-    for number, (label, holders, slots, payload, rows) in enumerate(CONFIGS):
+    for number, (label, holders, slots, payload, rows) in enumerate(configs(main)):
         start = HEADER + number * BLOCK + SIZES_AT
         value = {name: int(matches[start + offset].group(1)) for offset, name in enumerate(NAMES)}
         value["depth"] = int(matches[start + len(NAMES)].group(1))
@@ -421,7 +433,7 @@ def transcript_controls() -> int:
         refused += _refused(f"line {index} repeated", good[: index + 1] + good[index:])
     limit = bounds()
     declared = declared_stack()
-    for number, (label, holders, slots, payload, rows) in enumerate(CONFIGS):
+    for number, (label, holders, slots, payload, rows) in enumerate(configs()):
         base = HEADER + number * BLOCK
         sizes = base + SIZES_AT
         depth_at = sizes + len(NAMES)
@@ -572,6 +584,22 @@ def source_controls() -> int:
             f"a component with no {name}",
             good,
             main=main.replace(f"const {name}: usize", f"const {name}S: usize"),
+        )
+    # The built payload is the one `main.rs` declares, 12 or 8176. The transcript follows it, and a size between them is refused.
+    for payload in BUILT_PAYLOADS:
+        sized = main.replace("pub const PAYLOAD: usize = 12;", f"pub const PAYLOAD: usize = {payload};")
+        judge(good_lines(sized), main=sized)
+        other = BUILT_PAYLOADS[1 - BUILT_PAYLOADS.index(payload)]
+        refused += _refused(
+            f"a component built for {payload} bytes and a transcript for {other}",
+            good_lines(main.replace("pub const PAYLOAD: usize = 12;", f"pub const PAYLOAD: usize = {other};")),
+            main=sized,
+        )
+    for payload in (BUILT_PAYLOADS[1] + 1, BUILT_PAYLOADS[1] - 1, 0):
+        refused += _refused(
+            f"a component built for {payload} bytes",
+            good,
+            main=main.replace("pub const PAYLOAD: usize = 12;", f"pub const PAYLOAD: usize = {payload};"),
         )
     refused += _refused(
         "a component with another Link type",
