@@ -18,16 +18,14 @@ Delivery chronology and historical verification results do not belong in a plan.
 
 ## Designs
 
-- [System-image closures as derivations](system-image-closure-derivations.md) — closures that
-  commit sources instead of in-tree digests, and attestations of outputs in git notes.
+- [System-image closures as derivations](system-image-closure-derivations.md) — implemented, except
+  the comparison of image bytes across host classes.
 
 - [Zenoh service configuration](zenoh-service-configuration.md) — the values the Zenoh service
   fixes in code, who should own each, and the order that moves them.
 
-## Qualification designs
-
-- [Console record qualification](console-record-qualification.md) — deterministic
-  root/console contention, whole producer operations, and retained local QEMU regressions.
+- [Out-of-tree components](out-of-tree-components.md) — which components and compositions leave this
+  repository, what blocks the move, and the order of work.
 
 ## Extracted requirements
 
@@ -41,12 +39,8 @@ Delivery chronology and historical verification results do not belong in a plan.
   accelerator authority, attestation, and distributed capabilities.
 - [RPi5 ROS 2 demo](rpi5-ros2-demo.md) — bounded middleware interoperability
   and the exact physical-board evidence boundary.
-- [Architecture releases](architecture-releases.md) — exact-target RV64 Milk-V
-  Duo and AArch64 release composition and evidence limits.
 - [ROS 2 wire compatibility](ros2-wire-compatibility.md) — minimum topics,
   external peers, services/actions, and the transport-security boundary.
-- [Existing workloads](existing-workload.md) — backend admission for each
-  workload's exact target profile.
 - [Foreign workloads](foreign-workloads.md) — the X1 Linux userspace personality
   and the X2 AMD-V guest.
 - [Native development](native-development.md) — D1–D7: in-system authoring,
