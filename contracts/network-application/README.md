@@ -1,22 +1,20 @@
-# Network application authority, version 5
+# Network application authority, version 4
 
-`v5/schema.zt` defines the generation resource for explicit application
+`v4/schema.zt` defines the generation resource for explicit application
 bindings, exact TCP listener authority, each binding's declared TCP socket
-options, its declared socket buffer sizes and, for a loopback listener, a
-second admitted peer. Generate its Python layout and Rust constants with
-`python3 scripts/generate/generate-boot-bindings.py`. The Python layout is the
-module `scripts/build/network_application_contract.py`.
-`boot-contracts/src/network_application.rs` owns semantic decoding. `v1/` to
-`v4/` remain as the retained sources of format versions 1 to 4: version 1 named
-a listener's admitted peer only as a local holder, version 2 declared no socket
-options, version 3 declared no buffer sizes, and version 4 admitted one peer
-holder. The decoder refuses all four.
+options and its declared socket buffer sizes. Generate its Python layout and
+Rust constants with `python3 scripts/generate/generate-boot-bindings.py`.
+`boot-contracts/src/network_application.rs` owns semantic decoding. `v1/`,
+`v2/` and `v3/` remain as the retained sources of format versions 1 to 3:
+version 1 named a listener's admitted peer only as a local holder, version 2
+declared no socket options, and version 3 declared no buffer sizes. The decoder
+refuses all three.
 
 ## Encoding
 
 The 32-byte header contains magic `SLIMENA\0`, format version, header size,
 zero required flags, application count, and exact total length. The header
-carries format version 5. At most four
+carries format version 4. At most four
 320-byte entries follow, sorted strictly by their 32-byte holder identities.
 Zero and duplicate holders, trailing bytes, unknown discriminants/flags/rights,
 and nonzero reserved bytes are refused. Holder identities use the existing
@@ -27,10 +25,7 @@ Each entry contains:
 - Holder identity; control, provisioning, and optional supervision binding names;
   optional request/completion notification binding names.
 - Exact allowed peer holder identity, local IPv4 address/port, role, backend,
-  rights, and the admitted-peer kind: none (`0`), holder (`1`), IPv4 (`2`) or
-  two holders (`3`). A row of two holders adds `second_peer_identity`, bytes
-  286 to 318 of the entry, carved from the reserved tail; the two bytes after it
-  stay zero, and every other kind keeps both zero.
+  rights, and the admitted-peer kind: none (`0`), holder (`1`) or IPv4 (`2`).
 - The admitted remote IPv4 address of an external listener.
 - Backlog, accepted-socket limit, byte/timer budgets, queue depth, retry limit,
   and reconnect limit.
