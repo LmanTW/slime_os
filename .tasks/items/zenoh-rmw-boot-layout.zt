@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2c0f0-55d3-7480-83e7-ed2da1cc9030" "zenoh-rmw-boot-
   "The boot layout of the rmw_zenoh composition is frozen"
   "`check-sel4-boot-layout.py` freezes init's capability table for 36 compositions. `sel4-zenoh-rmw` has no row, so a change to the table that the root fills for it would pass every gate. The composition's closure and its booted check exist, so one boot can record the layout now.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "contracts/boot-layout/v1/fixtures/sel4-zenoh-rmw.layout";
     };
