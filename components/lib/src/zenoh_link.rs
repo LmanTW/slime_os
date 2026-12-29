@@ -26,6 +26,10 @@ use crate::zenoh_profile0::{
 mod tests;
 
 #[cfg(test)]
+#[path = "zenoh_link/close_full_tests.rs"]
+mod close_full_tests;
+
+#[cfg(test)]
 #[path = "zenoh_link/router_tests.rs"]
 mod router_tests;
 

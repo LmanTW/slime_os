@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2c0f7-0cd7-7705-bd0c-5cdbdf66b2c0" "zenoh-close-ful
   "A Profile 0 link with every send slot full writes no CLOSE when it ends"
   "`docs/architecture/zenoh-transport.md` says a link whose send slot is occupied when its session ends writes no CLOSE, and that no test holds the case. The plain link, the graph link and the link with the router role each queue a CLOSE into a free send slot when they end, and skip it when the window is full. No exam observes the skip. The peer then learns of the end only from its own lease.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_link/close_full_tests.rs";
       "components/lib/src/zenoh_link.rs";
