@@ -122,11 +122,12 @@ struct Connection {
     endpoints: Option<(IpEndpoint, IpEndpoint)>,
 }
 
-/// Whom a listener admits: one declared loopback client holder, or one exact
-/// remote address on an external interface.
+/// Whom a listener admits: one or two declared loopback client holders, or one
+/// exact remote address on an external interface.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Peer {
     Holder([u8; 32]),
+    Holders([u8; 32], [u8; 32]),
     Address([u8; 4]),
 }
 
@@ -529,25 +530,38 @@ impl<'a> Engine<'a> {
         match peer {
             Peer::Address(address) => remote
                 .is_some_and(|remote| remote.addr == IpAddress::Ipv4(Ipv4Address::from(address))),
-            Peer::Holder(holder) => {
-                self.connections
-                    .iter()
-                    .enumerate()
-                    .any(|(peer_index, connection)| {
-                        connection.is_some_and(|connection| connection.holder == holder)
-                            && self
-                                .sockets
-                                .get::<Socket>(self.handles[peer_index])
-                                .local_endpoint()
-                                == remote
-                            && self
-                                .sockets
-                                .get::<Socket>(self.handles[peer_index])
-                                .remote_endpoint()
-                                == local
-                    })
+            Peer::Holder(holder) => self.holder_connected(holder, local, remote),
+            Peer::Holders(first, second) => {
+                self.holder_connected(first, local, remote)
+                    || self.holder_connected(second, local, remote)
             }
         }
+    }
+
+    /// Whether `holder` owns the connecting socket that is the other end of the
+    /// accepted pair `(local, remote)`.
+    fn holder_connected(
+        &self,
+        holder: [u8; 32],
+        local: Option<IpEndpoint>,
+        remote: Option<IpEndpoint>,
+    ) -> bool {
+        self.connections
+            .iter()
+            .enumerate()
+            .any(|(peer_index, connection)| {
+                connection.is_some_and(|connection| connection.holder == holder)
+                    && self
+                        .sockets
+                        .get::<Socket>(self.handles[peer_index])
+                        .local_endpoint()
+                        == remote
+                    && self
+                        .sockets
+                        .get::<Socket>(self.handles[peer_index])
+                        .remote_endpoint()
+                        == local
+            })
     }
 
     pub fn take_dns_observation(&mut self) -> Option<DnsObservation> {
@@ -1121,6 +1135,11 @@ impl<'a> Engine<'a> {
             return fail(Status::Denied);
         }
         let peer = match policy.backend {
+            Backend::Loopback
+                if policy.peer_kind == boot_contracts::network_application::PEER_HOLDERS =>
+            {
+                Peer::Holders(policy.allowed_peer_identity, policy.second_peer_identity)
+            }
             Backend::Loopback => Peer::Holder(policy.allowed_peer_identity),
             Backend::External => {
                 // An external listener needs an address this interface owns.
@@ -1271,7 +1290,10 @@ impl<'a> Engine<'a> {
                     listener.role == Role::Listener
                         && listener.local_ipv4 == request.endpoint[..4]
                         && listener.local_port == request.port
-                        && listener.allowed_peer_identity == holder
+                        && (listener.allowed_peer_identity == holder
+                            || (listener.peer_kind
+                                == boot_contracts::network_application::PEER_HOLDERS
+                                && listener.second_peer_identity == holder))
                 })
             else {
                 return fail(Status::Denied);
@@ -3626,3 +3648,7 @@ mod listener_tests;
 #[cfg(test)]
 #[path = "options_tests.rs"]
 mod options_tests;
+
+#[cfg(test)]
+#[path = "two_peer_tests.rs"]
+mod two_peer_tests;

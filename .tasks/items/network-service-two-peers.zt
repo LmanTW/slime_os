@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2c11c-a32e-709d-bf5f-7f4ff5e920c9" "network-service
   "The network service connects and accepts both holders of a two-holder listener row"
   "A router accepts a server and a caller on one port. `contracts/network-application/v5` lets a loopback listener row name two client holders, and the decoder reads both, but the network service still admits and connects by the first identity. A connect from the second holder is refused, and an accept of its connection is refused. This item makes the service serve both: a connect by either named holder finds the listener, and an accept admits a connection that either holder opened. The service changes in two places, the connect lookup and the local-peer check. It does not change how many sockets a listener accepts, which the row already bounds.")
   with {
+    intent = #active;
     owns = {
       "components/services/network-service/src/tcp.rs";
       "components/services/network-service/src/two_peer_tests.rs";
