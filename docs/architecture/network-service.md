@@ -17,7 +17,7 @@ Owners:
   transport-independent), `components/lib/src/link_frames.rs`;
 - contracts: `contracts/network-service/v1/` (operations, bounds, waiting,
   retry, timeout, cleanup — see its [README](../../contracts/network-service/README.md)),
-  `contracts/network-application/v4/`, `contracts/network-destination/v1/`,
+  `contracts/network-application/v5/`, `contracts/network-destination/v1/`,
   `contracts/network-interface/v1/`, `contracts/link-device/v1/`;
 - compositions: `sel4-io-network`, `sel4-io-tcp`, `sel4-io-tcp-impairment`,
   `sel4-io-tcp-listener`, `sel4-io-tcp-options`, `sel4-io-tcp-buffers`,
@@ -148,13 +148,35 @@ declared values are in the
 
 ## Application authority and listeners
 
-`network-application/v4` declares each application's control/provisioning
+`network-application/v5` declares each application's control/provisioning
 bindings, backend, optional readiness/supervision bindings, and separate exact
 listener authority. A loopback listener row permits only `127.0.0.1`, a nonzero
-port and one declared local client holder; local-peer admission precedes SYN
-publication, and localhost alone grants no authority. An authority-only
-composition may still omit the interface; its legacy endpoint results are
-bookkeeping, not transport.
+port and one declared local client holder, or two; local-peer admission
+precedes SYN publication, and localhost alone grants no authority. An
+authority-only composition may still omit the interface; its legacy endpoint
+results are bookkeeping, not transport.
+
+### A listener that admits two local clients
+
+A row of the admitted-peer kind two-holders (3) names a first holder in
+`allowed_peer_identity` and a second in `second_peer_identity`, bytes 286 to
+318 of the 320-byte entry. A router uses it to accept a server and a caller on
+one port. The second holder is a declared loopback client row. It is not the
+listener and not the first holder, and the row has room for two accepted
+sockets. The manifest field is `secondAdmittedPeer`, and it needs a first peer.
+
+Version 5 keeps every version 4 field. The two bytes after the second identity
+stay zero. A row of any other kind keeps both zero, so a row that admits one
+peer or none differs from its version 4 bytes only in the header's version
+word. The decoder refuses an object whose version word is 4. The builder
+writes the layout from the generated module
+`scripts/build/network_application_contract.py`, and it refuses a second peer
+that names no declared client, the listener, the first holder, a client row or
+an external listener, and a row with room for one socket.
+
+The network service does not serve the second holder yet. It still admits and
+connects by the first identity, so a row of two holders is decoded and not
+acted on.
 
 ## External listener
 

@@ -126,6 +126,7 @@ For how the planes work and how to add one, read
 | `just component_spec_check` | Aggregate: `contracts_check`, `component_spec_validation_check`. |
 | `just component_spec_validation_check` | CP0 component-specification model gate. |
 | `just composition_inventory_check` | Render `contracts/composition-inventory/v1`'s host constants and check the composition inventory. |
+| `just network_application_v5_check` | A loopback listener row admits one peer or two. The Python builder encodes each row, and the Rust decoder reads the bytes back through `boot-contracts/examples/admit_network_applications.rs`. The exam states the expected rows from the declared manifest: 40 lines (3 accepted objects, 16 forged objects and 9 builder refusals) and 94 corrupted transcripts, each refused. A decoder that accepts version 4, a builder that writes a nonzero tail, and a decoder that drops one second-peer rule each fail at their own line. `network_listener_peers_check` is a retired alias of it. |
 | `just contracts_check` | Aggregate: `contracts_source_check`, `generation_corpus_check`. |
 | `just contracts_source_check` | Type-check every contract schema and renderer and refuse stale generated bindings (`check-contracts.py`). |
 | `just data_fabric_profile_check` | C8.9 typed full-profile and resource-bound closure gate. |
