@@ -134,6 +134,16 @@ zenoh_router_check:
 zenoh_router_link_check:
     python3 scripts/check/check-zenoh-profile0.py --slice router-link
 
+# Judges what a Profile 0 link writes when it ends with its send window full. A plain link with a window of 1 and of 2, a graph link and a
+# link with the router role end by a stream refusal, a send that stalls past the retry limit and a lease that runs out, with 0 to W slots
+# holding a batch the stream has not taken. A link with a free slot writes its held batches and then a CLOSE. A link with every slot full
+# writes its held batches and no CLOSE, and the peer finds out by its own lease. The exam pins that, and asks for no CLOSE. The Rust test
+# prints one line for each scenario. The expectation is scripts/lib/zenoh_close_full_exam.py. Nothing here needs a registry or a ROS
+# install. The recipe is in no aggregate.
+[group('hardware')]
+zenoh_close_full_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice close-full
+
 # Judges a pure codec for the link-state body of a Zenoh OAM message, which stock eclipse-zenoh 1.0.0 peers and routers gossip with
 # after the handshake. A body lists records: a node id, a sequence number, a ZID, a role, locators and the ids of linked nodes.
 # scripts/lib/zenoh_linkstate_capture.py holds 21 bodies from four runs of stock nodes on loopback. The Rust test is fed those

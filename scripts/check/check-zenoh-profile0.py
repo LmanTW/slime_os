@@ -168,6 +168,7 @@ import zenoh_rmw_peer_component_exam
 import zenoh_rmw_data_exam
 import zenoh_rmw_client_exam
 import zenoh_router_exam
+import zenoh_close_full_exam
 import zenoh_router_link_exam
 import zenoh_linkstate_exam
 import zenoh_scouting_exam
@@ -6144,6 +6145,59 @@ def router_link_main(controls_only: bool) -> int:
     return 0
 
 
+CLOSE_FULL_FILTER = "zenoh_link::close_full_tests::"
+# The exam's own Rust test, by name: a filter that matches nothing passes silently.
+CLOSE_FULL_TESTS = tuple(f"zenoh_link::close_full_tests::{name}" for name in (
+    "the_full_slot_close_exam",
+))
+
+
+def exam_lines_close_full(output: str) -> list[str]:
+    """The `[zenoh-exam] closefull ...` lines of a run, with the marker removed."""
+    return [line for line in exam_lines(output) if line.startswith("closefull ")]
+
+
+def run_close_full() -> list[str]:
+    stdout, output = cargo_tests((CLOSE_FULL_FILTER,), dict(_os.environ))
+    passed = tests_passed(output)
+    missing = [name for name in CLOSE_FULL_TESTS if name not in passed]
+    if missing:
+        fail(f"close-full: the exam's tests did not run and pass ({len(missing)} of {len(CLOSE_FULL_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines_close_full(stdout)
+
+
+def close_full_main(controls_only: bool) -> int:
+    sample = "\n".join(f"test {name} ... ok" for name in CLOSE_FULL_TESTS[1:])
+    if all(name in tests_passed(sample) for name in CLOSE_FULL_TESTS):
+        fail("control: a run with a close-full exam test missing was read as complete")
+    exam = zenoh_close_full_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        positive, refusals = exam.judge(exam.good_lines())
+    except exam.CloseFullExamError as error:
+        fail(str(error))
+    if positive + refusals != exam.PINNED_CASES:
+        fail(f"close-full: an honest transcript is {positive + refusals} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"close-full: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"close-full: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"close-full: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 close-full judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, refusals = exam.judge(run_close_full())
+    except exam.CloseFullExamError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=close-full cases={cases} refusals={refusals} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 close-full check: a plain link, a graph link and a link with the router role wrote its held batches and no CLOSE when its send window was full at the end, and its CLOSE when a slot was free")
+    return 0
+
+
 GRANTS_TABLE_TEST = "every_table_decodes_to_its_rows_or_is_refused"
 TABLE_LINE = re.compile(r"\[zenoh-exam\] (grantstable .*)$")
 
@@ -7157,7 +7211,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "limits-honor", "heap-wiring", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "limits-honor", "heap-wiring", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "close-full", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -7304,6 +7358,8 @@ def main() -> int:
         return router_main(arguments.controls_only)
     if arguments.slice == "router-link":
         return router_link_main(arguments.controls_only)
+    if arguments.slice == "close-full":
+        return close_full_main(arguments.controls_only)
     if arguments.slice == "scouting":
         return scouting_main(arguments.controls_only)
     if arguments.slice == "linkstate":
