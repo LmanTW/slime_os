@@ -1,0 +1,37 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c0f0-55d3-7480-83e7-ed2da1cc9030" "zenoh-rmw-boot-layout" "zenoh-transport"
+  "The boot layout of the rmw_zenoh composition is frozen"
+  "`check-sel4-boot-layout.py` freezes init's capability table for 36 compositions. `sel4-zenoh-rmw` has no row, so a change to the table that the root fills for it would pass every gate. The composition's closure and its booted check exist, so one boot can record the layout now.")
+  with {
+    intent = #planned;
+    owns = {
+      "contracts/boot-layout/v1/fixtures/sel4-zenoh-rmw.layout";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the system spec, the derived manifest or any component. The row freezes the layout the spec already produces." h.agentDefault;
+      h.nonGoal "The slots of the node, the peer or the network service. The layout block lists init's own table, and no gate other than the composition's own booted check reads the components' slots." h.agentDefault;
+      h.nonGoal "Rows for other compositions that have none, and the x86-64 profile. The x86-64 plane set names three planes and this composition is not one." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-plane-table-has-the-row"
+        "The plane table of `check-sel4-boot-layout.py` names `sel4-zenoh-rmw` with the image `slime-sel4-zenoh-rmw.elf`, and `just sel4_boot_layout_check` builds the closure `sel4-zenoh-rmw`, boots it and compares init's `[layout]` block with `contracts/boot-layout/v1/fixtures/sel4-zenoh-rmw.layout`."
+        { "sel4_boot_layout_check"; };
+      h.req "the-fixture-is-the-observed-block"
+        "The fixture holds the block observed in that boot: header `path=init slots=0 max=64` and the terminator, because init holds nothing in this composition. The check passes for all planes."
+        { "sel4_boot_layout_check"; };
+    };
+    acceptance = {
+      h.observed "sel4_boot_layout_check";
+    };
+    decisions = {
+      h.decided "the-row-is-the-existing-checker"
+        "The row is one entry in the plane table of the existing checker, and no checker is added."
+        "the checker freezes every composition's boot layout by one rule, and the sibling compositions sel4-zenoh, sel4-zenoh-external and sel4-zenoh-service each got their row there"
+        h.agentDefault
+        { "the-plane-table-has-the-row"; };
+    };
+  };
+
+item
