@@ -329,7 +329,17 @@ reply, and no test here holds that.
 
 A link that ends has an empty graph: a graph of a session that ended describes nothing. A link whose single
 send slot is occupied when it ends writes no `CLOSE`, and the peer finds out by its own lease. The plain
-link has the same limit, and no test here holds that.
+link has the same limit. A plain link with a window of 2 and one free slot writes its held batch and then the
+`CLOSE`; with both slots full it writes the two batches and no `CLOSE`. The link never queues the `CLOSE`
+after a slot frees.
+
+`zenoh_close_full_check` holds this. It ends a plain link with a window of 1 and of 2, a graph link and a link
+with the router role by a stream refusal, a send that stalls past `MAX_RETRIES`, and the peer's lease running
+out. It ends each with 0 to W slots held and reads the bytes the stream took. A stall needs a batch to stall
+on, so the exam judges it with 1 to W slots held, and only the window of 2 writes a `CLOSE` after a stall. The
+reason of the `CLOSE` is 0 after a refusal or a stall and 5 after the lease. The exam judges 23 cases and refuses 135 controls. It asks
+for no `CLOSE` after the slot frees, and a link that writes one would fail it. No stock peer ran against
+these links, so the exam does not say what a peer does when it reads no `CLOSE`.
 
 ## Service core
 
@@ -1077,7 +1087,7 @@ time, and both batches in one write. The bytes written are the same in all three
 
 A plain link with no router role refuses the `INIT_SYN` of a client as `unsupported-whatami`. It queues a `CLOSE` of reason 0
 when the session refuses, and it writes `02002300` on the next pump. The send slot is then empty. A link with a full send slot
-at the refusal writes no `CLOSE`, as the graph link section says, and no exam holds that case. A connector link refuses the
+at the refusal writes no `CLOSE`, as the graph link section says, and `zenoh_close_full_check` holds that case. A connector link refuses the
 role as `invalid-config`, as the session does.
 
 The exam judges 18 cases and 2 refusals, and it refuses 68 corrupted records.
