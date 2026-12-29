@@ -10,17 +10,17 @@
 //! far the paint was overwritten. A frame of a known size calibrates the method first. The test runs on a thread
 //! whose stack it owns, in the profile the test run uses, and prints that profile.
 
-use crate::zenoh_link::{ByteLink, LinkError, LinkHandle, LinkOf};
+use crate::zenoh_link::{ByteLink, Error as PutError, LinkError, LinkHandle, LinkOf};
 use crate::zenoh_node::{Connection, Reply, Stream};
-use crate::zenoh_profile0::Bounds;
 use crate::zenoh_profile0::encode;
+use crate::zenoh_profile0::limits::{Limits, Mode};
 use crate::zenoh_profile0::session::{Params, Role};
 use crate::zenoh_service::{Core, OverLink, Row};
 use crate::zenoh_service_link::pair::{Io, Pipe, cfg};
-use crate::zenoh_service_server::Server;
+use crate::zenoh_service_server_v2::{STAGE_BYTES, ServerV2};
 use core::hint::black_box;
-use slime_proto::zenoh_service_client as wire;
-use slime_proto::zenoh_service_client_wire::WireServiceRequest;
+use slime_proto::zenoh_service_client_v2 as wire;
+use slime_proto::zenoh_service_client_v2_wire::WireServiceRequestV2;
 use slime_proto::zenoh_service_grants_table_wire as grants;
 use slime_proto::zenoh_service_limits_wire as limits_wire;
 use std::cell::RefCell;
@@ -34,8 +34,9 @@ const THREAD_STACK_BYTES: usize = 2 * 1024 * 1024;
 const GID: [u8; 16] = [0xe0; 16];
 const KEYS: [&str; 2] = ["0/slime_stack/telemetry", "0/slime_stack/command"];
 
-// The `Link` alias of the component: `LinkOf<Stream<Wire<'a, 'b>>, 514, 2, 5, 129, PAYLOAD, 8, 4>`.
-const FRAMED: usize = 514;
+// The `Link` alias of the component: `LinkOf<Stream<Wire<'a, 'b>>, 2048, 2, 5, 129, 0, 8, 4>`. A heap link copies no payload
+// into a notice, so its payload parameter is 0 for every size.
+const FRAMED: usize = 2048;
 const ALIASES: usize = 2;
 const SUBSCRIBERS: usize = 5;
 const KEY_BYTES: usize = 129;
@@ -43,10 +44,11 @@ const NOTICES: usize = 8;
 const EVENTS: usize = 4;
 const SLOTS: usize = 4;
 const PAGE_ROWS: usize = 6;
+const FIRST_CHUNK_BYTES: usize = 4080;
 
-type Link<'a, 'b, const P: usize> =
-    LinkOf<Stream<Wire<'a, 'b>>, FRAMED, ALIASES, SUBSCRIBERS, KEY_BYTES, P, NOTICES, EVENTS>;
-type Far<const P: usize> = LinkOf<Io, FRAMED, ALIASES, SUBSCRIBERS, KEY_BYTES, P, NOTICES, EVENTS>;
+type Link<'a, 'b> =
+    LinkOf<Stream<Wire<'a, 'b>>, FRAMED, ALIASES, SUBSCRIBERS, KEY_BYTES, 0, NOTICES, EVENTS>;
+type Far = LinkOf<Io, FRAMED, ALIASES, SUBSCRIBERS, KEY_BYTES, 0, NOTICES, EVENTS>;
 
 /// The component's `Wire`: two references, as `Wire { io, connection }` holds in `main.rs`.
 struct Wire<'a, 'b> {
@@ -117,16 +119,17 @@ fn calibration_frame() {
     black_box(&mut frame);
 }
 
-fn request(op: i64, row: u16, sequence: i64) -> [u8; 32] {
-    WireServiceRequest {
+fn request(op: i64, row: u16, chunk: u16, sequence: i64, total: u32) -> [u8; 32] {
+    WireServiceRequestV2 {
         magic: wire::SERVICE_MAGIC as u32,
         version: wire::FORMAT_VERSION as u16,
         op: op as u8,
         flags: 0,
         row,
-        reserved: [0; 2],
+        chunk,
         sequence,
-        reserved2: [0; 12],
+        total,
+        reserved: [0; 8],
     }
     .encode()
 }
@@ -135,27 +138,41 @@ fn line(text: &str) {
     println!("[zenoh-exam] stack {text}");
 }
 
+/// The limits of the component's heap link, with the payload the size states and the heap its arithmetic requires.
+fn limits(payload: usize) -> Limits {
+    let mut limits = Limits {
+        name: "service",
+        mode: Mode::Heap,
+        batch_bytes: FRAMED,
+        payload_bytes: payload as u64,
+        key_bytes: KEY_BYTES,
+        attachment_bytes: 33,
+        max_keys: ALIASES,
+        max_subscribers: 2,
+        outstanding_samples: 4,
+        stack_bytes: 65536,
+        reassembly_timeout_ms: 5000,
+        heap_bytes: 0,
+    };
+    limits.heap_bytes = limits.heap_needed();
+    limits
+}
+
 /// The component's parameters, with the payload the size states.
 fn params(payload: usize) -> Params {
     Params {
-        bounds: Bounds {
-            payload,
-            ..Bounds::DEMO
-        },
         local: 3,
         per_side: 2,
         events: EVENTS,
         aliases: ALIASES,
-        ..Params::DEMO
+        ..Params::from_limits(&limits(payload))
     }
 }
 
-/// The size of the arrays that `main` and `read_grants` hold for `holders` holders, `rows` rows and samples of `payload`
-/// bytes. The arena is one of them: a cell for each ring slot of each holder, and one more for a publication waiting for
-/// the link, as `ARENA_BYTES` in `main.rs` states it.
-fn locals(holders: usize, rows: usize, payload: usize) -> usize {
-    (holders * SLOTS + 1) * payload
-        + limits_wire::RECORD_LEN
+/// The size of the arrays that `main` and `read_grants` hold for `holders` holders and `rows` rows. The arena, the heap and the
+/// stages are statics of the component, so none of them is a local: they are not in this figure.
+fn locals(holders: usize, rows: usize) -> usize {
+    limits_wire::RECORD_LEN
         + grants::HEADER_BYTES
         + rows * grants::ENTRY_BYTES
         + holders * grants::HOLDER_NAME_BYTES
@@ -167,13 +184,16 @@ fn locals(holders: usize, rows: usize, payload: usize) -> usize {
 }
 
 /// One size: the parts, the frames, and the deepest call path of a service that attaches its holders, declares its
-/// subscriptions, publishes, receives a sample from the peer and serves a take.
-fn size<const H: usize, const P: usize, const R: usize>(
+/// subscriptions, publishes, receives a sample from the peer and serves a take. The service is the one `main.rs` builds: a heap
+/// link, `ServerV2`, and a lent heap, arena and stage for each holder. The sample moves in the chunks the client protocol gives.
+fn size<const H: usize, const R: usize>(
     label: &str,
+    payload: usize,
     rows: [Row<'static>; R],
     peer_rows: usize,
 ) {
     let sizes = Core::<'static, H, SLOTS, R>::sizes();
+    let service = params(payload);
     let ab = Rc::new(RefCell::new(Pipe::default()));
     let ba = Rc::new(RefCell::new(Pipe::default()));
     let mut io = Io {
@@ -181,40 +201,43 @@ fn size<const H: usize, const P: usize, const R: usize>(
         tx: ba.clone(),
     };
     let connection = 0u8;
-    let mut svc: Link<'_, '_, P> = LinkOf::with_params(
+    let mut svc: Link<'_, '_> = LinkOf::with_params(
         Stream::new(Wire {
             io: &mut io,
             _connection: &connection,
         }),
         Role::Listener,
         &cfg(&[0xb2; 8], &[0xc0; 32], 7000),
-        params(P),
+        service,
         1,
     )
     .expect("service");
-    let mut peer: Far<P> = LinkOf::with_params(
+    let mut peer: Far = LinkOf::with_params(
         Io { rx: ba, tx: ab },
         Role::Connector,
         &cfg(&[0xa1; 8], b"", 9000),
         Params {
             local: 2,
             per_side: 3,
-            ..params(P)
+            ..service
         },
         1,
     )
     .expect("peer");
-    let mut core = Core::<'static, H, SLOTS, R>::new(&rows, GID, &params(P)).expect("the grants");
-    // The sample bytes live in this arena, not in the core. Its length is counted in the `locals` line below, so the stack
-    // judge keeps counting the bytes it counted inside the core before the arena existed.
+    let mut core = Core::<'static, H, SLOTS, R>::new(&rows, GID, &service).expect("the grants");
+    // The cells, the heap and the stages are statics of the component. They are not counted in `locals`, and the test lends
+    // the same sizes.
     let mut arena = vec![0u8; core.arena_bytes()];
     assert_eq!(
         arena.len(),
-        (H * SLOTS + 1) * P,
+        (H * SLOTS + 1) * payload,
         "the arena the core asks for is the one `main` declares"
     );
+    let mut heap = vec![0u8; limits(payload).heap_bytes as usize];
+    let mut far_heap = vec![0u8; heap.len()];
+    let mut stages: Vec<Vec<u8>> = (0..H).map(|_| vec![0u8; STAGE_BYTES]).collect();
     let mut over = OverLink::new();
-    let mut server = Server::<H>::new();
+    let mut server = ServerV2::<H>::new();
     let (hs, hp): (LinkHandle, LinkHandle) = (svc.handle(), peer.handle());
     let mut page = [0u8; 4096];
     let mut depth = 0usize;
@@ -230,15 +253,16 @@ fn size<const H: usize, const P: usize, const R: usize>(
         () => {
             now += 1;
             measured!({
-                let _ = svc.pump(hs, now);
-                let _ = core.drain_notices(&mut svc, &mut arena);
+                let _ = svc.pump_with(hs, now, &mut heap);
+                let _ = core.drain_notices_with(&mut svc, &heap, &mut arena);
                 let _ = over.settle(&mut core, &svc, &mut arena);
                 while over.declare_next(&mut core, &mut svc, hs).unwrap_or(false) {
-                    let _ = svc.pump(hs, now);
+                    let _ = svc.pump_with(hs, now, &mut heap);
                     let _ = over.settle(&mut core, &svc, &mut arena);
                 }
             });
-            peer.pump(hp, now).expect("pump the peer");
+            peer.pump_with(hp, now, &mut far_heap)
+                .expect("pump the peer");
         };
     }
 
@@ -253,7 +277,7 @@ fn size<const H: usize, const P: usize, const R: usize>(
     for _ in 0..10 {
         iteration!();
     }
-    let attach = request(wire::OP_ATTACH, 0, 0);
+    let attach = request(wire::OP_ATTACH, 0, 0, 0, 0);
     for holder in 0..H {
         measured!({
             let _ = server.control(&core, holder, &attach);
@@ -265,26 +289,75 @@ fn size<const H: usize, const P: usize, const R: usize>(
         iteration!();
     }
     while peer.next_notice().is_some() {}
-    let publish = request(wire::OP_PUBLISH, 0, 5);
-    let payload = [7u8; P];
-    now += 1;
-    measured!({
-        let _ = server.request(
-            &mut core, &mut over, &mut svc, hs, 0, &publish, &payload, &mut page, &mut arena, 100,
-            now,
-        );
-    });
-    for _ in 0..4 {
+
+    // A publication of `payload` bytes by holder 0: one chunk, or two when it is above the first chunk.
+    let bytes = vec![7u8; payload];
+    let first = payload.min(FIRST_CHUNK_BYTES);
+    let chunks = if payload > first { 2 } else { 1 };
+    for chunk in 0..chunks {
+        let (part, index) = if chunk == 0 {
+            (&bytes[..first], 0u16)
+        } else {
+            (&bytes[first..], 1u16)
+        };
+        let sent = request(wire::OP_PUBLISH, 0, index, 5, payload as u32);
+        now += 1;
+        measured!({
+            let answer = server.request(
+                &mut core,
+                &mut over,
+                &mut svc,
+                hs,
+                0,
+                &sent,
+                part,
+                &mut page,
+                &mut stages[0],
+                &mut arena,
+                &mut heap,
+                100,
+                now,
+            );
+            assert_eq!(answer.completion[8] as i8, 0, "the publication is accepted");
+        });
+    }
+    for _ in 0..8 {
         iteration!();
     }
+    let mut got = 0usize;
+    while let Some(notice) = peer.next_notice() {
+        if let crate::zenoh_link::Notice::SampleStored(sample) = notice {
+            got = sample.len;
+        }
+    }
+    assert_eq!(got, payload, "the peer received the whole sample");
+
+    // A Put from the peer of `payload` bytes, taken by holder `peer_rows` in one chunk or two.
     let attachment = encode::attachment(9, 1009, &GID).expect("attachment");
-    peer.publish(hp, KEYS[0], &attachment, &payload)
-        .expect("the peer queues");
-    for _ in 0..4 {
+    let put = vec![9u8; payload];
+    match peer.publish(hp, KEYS[0], &attachment, &put) {
+        Ok(()) => {}
+        Err(PutError::NeedsFragments) => {
+            let mut at = 0;
+            loop {
+                let next = peer
+                    .publish_part(hp, KEYS[0], &attachment, &put, at)
+                    .expect("fragment");
+                iteration!();
+                match next {
+                    Some(resume) => at = resume,
+                    None => break,
+                }
+            }
+        }
+        Err(other) => panic!("the peer's Put: {other:?}"),
+    }
+    for _ in 0..6 {
         iteration!();
     }
-    let take = request(wire::OP_TAKE, 0, 0);
-    for _ in 0..3 {
+    let taker = peer_rows;
+    for chunk in 0..2u16 {
+        let sent = request(wire::OP_TAKE, 0, chunk, 0, payload as u32);
         now += 1;
         measured!({
             let _ = server.request(
@@ -292,29 +365,34 @@ fn size<const H: usize, const P: usize, const R: usize>(
                 &mut over,
                 &mut svc,
                 hs,
-                peer_rows,
-                &take,
+                taker,
+                &sent,
                 &[],
                 &mut page,
+                &mut stages[taker],
                 &mut arena,
+                &mut heap,
                 100,
                 now,
             );
         });
+        if payload <= FIRST_CHUNK_BYTES {
+            break;
+        }
     }
-    let detach = request(wire::OP_DETACH, 0, 0);
+    let detach = request(wire::OP_DETACH, 0, 0, 0, 0);
     for holder in 0..H {
         measured!({
             let _ = server.control(&core, holder, &detach);
         });
     }
 
-    line(&format!("config {label} {H} {SLOTS} {P} {R}"));
+    line(&format!("config {label} {H} {SLOTS} {payload} {R}"));
     line(&format!(
-        "link {label} {FRAMED}, {ALIASES}, {SUBSCRIBERS}, {KEY_BYTES}, {P}, {NOTICES}, {EVENTS}"
+        "link {label} {FRAMED}, {ALIASES}, {SUBSCRIBERS}, {KEY_BYTES}, 0, {NOTICES}, {EVENTS}"
     ));
     line(&format!(
-        "frame {label} record object names name_lens keys key_lens stored arena page"
+        "frame {label} record object names name_lens keys key_lens stored page"
     ));
     line(&format!("size {label} slot {}", sizes.slot));
     line(&format!("size {label} row {}", sizes.row));
@@ -326,14 +404,14 @@ fn size<const H: usize, const P: usize, const R: usize>(
     ));
     line(&format!(
         "size {label} link {}",
-        size_of::<Link<'static, 'static, P>>()
+        size_of::<Link<'static, 'static>>()
     ));
     line(&format!(
         "size {label} over {}",
         size_of::<OverLink<'static>>()
     ));
-    line(&format!("size {label} server {}", size_of::<Server<H>>()));
-    line(&format!("size {label} locals {}", locals(H, R, P)));
+    line(&format!("size {label} server {}", size_of::<ServerV2<H>>()));
+    line(&format!("size {label} locals {}", locals(H, R)));
     line(&format!("depth {label} {depth}"));
 }
 
@@ -387,8 +465,8 @@ fn exam() {
     ));
     let calibration = measure(calibration_frame);
     line(&format!("calibration {CALIBRATION_BYTES} {calibration}"));
-    size::<4, 12, 6>("built", rows_built(), 1);
-    size::<4, 64, 6>("stated", rows_stated(), 0);
+    size::<4, 6>("built", 8176, rows_built(), 1);
+    size::<4, 6>("stated", 64, rows_stated(), 0);
 }
 
 #[test]

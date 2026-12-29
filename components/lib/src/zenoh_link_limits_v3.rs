@@ -58,20 +58,26 @@ impl LinkLimits {
     }
 }
 
-/// The configuration the Zenoh service builds its link and its session from: a fixed link of the framed 514 bytes, with the
-/// 12-byte samples of its holders, 2 keys, 2 subscribers of the peer, 3 subscriptions of its own and no run.
+/// The configuration the Zenoh service builds its link and its session from: a heap link of a batch of 2048 bytes that joins the
+/// fragments of a sample of up to 8176 bytes, 2 keys, 2 subscribers of the peer, 3 subscriptions of its own and one run. The
+/// heap is the one the arithmetic requires: two notices for each of the 4 samples the owner may hold, and one message in progress.
 pub const SERVICE: LinkLimits = LinkLimits {
-    lanes: lane_limits::fixed(Limits {
-        name: "service",
-        mode: Mode::Fixed,
-        batch_bytes: 514,
-        payload_bytes: 12,
-        max_keys: 2,
-        max_subscribers: 2,
-        outstanding_samples: 4,
-        stack_bytes: 49_152,
-        ..DEMO
-    }),
+    lanes: lane_limits::heap(
+        Limits {
+            name: "service",
+            mode: Mode::Heap,
+            batch_bytes: 2048,
+            payload_bytes: 8176,
+            max_keys: 2,
+            max_subscribers: 2,
+            outstanding_samples: 4,
+            reassembly_timeout_ms: 5000,
+            heap_bytes: 75_123,
+            stack_bytes: 65_536,
+            ..DEMO
+        },
+        1,
+    ),
     local_subscriptions: 3,
 };
 

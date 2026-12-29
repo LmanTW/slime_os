@@ -7,10 +7,9 @@
 use crate::{Holders, Link, binding, fail};
 use slime_components::tick_clock::TickClock;
 use slime_components::zenoh_service::{OverLink, Settled};
-use slime_components::zenoh_service_server::{
-    Answer, REQUEST_BYTES, Server, denied, exchange_line,
-};
+use slime_components::zenoh_service_server::{Answer, denied, exchange_line};
 use slime_components::zenoh_service_server_roster::{Death, Roster};
+use slime_components::zenoh_service_server_v2::{REQUEST_BYTES, STAGE_BYTES, ServerV2};
 use slime_proto::io_queue::{self, REQUEST_PAYLOAD_BYTES};
 use slime_proto::io_queue_ring::{Outstanding, Queue, QueueError};
 use slime_proto::zenoh_service_client as wire;
@@ -203,9 +202,9 @@ fn supervision(holder: &[u8]) -> Option<u32> {
 }
 
 /// Ends a lost holder's session, refuses the holder every later request, and says why. The holder's endpoints stay, so the
-/// loop keeps reading its control endpoint and answers each request with the denial `Server` gives.
+/// loop keeps reading its control endpoint and answers each request with the denial `ServerV2` gives.
 fn reclaim(
-    server: &mut Server<{ crate::HOLDERS }>,
+    server: &mut ServerV2<{ crate::HOLDERS }>,
     session: &mut Option<Session>,
     index: usize,
     name: &[u8],
@@ -242,11 +241,14 @@ fn reply(answer: &Answer, control: u32) {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn serve<'k>(
     core: &mut Holders<'k>,
     arena: &mut [u8],
+    heap: &mut [u8],
+    stages: &mut [[u8; STAGE_BYTES]; crate::HOLDERS],
     over: &mut OverLink<'k>,
-    server: &mut Server<{ crate::HOLDERS }>,
+    server: &mut ServerV2<{ crate::HOLDERS }>,
     link: &mut Link<'_, '_>,
     handle: slime_components::zenoh_link::LinkHandle,
     clock: &TickClock,
@@ -268,13 +270,13 @@ pub fn serve<'k>(
         // `millis` takes the counter as the root returns it and subtracts its own base.
         let ticks = monotonic_read().unwrap_or_else(|_| fail(b"clock read"));
         let now = clock.millis(ticks);
-        let _ = link.pump(handle, now as u64);
-        let _ = core.drain_notices(link, arena);
+        let _ = link.pump_with(handle, now as u64, heap);
+        let _ = core.drain_notices_with(link, heap, arena);
         let _ = over
             .settle(core, link, arena)
             .map(|settled| matches!(settled, Settled::Idle));
         while over.declare_next(core, link, handle).unwrap_or(false) {
-            let _ = link.pump(handle, now as u64);
+            let _ = link.pump_with(handle, now as u64, heap);
             let _ = over.settle(core, link, arena);
         }
         for index in 0..names.count {
@@ -347,6 +349,8 @@ pub fn serve<'k>(
                 drive(
                     core,
                     arena,
+                    heap,
+                    &mut stages[index],
                     over,
                     server,
                     link,
@@ -365,7 +369,7 @@ pub fn serve<'k>(
 #[allow(clippy::too_many_arguments)]
 fn control(
     core: &Holders<'_>,
-    server: &mut Server<{ crate::HOLDERS }>,
+    server: &mut ServerV2<{ crate::HOLDERS }>,
     session: &mut Option<Session>,
     index: usize,
     provision: u32,
@@ -405,8 +409,10 @@ fn control(
 fn drive<'k>(
     core: &mut Holders<'k>,
     arena: &mut [u8],
+    heap: &mut [u8],
+    stage: &mut [u8],
     over: &mut OverLink<'k>,
-    server: &mut Server<{ crate::HOLDERS }>,
+    server: &mut ServerV2<{ crate::HOLDERS }>,
     link: &mut Link<'_, '_>,
     handle: slime_components::zenoh_link::LinkHandle,
     index: usize,
@@ -457,12 +463,14 @@ fn drive<'k>(
     }
     let length = submission.slice.length as usize;
     let page = unsafe { core::slice::from_raw_parts_mut(session.data.base as *mut u8, DATA_BYTES) };
+    // A chunk of a sample is at most the data page. The holder can write its page while the server reads, so the server reads a
+    // copy, and a chunk longer than the page is cut where the server refuses it as malformed.
     let payload_len = if submission.slice.direction == io_queue::DIRECTION_DEVICE_READ {
-        length.min(crate::PAYLOAD + 1)
+        length.min(DATA_BYTES)
     } else {
         0
     };
-    let mut payload = [0u8; crate::PAYLOAD + 1];
+    let mut payload = [0u8; DATA_BYTES];
     payload[..payload_len].copy_from_slice(&page[..payload_len]);
     let take_room = if submission.slice.direction == io_queue::DIRECTION_DEVICE_WRITE {
         length
@@ -478,7 +486,9 @@ fn drive<'k>(
         &bytes[..submission.payload_len],
         &payload[..payload_len],
         &mut page[..take_room],
+        stage,
         arena,
+        heap,
         now,
         now as u64,
     );

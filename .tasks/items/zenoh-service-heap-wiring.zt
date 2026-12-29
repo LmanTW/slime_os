@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2d9c0-3b7e-7f14-a5c2-8d6e1f0b9a42" "zenoh-service-h
   "The Zenoh service builds its link and its storage for 8176-byte samples"
   "The service holds a fixed link of the framed 514 bytes, 12-byte samples, an arena on the stack of `main`, and a declared stack of 49152 bytes. A holder cannot move a sample above 12 bytes through it. Lane B's `ServerV2` serves a sample of up to 8176 bytes in chunks, over a link that reassembles fragments, and it needs a heap and a stage for each holder. A host measure of the heap link with `ServerV2` put its need above 49152 bytes, and the runtime reserves 65536. This item wires the service: it replaces the fixed link with a heap link, takes the arena, the heap and the stages from statics, declares a stack of 65536, and serves every holder through `ServerV2`. The exams of the stack and the link accept both forms, so the strict recipe of this item is what fails until the service is wired.")
   with {
+    intent = #active;
     depends = {
       "01a2bb4f-4fe0-7329-86ac-7c4b0b23114c";
       "01a2c3d4-5e6f-7a81-92b3-c4d5e6f70811";
