@@ -1,0 +1,60 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c0f7-0cd7-7705-bd0c-5cdbdf66b2c0" "zenoh-close-full-slot" "zenoh-transport"
+  "A Profile 0 link with every send slot full writes no CLOSE when it ends"
+  "`docs/architecture/zenoh-transport.md` says a link whose send slot is occupied when its session ends writes no CLOSE, and that no test holds the case. The plain link, the graph link and the link with the router role each queue a CLOSE into a free send slot when they end, and skip it when the window is full. No exam observes the skip. The peer then learns of the end only from its own lease.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_link/close_full_tests.rs";
+      "components/lib/src/zenoh_link.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A CLOSE queued after the slot frees. The item pins what the links write today and changes no link. A later item may add the late CLOSE, and it then supersedes the requirement `a-full-window-writes-no-close`." h.agentDefault;
+      h.nonGoal "Any other way a link ends: a local `close` (refused with `send-busy` while a batch waits, and another exam holds that) and the peer's CLOSE." h.agentDefault;
+      h.nonGoal "A graph link or a router-role link with a window above 1. Only the plain link has a window type parameter." h.agentDefault;
+      h.nonGoal "What a stock peer does when it reads no CLOSE. No stock peer ran against these links. The exam reads the bytes the stream took." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-full-window-writes-no-close"
+        "A plain link with a window of 1, a plain link with a window of 2, a graph link and a link with the router role end by a stream refusal, a send that stalls past the retry limit, and the peer's lease running out. Each ends with every send slot holding a batch the stream has not taken. The stream then takes bytes again, and the link is pumped four times. The stream takes the held batches in the order they were framed and no CLOSE. The link holds no batch after the pumps."
+        { "zenoh_close_full_check"; };
+      h.req "a-free-slot-writes-the-close"
+        "The same links end the same three ways with 0 to W-1 slots held. The stream takes the held batches in order and then one CLOSE with the session flag. Its reason is 0 after a refusal or a stall, and 5 after the lease runs out. A stall is judged with at least one batch held."
+        { "zenoh_close_full_check"; };
+      h.req "controls-are-refused"
+        "The judge of `zenoh_close_full_check` refuses 135 corrupted transcripts. They add, move, drop and change a CLOSE and a held batch, and the class a link ended with. No two of them are the same transcript."
+        { "zenoh_close_full_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_close_full_check" {
+        h.count "casesObserved" 23;
+        h.count "negativeControlsRefused" 135;
+      };
+    };
+    decisions = {
+      h.decided "pin-today-and-queue-nothing"
+        "The item pins the skipped CLOSE and changes no link."
+        "a late CLOSE needs a path in each link type that encodes the CLOSE into a slot after the session is closed, because `session.close` refuses once the state is closed. A stock peer then reads a CLOSE behind batches it would otherwise have read as silence. That changes what a peer sees, so it is a decision for a later item and a person"
+        h.agentDefault
+        { "a-full-window-writes-no-close"; };
+      h.decided "the-stream-takes-nothing-until-the-end"
+        "The scripted stream takes no byte from the moment the test holds the batches until the link has ended. The test then lets it take bytes and reads what it took."
+        "a CLOSE that a link skips is a CLOSE it did not queue. The bytes the stream took after it recovered are the evidence the peer would have had"
+        h.agentDefault
+        { "a-full-window-writes-no-close"; "a-free-slot-writes-the-close"; };
+      h.decided "the-stall-runs-before-a-keep-alive-is-due"
+        "The stall scenario pumps at 100 ms, before a keep-alive is due."
+        "a pump at 700 ms framed a keep-alive into the free slot of the window of 2 before the retry limit was reached, and the CLOSE then found no slot. That is a different ending from a stall, and the lease scenario covers the late pump"
+        h.agentDefault
+        { "a-free-slot-writes-the-close"; };
+      h.decided "an-implementation-pull-request-adds-the-test"
+        "The planning pull request lands the item, the judge, the checker slice and the recipe as `#planned`. The implementation pull request adds the Rust test and its `mod` line, and sets `intent = #active`."
+        "V1 refuses product code in a planning pull request, and the Rust test is a path the item owns"
+        h.agentDefault
+        { "a-full-window-writes-no-close"; };
+    };
+  };
+
+item
