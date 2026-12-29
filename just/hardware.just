@@ -352,6 +352,17 @@ zenoh_rmw_graph_interest_check:
 zenoh_rmw_leb64_check:
     python3 scripts/check/check-zenoh-profile0.py --slice rmw-leb64
 
+# Judges which subscriptions a publisher matches, and which publishers a subscription matches, in the rmw graph. rmw_zenoh_cpp 0.6.10
+# counts the entities of the other kind on one topic name and one type name whose QoS `rmw_qos_profile_check_compatible` does not
+# report as an error, and rmw_zenoh's own check reports no error: a transient-local publisher against a volatile subscription is a
+# warning and every other pair is OK. A pair matches whatever its QoS, and the type hash is not compared. The Rust test performs
+# each operation the checker hands over, and the expectation is scripts/lib/zenoh_rmw_graph_match_exam.py, written from the two
+# upstream files and not from the Rust. Nothing here needs a registry or a ROS install. The recipe fails until the graph counts
+# a match.
+[group('hardware')]
+zenoh_rmw_graph_match_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice rmw-graph-match
+
 # Judges the liveliness tokens a Profile 0 graph link with the client role writes. A graph link that opened with a router could
 # subscribe and receive, and it wrote no token, so ros2 did not list its node. A graph link with the role declares the node
 # token and the publisher token of slime_node, withdraws the publisher token and closes, and a graph link with no role still
