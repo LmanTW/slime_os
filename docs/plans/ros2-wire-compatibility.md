@@ -123,7 +123,7 @@ R0 already emits the three things such a peer matches on — the `<domainId>/<to
 
 - a pinned `rmw_zenoh` publisher sends an admitted topic to a native Slime subscriber and a native publisher sends the same type to a pinned `rmw_zenoh` subscriber;
 - reliable and best-effort routes pass independently with declared finite resource behavior;
-- name mapping, type identity, RIHS01 type hash, CDR bytes, attachment fields, and requested/offered matching agree with pinned peer fixtures;
+- name mapping, type identity, RIHS01 type hash, CDR bytes, attachment fields, and requested/offered matching (rmw_zenoh_cpp 0.6.10 matches on topic name and type whatever the QoS) agree with pinned peer fixtures;
 - alternate domain, key expression, peer address, port, topic, type, direction, and QoS attempts fail closed;
 - a denied local route emits no corresponding Zenoh `Put`, and an undeclared remote publisher cannot inject a native sample;
 - malformed batch lengths, headers, key expressions, attachments, declaration bodies, and CDR alignment fail before out-of-bounds access or unbounded allocation;
