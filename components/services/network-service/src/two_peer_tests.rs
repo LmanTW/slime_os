@@ -195,7 +195,7 @@ struct World {
     iface: Interface,
     destinations: &'static [u8],
     applications: &'static [u8],
-    listeners: [Option<u64>; 2],
+    listener: u64,
     now: i64,
 }
 
@@ -227,28 +227,26 @@ impl World {
             iface,
             destinations: destinations().leak(),
             applications: applications(one_peer).leak(),
-            listeners: [None, None],
+            listener: 0,
             now: 0,
         };
-        let listening = if one_peer {
-            (1, M, ONE_PORT)
+        let (holder, port) = if one_peer {
+            (M, ONE_PORT)
         } else {
-            (0, L, TWO_PORT)
+            (L, TWO_PORT)
         };
-        for (slot, holder, port) in [listening] {
-            let applications = NetworkApplications::decode(world.applications).unwrap();
-            let destinations = NetworkDestinations::decode(world.destinations).unwrap();
-            let outcome = world.engine.handle_local(
-                &destinations,
-                &applications,
-                holder,
-                local_request(wire::OP_LISTEN, 0, port),
-                &mut [],
-                Instant::ZERO,
-                &mut world.iface,
-            );
-            world.listeners[slot] = Some(complete(outcome).capability);
-        }
+        let applications = NetworkApplications::decode(world.applications).unwrap();
+        let destinations = NetworkDestinations::decode(world.destinations).unwrap();
+        let outcome = world.engine.handle_local(
+            &destinations,
+            &applications,
+            holder,
+            local_request(wire::OP_LISTEN, 0, port),
+            &mut [],
+            Instant::ZERO,
+            &mut world.iface,
+        );
+        world.listener = complete(outcome).capability;
         world
     }
 
@@ -304,7 +302,7 @@ impl World {
             "handles" => std::format!("handles={}", self.engine.allocated()),
             "accept" => {
                 let who = holder_named(holder);
-                let listener = self.listeners.iter().flatten().next().copied().unwrap();
+                let listener = self.listener;
                 match self.engine.accept(who, listener, now) {
                     Outcome::Complete(done) => status_name(done.status),
                     Outcome::Pending { .. } => String::from("Pending"),
