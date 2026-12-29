@@ -1,0 +1,42 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c172-7bf8-77e7-8df5-123a3e16d387" "zenoh-close-comment" "zenoh-transport"
+  "The graph link's comment on a full send slot names the test that holds it"
+  "The doc comment of `GraphLinkOf::pump` in `components/lib/src/zenoh_rmw_link.rs` says the plain link has the same limit and that no test holds it. The item `zenoh-close-full-slot` landed `zenoh_link::close_full_tests`, which holds it for the plain link, the graph link and the link with the router role. The comment is now false. The judge classes a change of that file as implementation, and no `#active` item owns it.")
+  with {
+    intent = #planned;
+    owns = {
+      "components/lib/src/zenoh_rmw_link.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A change of what any link writes. The item changes one doc comment and no code." h.agentDefault;
+      h.nonGoal "A new exam. `zenoh_close_full_check` already holds the behaviour the comment states, and the item adds no case and no control." h.agentDefault;
+      h.nonGoal "The comment of `zenoh_link.rs`. It carries no sentence about a full send slot." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-exam-is-unchanged"
+        "The doc comment of `GraphLinkOf::pump` changes and no code does. `zenoh_close_full_check` still judges 23 cases and refuses 135 controls."
+        { "zenoh_close_full_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_close_full_check" {
+        h.count "casesObserved" 23;
+        h.count "negativeControlsRefused" 135;
+      };
+    };
+    decisions = {
+      h.decided "the-acceptance-is-the-existing-exam"
+        "The item binds `zenoh_close_full_check` and changes nothing it grades."
+        "a comment has nothing to observe. The exam holds the behaviour the comment states, so it fails if the comment's edit ever came with a change of what a link writes"
+        h.agentDefault
+        { "the-exam-is-unchanged"; };
+      h.decided "an-implementation-pull-request-edits-the-comment"
+        "The planning pull request lands this item as `#planned`. The implementation pull request edits the comment and sets `intent = #active`."
+        "V2 refuses a path under the `owns` of no item that is on base and `#active` on head"
+        h.agentDefault
+        { "the-exam-is-unchanged"; };
+    };
+  };
+
+item
