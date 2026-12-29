@@ -48,10 +48,17 @@ def require_tests(output: str) -> None:
 
 def missing_test_control() -> int:
     """A run with the exam's test missing must not be read as complete."""
-    sample = "\n".join(f"test {name} ... ok" for name in exam.TESTS[1:])
-    if all(name in exam.tests_passed(sample) for name in exam.TESTS):
+    done = "test result: ok. 1 passed; 0 failed; 0 ignored"
+    absent = "test tcp::other::a_test ... ok\n" + done
+    failed = "\n".join(f"test {name} ... FAILED" for name in exam.TESTS) + "\ntest result: FAILED. 0 passed; 1 failed"
+    present = "\n".join(f"test {name} ... [net-exam] x" for name in exam.TESTS) + "\nok\n" + done
+    if all(name in exam.tests_passed(absent) for name in exam.TESTS):
         fail("control: a run with the exam's test missing was read as complete")
-    return 1
+    if all(name in exam.tests_passed(failed) for name in exam.TESTS):
+        fail("control: a run in which the exam's test failed was read as complete")
+    if not all(name in exam.tests_passed(present) for name in exam.TESTS):
+        fail("control: a run that passed the exam's test with captured output was read as incomplete")
+    return 2
 
 
 def main() -> int:

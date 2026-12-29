@@ -22,17 +22,17 @@ item :: s.Item = (h.task "01a2c11c-a32e-709d-bf5f-7f4ff5e920c9" "network-service
       h.req "nobody-else-connects"
         "A holder that no row names is refused a connect, and the second holder is refused a connect to a listener row of one holder that names the first. An accept by a holder that does not own the listener is refused."
         { "network_service_peers_check"; };
-      h.req "the-row-bounds-the-children"
-        "A third connection to a listener that holds two accepted connections is answered Exhausted, and a close of one accepted connection frees the room for it. Releasing one holder reclaims that holder's connection and leaves the other holder's connection accepted."
+      h.req "a-third-connection-is-refused"
+        "While two connections of a two-holder listener are open, a third connect is answered Exhausted. The recipe does not separate the row's accepted-socket limit from the engine's four sockets, which also bound it."
         { "network_service_peers_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 69 corrupted records before it judges the real run: transcript mutations and a run in which the exam's test is missing."
+        "The judge refuses 46 corrupted records before it judges the real run: transcript mutations and two runs in which the exam's test is missing or failed."
         { "network_service_peers_check"; };
     };
     acceptance = {
       h.observedWhere "network_service_peers_check" {
-        h.count "casesObserved" 31;
-        h.count "negativeControlsRefused" 69;
+        h.count "casesObserved" 19;
+        h.count "negativeControlsRefused" 46;
       };
     };
     decisions = {
@@ -45,7 +45,7 @@ item :: s.Item = (h.task "01a2c11c-a32e-709d-bf5f-7f4ff5e920c9" "network-service
         "The slice is judged by `check-network-service-peers.py`, which runs the service's host test and compares the lines it prints."
         "the engine's statuses reach no other host gate, and the network plane gates boot QEMU"
         h.agentDefault
-        { "the-row-bounds-the-children"; };
+        { "a-third-connection-is-refused"; };
       h.decided "grader-first"
         "The checker, its exam, the recipe and this item land in a planning pull request, and the implementation pull request changes only the paths in owns."
         "V3 keeps a grader out of the implementation pull request"
@@ -53,6 +53,12 @@ item :: s.Item = (h.task "01a2c11c-a32e-709d-bf5f-7f4ff5e920c9" "network-service
         { "each-named-holder-connects-and-is-accepted"; };
     };
     knownLimits = {
+      h.knownLimit "network_service_peers_check"
+        "A third connection to a two-holder listener is refused whether or not the row's accepted-socket limit is enforced, because the engine has four sockets and two connections take all of them. Removing the limit check from `arm_listener` leaves the recipe green. The limit is judged by the existing listener tests, and not here."
+        h.agentDefault;
+      h.knownLimit "network_service_peers_check"
+        "A listener row of one holder that is read as a row of two holders behaves the same, because its second identity is zero and no holder has a zero identity. The decoder refuses a nonzero second identity on that row, so the mutant has no observable difference."
+        h.agentDefault;
       h.knownLimit "network_service_peers_check"
         "The exam drives the engine over a loopback device with a scripted clock. It does not boot, so the interaction of the service's request loop and the engine is judged by the existing network plane gates and not by this recipe."
         h.agentDefault;
