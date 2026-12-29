@@ -370,9 +370,11 @@ go makes `advance` refuse as `link-closed`, drops the waiting copies, and frees 
 `publish`, so it refuses a payload above the frame and never reaches `publish_large`. Its loop pumps the link and calls
 `settle` up to `PUMP_BOUND` times, 8, and `settle` queues no fragment, so a call of `publish_large` followed by that loop
 would send the first fragment and no other. A caller needs `advance` in the loop, and a round sends one fragment at most,
-so a publication needs at least one round for each of its fragments. The service component still builds a link of
-whole-frame samples, so no booted composition uses this path. `just zenoh_service_receive_check` and `just zenoh_service_send_check` judge it
-on the host.
+so a publication needs at least one round for each of its fragments. The service component does not run `Server`: it builds
+a heap link and answers every request with `ServerV2`, which pumps with the heap, calls `publish_large` for a payload above
+the frame and `advance` for each later fragment. The four booted compositions declare 12-byte samples, so no boot of them
+sends a sample above one frame. Their peer, `zenoh-peer`, declares a subscriber and publishes nothing, so no boot has
+shown a Put from the peer, fragmented or not, reach a holder through `drain_notices_with`. `just zenoh_service_receive_check` and `just zenoh_service_send_check` judge the core's paths on the host.
 
 The core holds no payload bytes. A ring slot holds a sample's length and where its cell starts, and the bytes
 live in an arena that the caller lends on each call that stores or reads a sample. A cell is as long as the
@@ -458,11 +460,11 @@ received each once. The service refused `beta`'s publish once, and every instanc
 
 The service measures its own stack on seL4. `main` fills the runtime's stack with `0xa5`, from 512 bytes below its frame down
 to 61440 bytes below the top. At exit the service reads the lowest byte the run changed and prints
-`[zenoh-service] stack used=<n> span=61440 above=<a> declared=49152`. `used` counts from the top of the stack, so it includes
+`[zenoh-service] stack used=<n> span=61440 above=<a> declared=65536`. `used` counts from the top of the stack, so it includes
 the frame of `main`. `above` is the part the fill does not cover. The top is the value of `__sel4_runtime_common__stack_bottom`,
 because the entry code loads that value into the stack pointer. A first prototype took the address of the symbol and faulted.
 In one boot of `sel4-zenoh-service-four` the line read `used=20176`, against the 32768 the service declared then. Three boots of an
-earlier build read 19840. In one boot at the declared 49152 the line read `used=22368`. `just zenoh_stack_boot_check` judges the line: `used` must exceed `above` and must not exceed the declared stack. The
+earlier build read 19840. In one boot at the declared 49152 the line read `used=22368`. In one boot of `sel4-zenoh-service-four` at the declared 65536, with the heap link and `ServerV2`, it read `used=34448`, and `just zenoh_stack_compositions_check` read the same figure in `sel4-zenoh-service` and `sel4-zenoh-service-fault`. Those compositions declare 12-byte samples, so no boot of them moved a large one. `just zenoh_stack_boot_check` judges the line: `used` must exceed `above` and must not exceed the declared stack. The
 judge does not pin the number. The image builds in release with `opt-level = "s"`, so the figure is not the host test's figure.
 The service prints the line in every composition that runs it. `just zenoh_stack_compositions_check` boots
 `sel4-zenoh-service` and `sel4-zenoh-service-fault` and judges the line in each. It requires the line to be the last line of the
@@ -513,8 +515,11 @@ session or stream byte. A publication that the stream does not take is answered 
 two offers leaves the link open after 16 refused offers. The holder is told the publication failed, although the frame stays
 queued. No test shows whether a later pump delivers it. A host test of the roster replays
 eight scripted scenarios of a holder that dies, never attaches or never detaches. A host test measures the stack. At the built
-size of 4 holders and 6 rows the need is about 24900 bytes. At 4 holders, 6 rows and 64-byte samples it is about 26100 bytes.
-The declared stack is 49152 bytes. The measured depth of the call path varies by tens of bytes between runs, and the judge
+size of 4 holders and 6 rows, with the heap link, `ServerV2`, and samples of 8176 bytes, the need is 50152 bytes: frames of 15822
+bytes and a depth of 34330. The sample size does not change it, because the arena, the heap and the stages are statics of the
+component, and the stated size of 64-byte samples measures the same. The figure leaves out the 4096-byte copy of the data page
+that `drive` holds in `holders.rs`, which the host test does not run; with it the need is 54248 bytes by arithmetic.
+The declared stack is 65536 bytes, which is what the runtime reserves. The measured depth of the call path varies by tens of bytes between runs, and the judge
 bounds it and does not pin it. The measurement is a debug build on x86_64 and covers the frames of the core, the link, the
 server and the arrays of `main`.
 
@@ -542,8 +547,12 @@ Known limits of the component:
 - A configuration judged by `contracts/zenoh-link-limits/v1` cannot declare more than one local subscription. Version 3 of
   that contract adds `localSubscriptions` beside `maxRuns`. The component opens its link with `SERVICE`, a constant of
   `zenoh_link_limits_v3` that the contract's decoder accepts. The configuration declares 2 keys, 2 subscribers of the peer
-  and 3 local subscriptions. The service announces a batch of 514 bytes in its INIT, where it announced 512. Its link type
-  declares 2 aliases. No component reads a version 3 record file, and `zenoh-peer`, `zenoh-rmw-peer` and `lidar-publisher`
+  and 3 local subscriptions. It is a heap configuration of one run: a batch of 2048 bytes, samples of up to 8176 bytes, a
+  reassembly timeout of 5000 ms, a heap of 75123 bytes, and a stack of 65536 bytes. The service announces that batch in its
+  INIT. Its link type declares 2 aliases and copies no payload into a notice. The arena, the heap and one stage for each holder
+  are `static mut` arrays of the component, sized at build, and `holders.rs` answers every request with `ServerV2`. The
+  service builds for samples of 8176 bytes whatever sample size the generation declares: it honors a smaller declaration and
+  does not size its cells from it. No boot has moved a sample above 12 bytes through it. No component reads a version 3 record file, and `zenoh-peer`, `zenoh-rmw-peer` and `lidar-publisher`
   keep their own `Params`.
 - A publisher receives its own publications, and a holder cannot exclude them. Lazy declaration and reliable delivery with
   credits are not implemented. [The decision record](../decisions/zenoh-service.md) gives the reasons.
