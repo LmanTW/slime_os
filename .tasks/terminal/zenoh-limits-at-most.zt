@@ -1,0 +1,38 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c3d4-5e6f-7a81-92b3-c4d5e6f70811" "zenoh-limits-at-most" "zenoh-service-core"
+  "The Zenoh service honors a declared sample size at or below its ceiling"
+  "`Limits::honored_by` requires a generation's `sample_bytes` to equal the service's ceiling, and `ring_slots` to equal it too. The service is built for 8176-byte samples, and every composition declares 12, so the service would refuse every composition at boot. The core takes its cell size at run time and sizes the arena from it, so a declaration below the ceiling can be honored. The ring depth is a const generic of the core, so it stays equal. No bound target runs the proto unit test of this rule today. This item adds a target that does.")
+  with {
+    intent = #active;
+    owns = {
+      "components/proto/src/zenoh_service_limits.rs";
+      "scripts/lib/zenoh_limits_honor_exam.py";
+    };
+    nonGoals = {
+      h.nonGoal "The service. `main.rs` keeps its ceilings and its call of `honored_by`. The wiring item changes them." h.agentDefault;
+      h.nonGoal "A ring depth below the ceiling. The core fixes it in its type, so `honored_by` keeps requiring it equal." h.agentDefault;
+      h.nonGoal "The limits record, its contract and the `zenoh_service_limits_check` slice. The record and its bounds do not change." h.agentDefault;
+      h.nonGoal "That the service sizes its cell from the declaration. The wiring item builds the parameters from the declared limits and shows it on a boot." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-sample-below-the-ceiling-is-honored"
+        "`honored_by` returns true for a declaration whose `sample_bytes` is at most the ceiling's, and false for one above it. It still returns false for any other limit above its ceiling, and for a `ring_slots` that differs from the ceiling's."
+        { "zenoh_service_limits_honor_check"; };
+      h.req "the-honor-test-is-bound"
+        "The recipe `zenoh_service_limits_honor_check` runs the test `zenoh_service_limits::tests::the_honor_exam` alone, with `--lib` and `--exact`, on `slime-proto`. The judge sends the test two sets of ceilings through `ZENOH_LIMITS_HONOR_RUNS`, one case for each limit above and below its ceiling. The test builds each `Limits` from what it reads and prints the verdict of `honored_by` for each. The judge reads the 32 lines it prints, and refuses a run of two tests or of none."
+        { "zenoh_service_limits_honor_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 134 corrupted transcripts: a line missing or repeated, a verdict flipped or removed, the two runs swapped or doubled or cut to one, other ceilings, cases out of order or relabelled, and four wrong rules: the old rule that holds the sample size equal, one that honors a ring below its ceiling, one that never looks at the stack, and one that allows one over each ceiling."
+        { "zenoh_service_limits_honor_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_limits_honor_check" {
+        h.count "casesObserved" 32;
+        h.count "negativeControlsRefused" 134;
+      };
+    };
+  };
+
+item

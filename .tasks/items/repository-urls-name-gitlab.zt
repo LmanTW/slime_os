@@ -1,0 +1,62 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2ae2c-2d30-7619-b9da-c33f44deeea8" "repository-urls-name-gitlab" "quality"
+  "Every pinned source repository comes from the GitLab group"
+  "The submodules, the seL4 pins, the flake input and the SDK scripts name repositories of the GitHub account `iceice666`. The move makes those repositories private and read-only. A clone, a build or an SDK release that still names them then fails or reads a stale copy.")
+  with {
+    owns = {
+      ".gitmodules";
+      "sel4/pins.toml";
+      "flake.nix";
+      "flake.lock";
+      "specs/zutai.toml";
+      "deny.toml";
+      "scripts/build/build-component-sdk.py";
+      "scripts/build/publish-component-sdk.py";
+    };
+    nonGoals = {
+      h.nonGoal "Any pinned revision. Each repository keeps its commit, and only its location changes." h.agentDefault;
+      h.nonGoal "Whether each URL can be fetched. The exam reads tracked files only, and a fetch needs a credential." h.agentDefault;
+      h.nonGoal "A new evidence record after a commit that changes only a gitlink. The closure digest covers the files that pin the commit, not the gitlink itself." h.agentDefault;
+      h.nonGoal "The repositories of other owners, such as nixpkgs and rust-overlay." h.agentDefault;
+      h.nonGoal "The documentation, the CI files, the judge and the SDK checkers. A process change carries them." h.agentDefault;
+      h.nonGoal "The releases of the component SDK that are already published. Their records keep the GitHub location." h.agentDefault;
+    };
+    requirements = {
+      h.req "no-owned-file-names-the-github-account"
+        "No file under `owns` names a repository of the GitHub account `iceice666`, as a URL, as a flake reference or as an `owner` value."
+        { "repository_urls_check"; };
+      h.req "one-group-holds-every-repository"
+        "The five submodule URLs, the four `repository` values of `sel4/pins.toml`, the `url` of `specs/zutai.toml`, the `zutai` input of `flake.nix`, its two records in `flake.lock` and `DEFAULT_SDK_REPOSITORY` in the two SDK scripts are HTTPS URLs without credentials. The flake input is a block whose first attribute is `url`, a `git+https` URL string with a `rev`. They share one group on one host outside `github.com`, and each repository keeps its name. Every other remote location in a file under `owns` that ends in `/zutai`, `/seL4`, `/rust-sel4` or `/slime_os-component_sdk`, with or without `.git`, is in the same group. No other top-level table of `sel4/pins.toml` has a `repository` key."
+        { "repository_urls_check"; };
+      h.req "each-pin-names-its-submodule"
+        "Each `repository` of `sel4/pins.toml`, the `url` of `specs/zutai.toml`, and the `zutai` input in `flake.nix` and `flake.lock` equal the URL of the submodule they pin. The gitlink of each submodule equals the commit that its pins name."
+        { "repository_urls_check"; };
+      h.req "no-git-source-is-allowed"
+        "The `[sources]` table of `deny.toml` denies unknown registries and unknown Git sources, holds `allow-git` as an empty list, and sets no other key. `Cargo.lock` names no Git source."
+        { "repository_urls_check"; };
+    };
+    acceptance = {
+      h.observed "repository_urls_check";
+    };
+    decisions = {
+      h.decided "the-flake-input-stays"
+        "`flake.nix` keeps the `zutai` input and names the GitLab repository."
+        "a probe on 2026-12-26 fetched the pinned commit from GitLab with the content hash that `flake.lock` already records. Without the input, the judge and the work-item gates would need the submodule and a Rust toolchain"
+        (h.acceptedDefault "Claude Code session, 2026-12-26: the owner accepted the proposal that the flake input names GitLab")
+        { "each-pin-names-its-submodule"; };
+      h.decided "both-git-sources-go"
+        "`deny.toml` loses the `zutai` and the `dango` entry."
+        "`Cargo.lock` names no Git source, so neither entry allows anything"
+        (h.acceptedDefault "Claude Code session, 2026-12-26: the owner accepted the proposal that both Git sources are removed")
+        { "no-git-source-is-allowed"; };
+      h.decided "no-host-name-in-the-item"
+        "The item and its exam do not name the GitLab host. The exam requires one shared host and group."
+        "the repository on GitHub is public until the move"
+        h.agentDefault
+        { "one-group-holds-every-repository"; };
+    };
+  };
+
+item

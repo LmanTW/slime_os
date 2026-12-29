@@ -479,6 +479,14 @@ test_sel4_root:
 link_peer_check:
     python3 scripts/check/check-link-peer.py
 
+# Where the build fetches its own repositories from: the submodules, the pins, the flake input and the SDK
+# scripts name one group, on a host other than github.com, and `deny.toml` allows no Git source. The inputs are
+# every file the checker reads. A gitlink has no blob, so the closure digest does not cover one.
+[group('quality')]
+[metadata("inputs", ".gitmodules", "sel4/pins.toml", "flake.nix", "flake.lock", "specs/zutai.toml", "deny.toml", "Cargo.lock", "scripts/build/build-component-sdk.py", "scripts/build/publish-component-sdk.py")]
+repository_urls_check:
+    python3 scripts/check/check-repository-urls.py
+
 [group('quality')]
 ruff:
     ruff check scripts/

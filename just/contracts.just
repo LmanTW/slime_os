@@ -175,8 +175,10 @@ closure_derivation_check:
 # Image attestations: in a scratch clone with a bare remote, scripts/build/attest-system-images.py attests
 # sel4-channel, survives a concurrent writer, reproduces its digests at a later commit, and refuses an
 # attested commit, an unknown closure, a dirty input and a mismatched note; --check judges the notes; the
-# nightly workflow runs it as declared. The expectation is scripts/lib/image_attestation_exam.py.
+# GitLab job runs it as declared. The expectation is scripts/lib/image_attestation_exam.py. The inputs are the job
+# file, the writer, and the modules and the schema that the writer reads.
 [group('contracts')]
+[metadata("inputs", ".gitlab/ci/image-attestations.yml", "scripts/build/attest-system-images.py", "scripts/build/build-system-image.py", "scripts/lib/component_sdk.py", "scripts/lib/image_attestation_contract.py", "scripts/lib/system_image_closure.py", "contracts/image-attestation/v1/schema.zt")]
 image_attestation_check:
     python3 scripts/check/check-image-attestations.py
 

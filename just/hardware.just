@@ -760,6 +760,14 @@ zenoh_service_client_abort_check:
 zenoh_service_server_v2_check:
     python3 scripts/check/check-zenoh-profile0.py --slice server-v2
 
+# Judges which declared limits a Zenoh service honors. The rule is `Limits::honored_by` in `slime-proto`: every limit is at
+# most its ceiling, and the ring depth equals it, because the core fixes the ring depth in its type. A sample size below the
+# ceiling is honored. The judge reads what the Rust test prints, one line for each declaration it asked about. The
+# expectation is scripts/lib/zenoh_limits_honor_exam.py. The recipe fails until the implementation lands.
+[group('hardware')]
+zenoh_service_limits_honor_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice limits-honor
+
 # Judges the Zenoh service core over a link. The core queues a declaration or a publication through the
 # link's single send slot and delivers to its rings after the slot flushed. The judge reads what the Rust
 # test prints. The expectation is scripts/lib/zenoh_service_link_exam.py. The subscribers, links and
@@ -915,8 +923,8 @@ zenoh_lease_start_check:
     python3 scripts/check/check-zenoh-profile0.py --slice lease-start
 
 # Judges the TLS dependency of the Zenoh transport before any link uses it. `slime-components` must build for
-# aarch64-unknown-none with and without its `tls` feature, `cargo deny check` must report no error under the policy of
-# `deny.toml` as it stood when the exam was written, and only the component library may declare the TLS crates, as
+# aarch64-unknown-none with and without its `tls` feature, `cargo deny check` must report no error under the
+# `deny.toml` policy that the exam pins, and only the component library may declare the TLS crates, as
 # optional dependencies that no workspace member enables. The expectation is scripts/lib/zenoh_tls_dependency_exam.py.
 # It needs the crates from a registry, so the recipe is explicit and in no aggregate. It fails until a TLS stack
 # builds and passes `cargo deny`.

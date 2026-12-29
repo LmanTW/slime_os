@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2bb4f-4fe0-7329-86ac-7c4b0b23114c" "zenoh-link-heap
   "The link exams accept the Zenoh service's link as a heap link"
   "The stack exam and the link v3 reader exam each pin the service's `Link` alias to a fixed link of the framed 514 bytes with 12-byte samples. The reader exam also pins a fixed configuration, a `fixed` parameters line and a case that expects a fixed link with a run to be refused. A heap link of a batch of 2048 with 8176-byte samples, one run and a reassembly timeout of 5000 ms fails each of these. The wiring item replaces the service's fixed link with that heap link. Both exams must pass before and after it, so each reads the alias in `main.rs` and judges the link that the component holds.")
   with {
+    intent = #active;
     depends = {
       "01a2b74e-d3de-71a4-846c-67ab6d73eb1f";
       "01a20854-dd6d-7325-a645-1853023d6ec4";
