@@ -15,6 +15,7 @@ item :: s.Item = (h.task "01a2d9c0-3b7e-7f14-a5c2-8d6e1f0b9a42" "zenoh-service-h
     owns = {
       "components/services/zenoh-service/**";
       "components/lib/src/zenoh_link_limits_v3.rs";
+      "components/lib/src/zenoh_link_limits_v3_tests.rs";
       "components/lib/src/zenoh_service_stack.rs";
       "contracts/component-spec/v1/components/zenoh-service.zti";
       "contracts/system-spec/v1/systems/sel4-zenoh-service*.zti";
