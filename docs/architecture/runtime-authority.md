@@ -245,7 +245,7 @@ instance that may read it.
 |---|---|
 | `entropy-authority/v1` | the instance named `entropy-service` |
 | `zenoh-service-grants-table/v1`, `zenoh-service-limits/v1` | the instance named `zenoh-service` |
-| `network-destination/v1`, `network-interface/v1`, `network-application/v4` | the instance named `network-service` |
+| `network-destination/v1`, `network-interface/v1`, `network-application/v5` | the instance named `network-service` |
 | `block-authority/v1` | every instance of the executable `virtio-blk-driver` or `xhci-driver` |
 
 - **Builder.** `build_resource_readers` in `scripts/build/generation_resources.py`
