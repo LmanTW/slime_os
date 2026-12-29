@@ -33,7 +33,7 @@ use slime_rt::{
     resolve_binding, shared_buffer_loan_map, yield_now,
 };
 
-use crate::{BLOCK_BYTES, Bot, Controller, DMA_SLOT, fail};
+use crate::{BLOCK_BYTES, Bot, Controller, DMA_SLOT, Fault, fail};
 
 /// The client's peer endpoint: after the four hardware grants.
 const PEER_SLOT: u32 = 4;
@@ -292,7 +292,16 @@ fn drain(
                     false,
                 );
                 let _ = io_request_settle(DMA_SLOT, service.data, id);
-                let ok = outcome.status == 0 && outcome.length == bytes;
+                // A transfer that fails, or a status wrapper that does not
+                // answer the command, ends the command as a failed status does.
+                let (ok, detail, reason): (bool, u64, &[u8]) = match &outcome {
+                    Ok(outcome) => (
+                        outcome.status == 0 && outcome.length == bytes,
+                        u64::from(outcome.status),
+                        b"read failed",
+                    ),
+                    Err(Fault(reason)) => (false, 0, reason),
+                };
                 let status = if ok { STATUS_OK } else { STATUS_DEVICE_ERROR };
                 let settled = service
                     .outstanding
@@ -317,16 +326,11 @@ fn drain(
                         id,
                         STATUS_DEVICE_ERROR,
                         0,
-                        reply(
-                            request.op,
-                            0,
-                            DEVICE_STATUS_IO_ERR,
-                            u64::from(outcome.status),
-                        ),
+                        reply(request.op, 0, DEVICE_STATUS_IO_ERR, detail),
                     );
                     // The driver recovers no failed command, so it answers
                     // this one and stops serving.
-                    stop(xhci, service, b"read failed");
+                    stop(xhci, service, reason);
                 }
             }
             _ => {

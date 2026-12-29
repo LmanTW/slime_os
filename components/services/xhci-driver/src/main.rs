@@ -728,6 +728,11 @@ struct Outcome {
     length: usize,
 }
 
+/// A command the bulk-only transport could not carry to its status: the
+/// reason, as `fail` prints it. A served read answers its client and calls
+/// `block::stop` with it; the storage stage, which serves no ring, exits.
+struct Fault(&'static [u8]);
+
 impl Bot<'_> {
     fn command(&mut self, xhci: &mut Controller, block: &[u8], length: usize) -> Outcome {
         if length > BLOCK_MAX {
@@ -735,11 +740,13 @@ impl Bot<'_> {
         }
         let buffer = xhci.iova + BLOCK as u64;
         self.command_into(xhci, block, length, buffer, true)
+            .unwrap_or_else(|Fault(reason)| fail(reason))
     }
 
     /// One command whose data stage of `length` bytes lands at device address
     /// `buffer`. The driver clears `BLOCK` before its own reads; a client's
-    /// buffer is the client's to clear.
+    /// buffer is the client's to clear. A failed transfer, a short status
+    /// wrapper, or one that does not answer this command is a `Fault`.
     fn command_into(
         &mut self,
         xhci: &mut Controller,
@@ -747,7 +754,7 @@ impl Bot<'_> {
         length: usize,
         buffer: u64,
         own: bool,
-    ) -> Outcome {
+    ) -> Result<Outcome, Fault> {
         if block.len() > 16 {
             fail(b"command too long");
         }
@@ -763,33 +770,33 @@ impl Bot<'_> {
         cbw[15..15 + block.len()].copy_from_slice(block);
         let out = self.storage.bulk_out.dci();
         let input = self.storage.bulk_in.dci();
-        xhci.bulk(self.slot, out, CBW, CBW_BYTES, false);
+        xhci.bulk(self.slot, out, CBW, CBW_BYTES, false)?;
 
         let mut carried = 0;
         if length != 0 {
             if own {
                 dma_bytes()[BLOCK..BLOCK + length].fill(0);
             }
-            carried = xhci.bulk_at(self.slot, input, buffer, length, true);
+            carried = xhci.bulk_at(self.slot, input, buffer, length, true)?;
         }
         dma_bytes()[CSW..CSW + CSW_BYTES].fill(0);
-        if xhci.bulk(self.slot, input, CSW, CSW_BYTES, false) != CSW_BYTES {
-            fail(b"short command status");
+        if xhci.bulk(self.slot, input, CSW, CSW_BYTES, false)? != CSW_BYTES {
+            return Err(Fault(b"short command status"));
         }
         let csw = &dma_bytes()[CSW..CSW + CSW_BYTES];
         if u32::from_le_bytes([csw[0], csw[1], csw[2], csw[3]]) != CSW_SIGNATURE
             || u32::from_le_bytes([csw[4], csw[5], csw[6], csw[7]]) != self.tag
         {
-            fail(b"command status does not match");
+            return Err(Fault(b"command status does not match"));
         }
         let residue = u32::from_le_bytes([csw[8], csw[9], csw[10], csw[11]]) as usize;
         if residue != length - carried {
-            fail(b"command residue does not match");
+            return Err(Fault(b"command residue does not match"));
         }
-        Outcome {
+        Ok(Outcome {
             status: csw[12],
             length: carried,
-        }
+        })
     }
 }
 
@@ -1163,8 +1170,16 @@ impl Controller {
 
     /// One bulk transfer of `length` bytes at DMA offset `at` on endpoint
     /// `dci`, waited for. Returns the bytes it carried: fewer than `length`
-    /// only when `short` allows a short packet.
-    fn bulk(&mut self, slot: u8, dci: u32, at: usize, length: usize, short: bool) -> usize {
+    /// only when `short` allows a short packet. Any other completion is a
+    /// `Fault`.
+    fn bulk(
+        &mut self,
+        slot: u8,
+        dci: u32,
+        at: usize,
+        length: usize,
+        short: bool,
+    ) -> Result<usize, Fault> {
         self.bulk_at(slot, dci, self.iova + at as u64, length, short)
     }
 
@@ -1172,7 +1187,14 @@ impl Controller {
     /// this driver's own DMA account mapped. A TRB's buffer must not cross a
     /// 64 KiB boundary, so the transfer is one TRB per 64 KiB segment, chained,
     /// with an interrupt on the last alone.
-    fn bulk_at(&mut self, slot: u8, dci: u32, buffer: u64, length: usize, short: bool) -> usize {
+    fn bulk_at(
+        &mut self,
+        slot: u8,
+        dci: u32,
+        buffer: u64,
+        length: usize,
+        short: bool,
+    ) -> Result<usize, Fault> {
         const SEGMENT: u64 = 0x1_0000;
         let end = buffer + length as u64;
         let count = if length == 0 {
@@ -1216,10 +1238,10 @@ impl Controller {
         match event.completion() {
             COMPLETION_SUCCESS if residue == 0 => {}
             COMPLETION_SHORT_PACKET if short && residue <= length => {}
-            _ => fail(b"bulk transfer failed"),
+            _ => return Err(Fault(b"bulk transfer failed")),
         }
         fence(Ordering::Acquire);
-        length - residue
+        Ok(length - residue)
     }
 
     /// Queue one 8-byte interrupt IN transfer and ring its doorbell. Returns

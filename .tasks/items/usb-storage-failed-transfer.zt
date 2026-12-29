@@ -5,7 +5,7 @@ item :: s.Item = (h.bug "01a258b1-8303-7f74-a517-573282848e42" "usb-storage-fail
   "A failed transfer of a served read stops the xHCI driver without stopping the controller"
   "While the xHCI driver serves its block ring, a failed command status takes block::stop, but a failed bulk transfer or a status wrapper the driver refuses exits through fail. That exit settles no request, signals no client and leaves the controller running. When QEMU's stick fails a served read, the driver exits on the status wrapper's residue and QEMU's trace records no controller stop.")
   with {
-    intent = #planned;
+    intent = #active;
     depends = {
       "01a25570-bb61-7275-9b92-49ac17176b3f";
     };
