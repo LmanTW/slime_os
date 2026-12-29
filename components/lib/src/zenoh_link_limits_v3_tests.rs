@@ -86,7 +86,11 @@ fn the_reader_exam() {
             "subscribers-over-keys",
             changed(|l| l.lanes.limits.max_subscribers = 3),
         ),
-        ("fixed-with-runs", changed(|l| l.lanes.max_runs = 1)),
+        // The last case is the one a link of the other mode refuses: a fixed link with a run, or a heap link with none.
+        match limits.mode {
+            Mode::Fixed => ("fixed-with-runs", changed(|l| l.lanes.max_runs = 1)),
+            Mode::Heap => ("heap-with-no-runs", changed(|l| l.lanes.max_runs = 0)),
+        },
     ];
     for (label, candidate) in cases {
         line(&format!("case {label} {}", name(candidate.check())));

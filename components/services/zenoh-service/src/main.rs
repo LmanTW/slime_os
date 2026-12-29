@@ -25,7 +25,7 @@ use slime_components::zenoh_node::{self as node, Connection, Stream};
 use slime_components::zenoh_profile0::session::{Config, Role};
 use slime_components::zenoh_service::Core;
 use slime_components::zenoh_service::{OverLink, Row};
-use slime_components::zenoh_service_server::Server;
+use slime_components::zenoh_service_server_v2::{STAGE_BYTES, ServerV2};
 use slime_proto::network_service as net;
 use slime_proto::zenoh_service_grants_table::Table;
 use slime_proto::zenoh_service_grants_table_wire as grants;
@@ -40,12 +40,13 @@ slime_rt::entry!(main);
 
 /// What the service was built to hold. `Core` is sized by them, so the generation's grants may hold at most `ROWS` rows
 /// for at most `HOLDERS` holders. The generation declares its own limits. A declaration above any of these is refused at
-/// start, and so is one below `SLOTS` or `PAYLOAD`, which the core cannot enforce.
+/// start, and so is one below `SLOTS`, which the core cannot enforce. A sample size below `PAYLOAD` is honored by the limits
+/// record, and the service holds samples of `PAYLOAD` bytes.
 pub const HOLDERS: usize = 4;
 pub const ROWS: usize = 6;
 pub const SLOTS: usize = 4;
-pub const PAYLOAD: usize = 12;
-const STACK_BYTES: u32 = 49152;
+pub const PAYLOAD: usize = 8176;
+const STACK_BYTES: u32 = 65536;
 /// The cursor of the grants read that returns the limits record and no row.
 const ZENOH_LIMITS_CURSOR: usize = limits_wire::LIMITS_CURSOR;
 const CEILINGS: Ceilings = Ceilings {
@@ -66,9 +67,17 @@ const CLOSE_PUMPS: usize = 64;
 
 /// The bytes of every ring slot's cell, and the cell of a publication waiting for the link. The core stores no payload.
 const ARENA_BYTES: usize = (HOLDERS * SLOTS + 1) * PAYLOAD;
+/// The heap the link joins fragments in: what the arithmetic of `SERVICE` requires, which its configuration declares.
+const HEAP_BYTES: usize = SERVICE.lanes.limits.heap_bytes as usize;
+
+// The arena, the reassembly heap and the stage of each holder are sized at build, and none is in the frame of `main`: together
+// they are many times the stack the component declares. `main` takes each once.
+static mut ARENA: [u8; ARENA_BYTES] = [0; ARENA_BYTES];
+static mut HEAP: [u8; HEAP_BYTES] = [0; HEAP_BYTES];
+static mut STAGES: [[u8; STAGE_BYTES]; HOLDERS] = [[0; STAGE_BYTES]; HOLDERS];
 
 type Holders<'k> = Core<'k, HOLDERS, SLOTS, ROWS>;
-pub type Link<'a, 'b> = LinkOf<Stream<Wire<'a, 'b>>, 514, 2, 5, 129, PAYLOAD, 8, 4>;
+pub type Link<'a, 'b> = LinkOf<Stream<Wire<'a, 'b>>, 2048, 2, 5, 129, 0, 8, 4>;
 
 /// One connection of the network service, driven without blocking.
 pub struct Wire<'a, 'b> {
@@ -118,8 +127,8 @@ fn main(_startup_arg: u32) {
         fail(b"limits length");
     }
     let limits = Limits::decode(&record).unwrap_or_else(|_| fail(b"limits decode"));
-    // The core's ring depth and sample size are fixed in its types, so a record that declares less than they are cannot be
-    // enforced. It is refused, as one that declares more is.
+    // The core's ring depth is fixed in its type, so a record that declares less than it cannot be enforced. It is refused, as
+    // one that declares more is. A smaller sample size is honored.
     if !limits.honored_by(&CEILINGS) {
         fail(b"limits the service cannot honor");
     }
@@ -173,12 +182,15 @@ fn main(_startup_arg: u32) {
     let clock = TickClock::new(rate, base).unwrap_or_else(|_| fail(b"clock rate too slow"));
     let params = SERVICE.params();
     let mut core = Holders::new(live, [0xe0; 16], &params).unwrap_or_else(|_| fail(b"grants core"));
-    let mut arena = [0u8; ARENA_BYTES];
+    // SAFETY: `main` runs once, on one thread, and these are the only references to the three statics.
+    let arena = unsafe { &mut *core::ptr::addr_of_mut!(ARENA) };
+    let heap = unsafe { &mut *core::ptr::addr_of_mut!(HEAP) };
+    let stages = unsafe { &mut *core::ptr::addr_of_mut!(STAGES) };
     if arena.len() < core.arena_bytes() {
         fail(b"arena");
     }
     let mut over = OverLink::new();
-    let mut server = Server::<HOLDERS>::new();
+    let mut server = ServerV2::<HOLDERS>::new();
 
     let notifications = NetworkNotifications {
         request_signal: binding(b"notification:zenoh-network-request+signal"),
@@ -223,7 +235,9 @@ fn main(_startup_arg: u32) {
     };
     holders::serve(
         &mut core,
-        &mut arena,
+        arena,
+        heap,
+        stages,
         &mut over,
         &mut server,
         &mut link,
@@ -235,7 +249,7 @@ fn main(_startup_arg: u32) {
     if link.close(handle, 0).is_ok() {
         for _ in 0..CLOSE_PUMPS {
             let now = clock.millis(monotonic_read().unwrap_or_else(|_| fail(b"clock read")));
-            let _ = link.pump(handle, now as u64);
+            let _ = link.pump_with(handle, now as u64, heap);
             if !link.send_pending() {
                 break;
             }
