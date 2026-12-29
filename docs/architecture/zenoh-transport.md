@@ -402,9 +402,10 @@ object `zenoh-limits` from that declaration, so it has no flag. The builder enco
 a number of rows. `graph_runtime/services.rs` has its own branch for it, because the row branch would slice a count of
 168-byte rows. The caller gate and the record's own checks are the same as for rows, and a record that does not decode is
 not served. The service reads the record before the rows and refuses to start when a limit is above what it was built to
-hold, or when the ring depth or the sample size is below it. The ring depth is a constant of the core's type. The sample
-size is the session's payload bound, which the link configuration `SERVICE` and the `Link` type fix, and the core's cells
-must equal it, so a smaller declaration cannot be enforced. The builder checks each limit against its bound and does not check the stack against the rows. The service checks the
+hold, or when the ring depth is not equal to it (`Limits::honored_by`). The ring depth is a constant of the core's type, so
+a smaller declaration cannot be enforced. Every other limit may be below its ceiling, and the service accepts it. The
+service does not yet size its cells from the declaration: `main.rs` builds its ceilings with a sample size of 12 bytes,
+the session's payload bound, so a smaller sample size is accepted and not enforced. The builder checks each limit against its bound and does not check the stack against the rows. The service checks the
 declared stack against its own, and `zenoh-service-grants/v1` is not a generation input.
 
 The server half (`components/lib/src/zenoh_service_server.rs`) answers the client protocol of
