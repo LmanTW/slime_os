@@ -47,18 +47,23 @@ def require_tests(output: str) -> None:
 
 
 def missing_test_control() -> int:
-    """A run with the exam's test missing must not be read as complete."""
+    """A run in which the exam's test did not run, failed or was ignored is not complete, and a run that passed with captured output
+    is. Each case is judged here and counted when it is judged, so the count moves with the cases."""
     done = "test result: ok. 1 passed; 0 failed; 0 ignored"
-    absent = "test tcp::other::a_test ... ok\n" + done
-    failed = "\n".join(f"test {name} ... FAILED" for name in exam.TESTS) + "\ntest result: FAILED. 0 passed; 1 failed"
-    present = "\n".join(f"test {name} ... [net-exam] x" for name in exam.TESTS) + "\nok\n" + done
-    if all(name in exam.tests_passed(absent) for name in exam.TESTS):
-        fail("control: a run with the exam's test missing was read as complete")
-    if all(name in exam.tests_passed(failed) for name in exam.TESTS):
-        fail("control: a run in which the exam's test failed was read as complete")
-    if not all(name in exam.tests_passed(present) for name in exam.TESTS):
+    name = exam.TESTS[0]
+    refused = 0
+    for label, output in (
+        ("missing", "test tcp::other::a_test ... ok\n" + done),
+        ("failed", f"test {name} ... FAILED\ntest result: FAILED. 0 passed; 1 failed; 0 ignored"),
+        ("ignored", f"test {name} ... ignored\ntest result: ok. 0 passed; 0 failed; 1 ignored"),
+        ("not run", "test result: ok. 0 passed; 0 failed; 0 ignored"),
+    ):
+        if exam.tests_complete(output):
+            fail(f"control: a run in which the exam's test was {label} was read as complete")
+        refused += 1
+    if not exam.tests_complete(f"test {name} ... [net-exam] x\nok\n{done}"):
         fail("control: a run that passed the exam's test with captured output was read as incomplete")
-    return 2
+    return refused
 
 
 def main() -> int:

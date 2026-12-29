@@ -26,13 +26,13 @@ item :: s.Item = (h.task "01a2c11c-a32e-709d-bf5f-7f4ff5e920c9" "network-service
         "While two connections of a two-holder listener are open, a third connect is answered Exhausted. The recipe does not separate the row's accepted-socket limit from the engine's four sockets, which also bound it."
         { "network_service_peers_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 46 corrupted records before it judges the real run: transcript mutations and two runs in which the exam's test is missing or failed."
+        "The judge refuses 115 corrupted records before it judges the real run: transcript mutations and four runs in which the exam's test is missing, failed, ignored or not run."
         { "network_service_peers_check"; };
     };
     acceptance = {
       h.observedWhere "network_service_peers_check" {
-        h.count "casesObserved" 19;
-        h.count "negativeControlsRefused" 46;
+        h.count "casesObserved" 66;
+        h.count "negativeControlsRefused" 115;
       };
     };
     decisions = {
@@ -58,6 +58,15 @@ item :: s.Item = (h.task "01a2c11c-a32e-709d-bf5f-7f4ff5e920c9" "network-service
         h.agentDefault;
       h.knownLimit "network_service_peers_check"
         "A listener row of one holder that is read as a row of two holders behaves the same, because its second identity is zero and no holder has a zero identity. The decoder refuses a nonzero second identity on that row, so the mutant has no observable difference."
+        h.agentDefault;
+      h.knownLimit "network_service_peers_check"
+        "The accept-side peer check is not judged on its own. A connection reaches it only after the connect lookup admitted its holder, so an engine whose accept check admits every holder prints the same transcript. Judging it needs a foreign connection injected below the connect path, which this exam does not build. The accept by a holder that does not own the listener is judged."
+        h.agentDefault;
+      h.knownLimit "network_service_peers_check"
+        "A refusal is judged by its status, and not by the gate that refused it. The rows and grants are printed and compared, so a missing policy or grant cannot be the cause of a refusal here, but two peer checks that both answer Denied cannot be told apart."
+        h.agentDefault;
+      h.knownLimit "network_service_peers_check"
+        "The exam's rows live in the Rust test, which prints them for the exam to compare. A test that prints the right lines from rows it did not decode is not caught. The test builds the objects with the production decoders and prints what they returned."
         h.agentDefault;
       h.knownLimit "network_service_peers_check"
         "The exam drives the engine over a loopback device with a scripted clock. It does not boot, so the interaction of the service's request loop and the engine is judged by the existing network plane gates and not by this recipe."
