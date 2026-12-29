@@ -1,0 +1,147 @@
+#!/usr/bin/env bash
+# The commands of the Evidence jobs (`.gitlab/ci/evidence.yml`). Run it inside
+# the dev shell.
+#
+#   evidence plan <shards> <include-failing>   write build/evidence/shards.json
+#   evidence record <index>                    run and sign one shard, from 1
+#   evidence publish                           push every shard's records
+#   evidence witness                           sign and push done witnesses
+#   evidence closeout                          open closeout merge requests
+set -euo pipefail
+
+shards=build/evidence/shards.json
+superseded=build/evidence/superseded
+fetched=refs/remotes/origin/evidence
+https="$CI_SERVER_HOST/$CI_PROJECT_PATH.git"
+
+spec_ci() { python3 scripts/spec/ci "$@"; }
+
+# A failed fetch ends the job. Without the branch every target would be claimed.
+fetch() {
+  git fetch --no-tags "https://gitlab-ci-token:$CI_JOB_TOKEN@$https" \
+    "+refs/heads/evidence:$fetched" "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
+}
+
+# ssh and ssh-keygen refuse a private key that others can read.
+private() {
+  install -m 600 /dev/null "$2"
+  cat "$1" > "$2"
+}
+
+signing_key() {
+  private "${EVIDENCE_SIGNING_KEY:?this job has no signing key}" /tmp/evidence-key
+}
+
+# Publish build/observations and push. One retry, on top of what the branch then
+# holds: a push that is not a fast-forward is refused and never forced.
+push() {
+  private "${EVIDENCE_DEPLOY_KEY:?this job has no deploy key}" /tmp/evidence-deploy-key
+  local attempt ssh
+  ssh="ssh -i /tmp/evidence-deploy-key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes"
+  ssh="$ssh -o UserKnownHostsFile=${EVIDENCE_KNOWN_HOSTS:?this job has no SSH host keys}"
+  for attempt in 1 2; do
+    spec_ci --publish
+    if ! git rev-parse -q --verify refs/heads/evidence > /dev/null; then
+      echo "nothing to push"
+      return
+    fi
+    if GIT_SSH_COMMAND="$ssh" git push \
+      "ssh://git@$CI_SERVER_SHELL_SSH_HOST:$CI_SERVER_SHELL_SSH_PORT/$CI_PROJECT_PATH.git" \
+      refs/heads/evidence:refs/heads/evidence; then
+      return
+    fi
+    echo "push refused (attempt $attempt)"
+    fetch
+    git update-ref -d refs/heads/evidence
+  done
+  return 1
+}
+
+plan() {
+  mkdir -p build/evidence
+  if [ "$(git rev-parse "refs/remotes/origin/$CI_DEFAULT_BRANCH")" != "$CI_COMMIT_SHA" ]; then
+    echo "$CI_DEFAULT_BRANCH has moved past $CI_COMMIT_SHA"
+    touch "$superseded"
+    return
+  fi
+  local failing=()
+  if [ "$2" = true ]; then failing=(--include-failing); fi
+  spec_ci --plan "$1" --out "$shards" "${failing[@]}"
+  cat "$shards"
+}
+
+# Shard <index> as `<host class> <target>...`, or an empty line.
+shard() {
+  python3 -c 'import json, sys
+rows = json.load(open(sys.argv[1]))[int(sys.argv[2]) - 1:][:1]
+print(*(f"{row["host"]} {row["targets"]}" for row in rows))' "$shards" "$1"
+}
+
+# The runner's tag is `x86_64`, and it runs both host classes: the default class
+# `aarch64` names the targets that need no particular host. A class this list
+# lacks fails here, so it cannot run on the wrong host.
+record() {
+  local host targets
+  read -r host targets < <(shard "$1")
+  if [ -z "$host" ]; then
+    echo "no shard $1"
+    return
+  fi
+  case "$host" in
+    aarch64 | x86_64) echo "shard $1, host class $host, on $(uname -m)" ;;
+    *) echo "no runner for host class $host" >&2; return 1 ;;
+  esac
+  signing_key
+  # Produces build/sel4-prefix, which test_sel4_root and every plane expect.
+  just sel4_qemu_image_check
+  # One word per target.
+  # shellcheck disable=SC2086
+  spec_ci --runner ci --signer ci --key /tmp/evidence-key --targets $targets
+  # GitLab only warns about an artifact path that matches no file.
+  if ! ls build/observations/*.sig > /dev/null; then
+    echo "shard $1 recorded nothing" >&2
+    return 1
+  fi
+}
+
+publish() {
+  local first
+  first="$(shard 1)"
+  if [ -z "$first" ]; then
+    echo "nothing was claimed"
+    return
+  fi
+  push
+  fetch
+  python3 scripts/spec/status --unenforced
+}
+
+witness() {
+  signing_key
+  spec_ci --witness --signer ci --key /tmp/evidence-key
+  push
+}
+
+closeout() {
+  if [ -z "${CLOSEOUT_TOKEN:-}" ]; then
+    echo "no CLOSEOUT_TOKEN; the closeout bot is not configured"
+    return
+  fi
+  python3 scripts/spec/closeout --forge gitlab \
+    --remote "https://closeout:$CLOSEOUT_TOKEN@$https"
+}
+
+case "${1:-}" in
+  plan | record | publish | witness | closeout) ;;
+  *) echo "usage: evidence plan|record|publish|witness|closeout" >&2; exit 2 ;;
+esac
+if [ -e "$superseded" ]; then
+  echo "a newer Evidence pipeline covers this commit"
+  exit 0
+fi
+if [ "$1" != plan ] && [ ! -e "$shards" ]; then
+  echo "the plan left no shards" >&2
+  exit 1
+fi
+fetch
+"$@"

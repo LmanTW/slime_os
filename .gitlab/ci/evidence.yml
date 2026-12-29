@@ -1,0 +1,116 @@
+spec:
+  inputs:
+    include_failing:
+      description: Also re-run targets whose record at the current digest failed
+      type: boolean
+      default: false
+---
+# After a push to the default branch: run each claimed target, sign its record,
+# commit it to the `evidence` branch, sign done witnesses and open closeout merge
+# requests. The counterpart of `.github/workflows/evidence.yml`, which explains
+# each step. `.gitlab/ci/evidence` holds the commands.
+#
+# This file is a pipeline of its own, so `.gitlab-ci.yml` does not include it.
+# The parent pipeline starts it and holds one resource group until it ends: one
+# Evidence pipeline runs at a time. A run whose commit is no longer the head of
+# the default branch does nothing, because a newer run covers it.
+#
+# CI/CD variables of the project. All but the last are Protected and have the
+# environment scope `evidence`, so only a job below that names the environment,
+# on a protected branch, reads them:
+# - `EVIDENCE_SIGNING_KEY`, a file: the private key of principal `ci`.
+# - `EVIDENCE_DEPLOY_KEY`, a file: the deploy key that may push `evidence`.
+# - `CLOSEOUT_TOKEN`: the closeout bot's token. Without it, closeout is skipped.
+# - `EVIDENCE_KNOWN_HOSTS`, a file: the SSH host keys of the GitLab server.
+include:
+  - local: .gitlab/ci/slime-env.yml
+
+.evidence:
+  extends: .slime-env
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  interruptible: false
+  # The runner keeps a checkout and its caches for later jobs, those of a merge
+  # request included. A job here signs what it reads, so it uses neither.
+  cache: []
+  variables:
+    GIT_STRATEGY: clone
+    # Full history: `image_attestation_check` attaches notes to HEAD's ancestors.
+    GIT_DEPTH: "0"
+    GIT_SUBMODULE_STRATEGY: normal
+    # The CI lanes use up to four of these evaluations (`sel4-jobs.yml`).
+    SLIME_ZUTAI_JOBS: "2"
+
+evidence_plan:
+  extends: .evidence
+  stage: .pre
+  timeout: 2h
+  script:
+    - nix develop --command bash .gitlab/ci/evidence plan $EVIDENCE_SHARDS $[[ inputs.include_failing ]]
+  variables:
+    # At least the number of host classes, and equal to `parallel` below.
+    EVIDENCE_SHARDS: "3"
+  artifacts:
+    # The later jobs resolve the same closures, and this store holds them.
+    paths: [build/evidence, build/zutai-cache]
+    expire_in: 1 day
+
+# Three shards leave two of the runner's five job slots to merge requests.
+evidence_record:
+  extends: .evidence
+  stage: build
+  needs: [evidence_plan]
+  parallel: 3
+  timeout: 10h
+  environment: &evidence-variables
+    name: evidence
+    action: access
+  variables:
+    SLIME_ZUTAI_JOBS: "1"
+  script:
+    - nix develop --command bash .gitlab/ci/evidence record $CI_NODE_INDEX
+  artifacts:
+    when: always
+    paths: [build/observations]
+    expire_in: 7 days
+
+evidence_publish:
+  extends: .evidence
+  stage: test
+  needs: [evidence_plan, evidence_record]
+  # A failed shard does not hold back the records of the others.
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: always
+  timeout: 1h
+  environment: *evidence-variables
+  script:
+    - nix develop --command bash .gitlab/ci/evidence publish
+
+evidence_witness:
+  extends: .evidence
+  stage: deploy
+  needs:
+    - evidence_plan
+    - job: evidence_publish
+      artifacts: false
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: always
+  timeout: 1h
+  environment: *evidence-variables
+  script:
+    - nix develop --command bash .gitlab/ci/evidence witness
+
+evidence_closeout:
+  extends: .evidence
+  stage: .post
+  needs:
+    - evidence_plan
+    - job: evidence_witness
+      artifacts: false
+  timeout: 30m
+  environment: *evidence-variables
+  script:
+    # The shell the judge uses.
+    - nix develop .#spec --command bash .gitlab/ci/evidence closeout
