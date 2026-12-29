@@ -170,9 +170,10 @@ stay zero. A row of any other kind keeps both zero, so a row that admits one
 peer or none differs from its version 4 bytes only in the header's version
 word. The decoder refuses an object whose version word is 4. The builder
 writes the layout from the generated module
-`scripts/build/network_application_contract.py`, and it refuses a second peer
-that names no declared client, the listener, the first holder, a client row or
-an external listener, and a row with room for one socket.
+`scripts/build/network_application_contract.py`. It refuses a second peer on a
+client row, on an external listener or on a row with no first peer. It refuses
+a second peer that is the listener, is the first holder, or is not a declared
+loopback client row. It refuses a row of two holders with room for one socket.
 
 The network service does not serve the second holder yet. It still admits and
 connects by the first identity, so a row of two holders is decoded and not

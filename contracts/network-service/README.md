@@ -13,7 +13,7 @@ performs TCP I/O; a successful legacy endpoint request is not transport evidence
 The client resolves separate declared control and provisioning endpoints. The
 control endpoint is nontransferable; it carries the endpoint `OP_ATTACH` request
 with all operation fields zero. After admitting the binding declared by
-[`network-application/v4`](../network-application/README.md), the service allocates two distinct backing buffers through
+[`network-application/v5`](../network-application/README.md), the service allocates two distinct backing buffers through
 its explicit shared-buffer factory: one ring page and one 4096-byte payload page.
 It formats an IO0 ring with `QUEUE_SLOTS = 4`, then delegates a writable
 `SharedBufferLoan` for each page to the client on the provisioning endpoint,
@@ -276,7 +276,7 @@ after an orderly peer FIN and drainage of queued receive bytes. Applications
 must handle partial transfers and distinguish EOF from temporary unreadiness.
 
 Connect and close have ten-second deadlines. Each socket also carries the idle
-timeout its application row declares (`network-application/v4`, ten seconds
+timeout its application row declares (`network-application/v5`, ten seconds
 for a holder without a row): smoltcp aborts a connect, or an established
 connection with unacknowledged data or keep-alive on, that hears nothing from
 its peer for that long, with one reset. The engine records every connection's
