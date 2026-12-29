@@ -175,9 +175,21 @@ client row, on an external listener or on a row with no first peer. It refuses
 a second peer that is the listener, is the first holder, or is not a declared
 loopback client row. It refuses a row of two holders with room for one socket.
 
-The network service does not serve the second holder yet. It still admits and
-connects by the first identity, so a row of two holders is decoded and not
-acted on.
+The network service serves both holders. A connect to the listener's address
+and port finds the row when the connecting holder is either named holder, and
+any other holder is refused. The listener's accept admits a connection whose
+other end belongs to either named holder. A row of one holder behaves as it
+did. The service adds no bound of its own: the row's accepted-socket limit and
+its byte, timer and queue budgets bound the connections, and a third connection
+to a listener that holds two is refused with `Exhausted`. The engine has four
+sockets in all, and two connections take all four, so that refusal does not
+show the row's limit apart from the socket count.
+
+The host test `two_holder_listener_exam` drives the real engine over a loopback
+device and judges these answers. It does not judge the accept-side check on its
+own, because a connection reaches it only after the connect lookup admitted its
+holder. It does not boot, so the request loop is judged by the network plane
+gates.
 
 ## External listener
 
