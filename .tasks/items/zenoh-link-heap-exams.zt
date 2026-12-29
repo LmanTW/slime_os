@@ -28,13 +28,13 @@ item :: s.Item = (h.task "01a2bb4f-4fe0-7329-86ac-7c4b0b23114c" "zenoh-link-heap
         "Each exam reads the `Link` alias in `main.rs`. It accepts the fixed alias `LinkOf<Stream<Wire<'a, 'b>>, 514, 2, 5, 129, PAYLOAD, 8, 4>` or the heap alias `LinkOf<Stream<Wire<'a, 'b>>, 2048, 2, 5, 129, 0, 8, 4>`, once. The link line of the stack test and the configuration, parameters and case lines of the reader test follow the alias that `main.rs` holds. A transcript for the other alias is refused."
         { "zenoh_service_stack_check"; "zenoh_link_v3_reader_check"; };
       h.req "controls-are-refused"
-        "The stack judge refuses 158 corrupted records and sources: the 154 it refused before, and four for the heap link. The reader judge refuses 82 inputs: the 41 it refused before, 36 corruptions of a transcript of the heap configuration, and 5 for the mode: a heap transcript that names the fixed mode, a heap one byte under, no timeout, and each configuration judged with the other's cases."
+        "The stack judge refuses 163 corrupted records and sources: the 154 it refused before, four for the heap link, and five for the built payload, 12 or 8176. The reader judge refuses 82 inputs: the 41 it refused before, 36 corruptions of a transcript of the heap configuration, and 5 for the mode: a heap transcript that names the fixed mode, a heap one byte under, no timeout, and each configuration judged with the other's cases."
         { "zenoh_service_stack_check"; "zenoh_link_v3_reader_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_service_stack_check" {
         h.count "casesObserved" 12;
-        h.count "negativeControlsRefused" 158;
+        h.count "negativeControlsRefused" 163;
       };
       h.observedWhere "zenoh_link_v3_reader_check" {
         h.count "casesObserved" 14;
