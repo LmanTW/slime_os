@@ -5,7 +5,7 @@ item :: s.Item = (h.task "01a2c172-7bf8-77e7-8df5-123a3e16d387" "zenoh-close-com
   "The graph link's comment on a full send slot names the test that holds it"
   "The doc comment of `GraphLinkOf::pump` in `components/lib/src/zenoh_rmw_link.rs` says the plain link has the same limit and that no test holds it. The item `zenoh-close-full-slot` landed `zenoh_link::close_full_tests`, which holds it for the plain link, the graph link and the link with the router role. The comment is now false. The judge classes a change of that file as implementation, and no `#active` item owns it.")
   with {
-    intent = #planned;
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_rmw_link.rs";
     };

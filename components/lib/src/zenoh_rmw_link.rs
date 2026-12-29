@@ -488,10 +488,11 @@ impl<
 
     /// Drives the link once: flush, read, decode and reply, then check the lease.
     ///
-    /// One send slot holds one batch. When the lease runs out while the slot is occupied, the link ends and
-    /// the graph is emptied, but the CLOSE is not written: only a free slot queues it. A refusal that ends
-    /// the link has the same limit. The peer then finds out by its own lease. The plain link `zenoh_link`
-    /// has the same limit today, and no test here holds that.
+    /// One send slot holds one batch. A link that ends while the slot is occupied empties the graph and
+    /// writes the held batch and no CLOSE: only a free slot queues it, and a CLOSE is never queued after the
+    /// slot frees. This holds for a lease that runs out, a stream or session refusal, and a send that stalls
+    /// past `MAX_RETRIES`. The peer then finds out by its own lease. The plain link `zenoh_link` writes no
+    /// CLOSE once every slot of its window is full. `zenoh_link::close_full_tests` holds both.
     pub fn pump(&mut self, handle: GraphHandle, now_ms: u64) -> Result<PumpReport, GraphLinkError> {
         if handle.generation != self.generation {
             return Err(GraphLinkError::StaleHandle);
