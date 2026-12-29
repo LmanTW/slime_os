@@ -1932,8 +1932,7 @@ arm does not show that the node is running when the shell answers.
   application boundary, not the stack's wire, and the guest chooses what it
   prints. `sel4-zenoh-external` is the composition with a capture.
 - `sel4-zenoh`'s evidence is the nodes' own reports at the service boundary. Under
-  QEMU the corrected exam accepts the booted guest; see the plan for what was
-  observed and on which image.
+  QEMU the exam accepts the booted guest.
 - The external exam runs on QEMU user networking, not a physical NIC. Its translation
   of the guest's connection to the host's loopback is not the wire a real network
   shows. It covers one peer: `eclipse-zenoh` 1.0.0, peer mode, scouting and gossip off.

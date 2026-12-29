@@ -28,8 +28,8 @@ output. Nothing records whether a later rebuild of a commit gives the same bytes
    the git notes ref `refs/notes/image-attestations`. No pull request diff carries one. The host class is
    the default devShell derivation and `uname -m`.
 
-[`plans/system-image-closure-derivations.md`](../plans/system-image-closure-derivations.md) holds the
-model, the steps and the measurements.
+[`plans/system-image-closure-derivations.md`](../plans/system-image-closure-derivations.md) lists the
+steps, their work items and gates, and the part that is not implemented.
 
 ## Alternatives and trade-offs
 

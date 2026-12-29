@@ -98,6 +98,13 @@ A `Line` that overflows its capacity or is not UTF-8 is dropped whole rather
 than printed in part. The console relay component therefore no longer forwards
 a non-UTF-8 message to the root's refusal path.
 
+`just console_record_check` holds record ownership. It forces the root and the
+console dispatcher to contend in the actual source on the host, then boots the
+local network composition twenty times. The host contention is the evidence that
+a record is not split. The twenty boots are a regression check. Neither covers
+an SMP or MCS kernel, a producer at another priority, or output the kernel
+itself prints.
+
 ### Where the bytes go
 
 Every record of the root and of the console dispatcher leaves through
