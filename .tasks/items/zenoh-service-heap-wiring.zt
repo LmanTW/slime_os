@@ -1,0 +1,72 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2d9c0-3b7e-7f14-a5c2-8d6e1f0b9a42" "zenoh-service-heap-wiring" "zenoh-service-core"
+  "The Zenoh service builds its link and its storage for 8176-byte samples"
+  "The service holds a fixed link of the framed 514 bytes, 12-byte samples, an arena on the stack of `main`, and a declared stack of 49152 bytes. A holder cannot move a sample above 12 bytes through it. Lane B's `ServerV2` serves a sample of up to 8176 bytes in chunks, over a link that reassembles fragments, and it needs a heap and a stage for each holder. A host measure of the heap link with `ServerV2` put its need above 49152 bytes, and the runtime reserves 65536. This item wires the service: it replaces the fixed link with a heap link, takes the arena, the heap and the stages from statics, declares a stack of 65536, and serves every holder through `ServerV2`. The exams of the stack and the link accept both forms, so the strict recipe of this item is what fails until the service is wired.")
+  with {
+    depends = {
+      "01a2bb4f-4fe0-7329-86ac-7c4b0b23114c";
+      "01a2c3d4-5e6f-7a81-92b3-c4d5e6f70811";
+    };
+    supersedes = {
+      "01a2bb4f-4fe0-7329-86ac-7c4b0b23114c/controls-are-refused";
+    };
+    owns = {
+      "components/services/zenoh-service/**";
+      "components/lib/src/zenoh_link_limits_v3.rs";
+      "components/lib/src/zenoh_service_stack.rs";
+      "contracts/component-spec/v1/components/zenoh-service.zti";
+      "contracts/system-spec/v1/systems/sel4-zenoh-service*.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-zenoh-service*.zti";
+    };
+    nonGoals = {
+      h.nonGoal "`HOLDERS` and `ROWS`. They stay 4 and 6. Making them configurable is `zsc-7`." h.agentDefault;
+      h.nonGoal "The v1 `Server`, `ServerV2` and the client contract. `holders.rs` calls `ServerV2` for every request, and `ServerV2` answers a request of version 1 in version 1. Neither server changes here." h.agentDefault;
+      h.nonGoal "A ring depth below 4. The core fixes it in its type." h.agentDefault;
+      h.nonGoal "The `sampleBytes` of the four system specs. They declare 12, and `honored_by` accepts that under a ceiling of 8176. Their declared stack moves to 65536, because the boot judge and the four-holder judge require it to equal the component's." h.agentDefault;
+      h.nonGoal "That the service sizes its cells from the declared `sampleBytes`. It builds the parameters from the declaration through `Params::from_limits`. No committed composition declares below 12, so a smaller declaration is not shown on a boot here." h.agentDefault;
+      h.nonGoal "The exams of the stack and the link, and the boot exam's 35 controls. They accept both forms and are unchanged by this item." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-service-holds-the-wiring"
+        "The strict recipe reads 20 declarations. `main.rs` declares the heap alias `LinkOf<Stream<Wire<'a, 'b>>, 2048, 2, 5, 129, 0, 8, 4>`, `PAYLOAD` of 8176, `STACK_BYTES` of 65536, and the arena, the heap and the stages as `static mut` arrays. `SERVICE` is a heap configuration of a batch of 2048, 8176-byte samples and a stack of 65536. `holders.rs` takes `ServerV2`, pumps with the heap and drains with it. `main.rs` holds no fixed alias, no arena in its frame and no stack of 49152, `SERVICE` holds no fixed mode, and `holders.rs` holds no `Server` of version 1 and no pump without the heap. The recipe refuses the service as it was."
+        { "zenoh_service_heap_wiring_check"; };
+      h.req "the-link-is-judged-as-a-heap-link"
+        "The reader exam judges the configuration the Rust prints for `SERVICE` as a heap configuration, and the contract accepts it."
+        { "zenoh_link_v3_reader_check"; };
+      h.req "the-stack-covers-the-built-size"
+        "The stack exam judges the built size at a payload of 8176, over the heap link and the static arena, and its need is at most the declared 65536. It reads the form from `main.rs`."
+        { "zenoh_service_stack_check"; };
+      h.req "the-composition-declares-the-stack"
+        "The four system specs declare `stackBytes = 65536` in their `zenohLimits` and the component spec declares it for the service. The generation manifests derived from them and the closure sources are regenerated. The boot judge and the four-holder judge read `STACK_BYTES` from `main.rs` and require the specs to match."
+        { "zenoh_stack_boot_check"; "zenoh_service_four_check"; };
+      h.req "every-holder-is-served-through-server-v2"
+        "The four-holder composition boots and every exchange of the booted checks completes through `ServerV2`."
+        { "zenoh_service_booted_check"; "zenoh_service_four_check"; };
+      h.req "the-booted-stack-is-measured"
+        "The booted component prints its stack use against the declared 65536, and `used` is below the 61440 bytes the service paints."
+        { "zenoh_stack_boot_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_heap_wiring_check" {
+        h.count "casesObserved" 20;
+        h.count "negativeControlsRefused" 20;
+      };
+      h.observedWhere "zenoh_service_stack_check" {
+        h.count "casesObserved" 12;
+        h.count "negativeControlsRefused" 163;
+      };
+      h.observedWhere "zenoh_link_v3_reader_check" {
+        h.count "casesObserved" 14;
+        h.count "negativeControlsRefused" 82;
+      };
+      h.observed "zenoh_service_booted_check";
+      h.observed "zenoh_service_four_check";
+      h.observedWhere "zenoh_stack_boot_check" {
+        h.count "negativeControlsRefused" 35;
+      };
+    };
+  };
+
+item

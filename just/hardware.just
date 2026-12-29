@@ -768,6 +768,15 @@ zenoh_service_server_v2_check:
 zenoh_service_limits_honor_check:
     python3 scripts/check/check-zenoh-profile0.py --slice limits-honor
 
+# Judges that the Zenoh service is wired for 8176-byte samples over a heap link. The judge reads the declarations of `main.rs`,
+# `holders.rs` and `SERVICE`: the heap link, a payload of 8176, a stack of 65536, the arena, the heap and the stages as statics,
+# and the version 2 server with the heap. A declaration shows that code exists and not what it does, so the booted checks of the
+# same item show the rest. The expectation is scripts/lib/zenoh_heap_wiring_exam.py. The recipe fails until the implementation
+# lands, and the other exams of the stack and the link accept both forms.
+[group('hardware')]
+zenoh_service_heap_wiring_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice heap-wiring
+
 # Judges the Zenoh service core over a link. The core queues a declaration or a publication through the
 # link's single send slot and delivers to its rings after the slot flushed. The judge reads what the Rust
 # test prints. The expectation is scripts/lib/zenoh_service_link_exam.py. The subscribers, links and

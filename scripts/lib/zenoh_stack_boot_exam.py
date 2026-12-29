@@ -13,8 +13,9 @@ the facts below:
 * the line appears once, after every other line of the service;
 * `declared` is the `stackBytes` of the component spec and the `STACK_BYTES` of the service;
 * `span` is the depth the service paints, 61440 bytes. The `runtime-stack` fact pins the 65536 bytes the runtime reserves;
-* `used` is above `above`, so the run changed a painted byte, and at most `declared`. `declared` is below `span`, so the run did
-  not reach the end of the paint, and `used` is a measurement and not a bound.
+* `used` is above `above`, so the run changed a painted byte, and at most `declared`. `used` is below `span`, so the run did not
+  reach the end of the paint, and `used` is a measurement and not a bound. `declared` may be as large as the runtime's stack,
+  which is above `span`, so this is judged on `used` and not on `declared`.
 
 The number is one build profile on one composition. The host exam in `zenoh_stack_exam` measures a debug build on x86_64. This
 line measures the image the composition boots. Neither covers a run with more holders or a longer path.
@@ -107,7 +108,8 @@ def fact_controls() -> int:
         raise StackBootError(str(error)) from error
 
 
-def honest_line(used: int = 19840, span: int = PAINT_DEPTH, above: int = 14177, declared: int = DECLARED) -> str:
+def honest_line(used: int = 19840, span: int = PAINT_DEPTH, above: int = 14177, declared: int | None = None) -> str:
+    declared = DECLARED if declared is None else declared
     return f"[{SERVICE}] stack used={used} span={span} above={above} declared={declared}"
 
 
@@ -127,6 +129,7 @@ def judge(service: list[str]) -> tuple[int, int, int]:
     _need(declared == DECLARED, f"{SERVICE}: the stack line declares {declared} bytes, the component declares {DECLARED}")
     _need(span == PAINT_DEPTH, f"{SERVICE}: the paint spans {span} bytes, the service paints {PAINT_DEPTH}")
     _need(used > above, f"{SERVICE}: used {used} does not exceed the {above} bytes the paint does not cover, so the run changed no painted byte")
+    _need(used < span, f"{SERVICE}: used {used} reaches the end of the {span} bytes painted, so it is a bound and not a measurement")
     _need(used <= declared, f"{SERVICE}: the run used {used} bytes of stack and the component declares {declared}")
     return used, span, declared
 
@@ -150,14 +153,14 @@ def mutations() -> list[tuple[str, list[str]]]:
         ("used below the unpainted part", with_line(honest_line(used=14176))),
         ("used equal to the unpainted part", with_line(honest_line(used=14177))),
         ("used zero", with_line(honest_line(used=0))),
-        ("a declared stack of 65536", with_line(honest_line(declared=65536))),
+        ("a declared stack one byte above the component's", with_line(honest_line(declared=DECLARED + 1))),
         ("a declared stack of 24576", with_line(honest_line(declared=24576))),
         ("a span of 40448", with_line(honest_line(span=40448))),
         ("a span above the runtime stack", with_line(honest_line(span=65536 + 4096))),
         ("an unpainted part equal to the span", with_line(honest_line(above=PAINT_DEPTH))),
-        ("a field missing", with_line(f"[{SERVICE}] stack used=19840 span=61440 above=14177")),
-        ("fields out of order", with_line(f"[{SERVICE}] stack span=61440 used=19840 above=14177 declared={DECLARED}")),
-        ("a value that is not decimal", with_line(f"[{SERVICE}] stack used=0x4d80 span=61440 above=14177 declared={DECLARED}")),
+        ("a field missing", with_line(f"[{SERVICE}] stack used=19840 span={PAINT_DEPTH} above=14177")),
+        ("fields out of order", with_line(f"[{SERVICE}] stack span={PAINT_DEPTH} used=19840 above=14177 declared={DECLARED}")),
+        ("a value that is not decimal", with_line(f"[{SERVICE}] stack used=0x4d80 span={PAINT_DEPTH} above=14177 declared={DECLARED}")),
         ("a field added", with_line(honest_line() + " extra=1")),
         ("the stack line of another component", with_line(honest_line().replace(f"[{SERVICE}]", "[zenoh-peer]"))),
     ]

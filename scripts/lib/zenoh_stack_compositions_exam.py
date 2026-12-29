@@ -97,7 +97,7 @@ def _mutations(good: list[str]) -> list[tuple[str, list[str]]]:
         ("used equal to the span", [*good[:at], boot.honest_line(used=boot.PAINT_DEPTH), *good[at + 1 :]]),
         ("used one byte above the declared stack", [*good[:at], boot.honest_line(used=boot.DECLARED + 1), *good[at + 1 :]]),
         ("used equal to the unpainted part", [*good[:at], boot.honest_line(used=14177), *good[at + 1 :]]),
-        ("a declared stack of 65536", [*good[:at], boot.honest_line(declared=65536), *good[at + 1 :]]),
+        ("a declared stack one byte above the component's", [*good[:at], boot.honest_line(declared=boot.DECLARED + 1), *good[at + 1 :]]),
         ("a span of 40448", [*good[:at], boot.honest_line(span=40448), *good[at + 1 :]]),
         ("a field missing", [*good[:at], f"[{SERVICE}] stack used=19840 span=61440 above=14177", *good[at + 1 :]]),
         ("the stack line of the peer", [*good[:at], line.replace(f"[{SERVICE}]", f"[{PEER_NAME}]"), *good[at + 1 :]]),

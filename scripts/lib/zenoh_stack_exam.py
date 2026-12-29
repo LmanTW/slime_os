@@ -28,14 +28,18 @@ MAIN = ROOT / "components" / "services" / "zenoh-service" / "src" / "main.rs"
 RUNTIME = ROOT / "components" / "runtime" / "src" / "runtime.rs"
 SPEC = ROOT / "contracts" / "system-spec" / "v1" / "systems" / "sel4-zenoh-service-four.zti"
 CLIENT = ROOT / "contracts" / "zenoh-service-client" / "v1" / "schema.zt"
-ITEM = ROOT / ".tasks" / "items" / "zenoh-link-heap-exams.zt"
+ITEM = ROOT / ".tasks" / "items" / "zenoh-service-heap-wiring.zt"
 
 # label, holders, ring slots, payload bytes, rows. The built size is the component's, 4 holders and 6 rows, the size the
 # composition `sel4-zenoh-service-four` runs. The stated size is the four
 # components of the `sel4-robot-runtime` composition, with the 64-byte bound of its `TelemetrySample`.
+# The built size takes its payload from `PAYLOAD` in `main.rs`: 12 bytes, or 8176 once the service is built for the largest sample
+# a holder moves. The stated size is fixed.
+BUILT_PAYLOADS = (12, 8176)
+STATED = ("stated", 4, 4, 64, 6)
 CONFIGS = (
     ("built", 4, 4, 12, 6),
-    ("stated", 4, 4, 64, 6),
+    STATED,
 )
 PARTS = ("slot", "row", "holder", "fixed")
 FRAMES = ("core", "link", "over", "server", "locals")
@@ -117,6 +121,14 @@ def frame_arrays(text: str | None = None) -> tuple[str, ...]:
     return tuple(array for array in FRAME_ARRAYS if array != ARENA_ARRAY)
 
 
+def configs(text: str | None = None) -> tuple[tuple[str, int, int, int, int], ...]:
+    """The two sizes the exam measures. The built size has the payload `main.rs` declares, when it is one of the two the exam
+    knows. Any other value is refused by `built_binding`, so it is read here as the first."""
+    found = re.search(r"^(?:pub )?const PAYLOAD: usize = (\d+);$", _read(MAIN, text), re.M)
+    payload = int(found.group(1)) if found and int(found.group(1)) in BUILT_PAYLOADS else BUILT_PAYLOADS[0]
+    return (("built", 4, 4, payload, 6), STATED)
+
+
 def link_alias(text: str | None = None) -> str:
     """The `Link` alias the component holds: the fixed one unless `main.rs` holds only the heap one."""
     body = _read(MAIN, text)
@@ -145,7 +157,7 @@ def built_binding(text: str | None = None) -> None:
     the component that the restatement does not follow is refused.
     """
     body = _read(MAIN, text)
-    _, holders, slots, payload, rows = CONFIGS[0]
+    _, holders, slots, payload, rows = configs(body)[0]
     for name, value in (("HOLDERS", holders), ("ROWS", rows), ("SLOTS", slots), ("PAYLOAD", payload), ("PAGE_ROWS", 6)):
         found = re.search(rf"^(?:pub )?const {name}: usize = (\d+);$", body, re.M)
         _need(found is not None, f"the component does not declare {name} as `const {name}: usize = <n>;`")
@@ -275,7 +287,7 @@ def good_lines(main: str | None = None) -> list[str]:
         "stack profile debug",
         f"stack calibration {CALIBRATION_BYTES} 8200",
     ]
-    for label, holders, slots, payload, rows in CONFIGS:
+    for label, holders, slots, payload, rows in configs(main):
         value = HONEST[label]
         out.append(f"stack config {label} {holders} {slots} {payload} {rows}")
         out.append(link_line(label, payload, main))
@@ -291,7 +303,7 @@ def _shapes(main: str | None = None) -> list[re.Pattern[str]]:
         re.compile("stack profile debug"),
         re.compile(rf"stack calibration {CALIBRATION_BYTES} {NUMBER}"),
     ]
-    for label, holders, slots, payload, rows in CONFIGS:
+    for label, holders, slots, payload, rows in configs(main):
         shapes.append(re.compile(f"stack config {label} {holders} {slots} {payload} {rows}"))
         shapes.append(re.compile(re.escape(link_line(label, payload, main))))
         shapes.append(re.compile(re.escape(frame_line(label, main))))
@@ -340,7 +352,7 @@ def judge(
     )
     cases += 1
     limit = bounds()
-    for number, (label, holders, slots, payload, rows) in enumerate(CONFIGS):
+    for number, (label, holders, slots, payload, rows) in enumerate(configs(main)):
         start = HEADER + number * BLOCK + SIZES_AT
         value = {name: int(matches[start + offset].group(1)) for offset, name in enumerate(NAMES)}
         value["depth"] = int(matches[start + len(NAMES)].group(1))
@@ -412,16 +424,37 @@ def _refused(label: str, lines: list[str], **sources: str) -> int:
     raise StackError(f"control: the stack judge accepted {label}")
 
 
+def base_main(text: str | None = None) -> str:
+    """The component's `main.rs` in one fixed form: the fixed link, a built payload of 12 bytes and the arena in the frame.
+
+    The controls change one declaration of the component and require the judge to refuse it. They start from this form,
+    whatever form the tree holds, so a change they make is always a change: it is not a replace of text the tree no longer
+    has. The judge reads the tree itself, so the form the tree holds is judged as well.
+    """
+    body = _read(MAIN, text)
+    body = re.sub(r"^((?:pub )?const PAYLOAD: usize = )\d+;$", r"\g<1>12;", body, flags=re.M)
+    body = body.replace(HEAP_LINK_ALIAS, LINK_ALIAS)
+    if ARENA_ARRAY not in body:
+        body = body.replace(ARENA_STATIC, "")
+        body = re.sub(r"^(\s*)(let mut page = )", lambda m: f"{m.group(1)}{ARENA_ARRAY}\n{m.group(1)}{m.group(2)}", body, count=1, flags=re.M)
+    return body
+
+
 def transcript_controls() -> int:
-    good = good_lines()
-    judge(good)
+    form = base_main()
+    good = good_lines(form)
+    judge(good, main=form)
+
+    def _refused(label: str, lines: list[str], **sources: str) -> int:
+        return globals()["_refused"](label, lines, **({"main": form} | sources))
+
     refused = 0
     for index in range(len(good)):
         refused += _refused(f"line {index} missing", good[:index] + good[index + 1 :])
         refused += _refused(f"line {index} repeated", good[: index + 1] + good[index:])
     limit = bounds()
-    declared = declared_stack()
-    for number, (label, holders, slots, payload, rows) in enumerate(CONFIGS):
+    declared = declared_stack(form)
+    for number, (label, holders, slots, payload, rows) in enumerate(configs(form)):
         base = HEADER + number * BLOCK
         sizes = base + SIZES_AT
         depth_at = sizes + len(NAMES)
@@ -487,7 +520,7 @@ def transcript_controls() -> int:
             _replace(good, depth_at, f"stack depth {label} {over}"),
         )
         at_bound = declared - need_of(value)
-        judge(_replace(good, depth_at, f"stack depth {label} {at_bound}"))
+        judge(_replace(good, depth_at, f"stack depth {label} {at_bound}"), main=form)
     refused += _refused(
         "a calibration frame read 1 byte short",
         _replace(good, 2, f"stack calibration {CALIBRATION_BYTES} {CALIBRATION_BYTES - 1}"),
@@ -505,7 +538,8 @@ def transcript_controls() -> int:
             good,
             2,
             f"stack calibration {CALIBRATION_BYTES} {CALIBRATION_BYTES + CALIBRATION_TOLERANCE}",
-        )
+        ),
+        main=form,
     )
     refused += _refused("a release build", _replace(good, 1, "stack profile release"))
     refused += _refused("an unknown architecture", _replace(good, 0, "stack arch riscv64"))
@@ -523,11 +557,14 @@ def transcript_controls() -> int:
 
 def source_controls() -> int:
     """The declared stack, the runtime's stack, the system spec and the client contract are read from their files."""
-    good = good_lines()
-    main, runtime, spec, client = (
-        path.read_text(encoding="utf-8") for path in (MAIN, RUNTIME, SPEC, CLIENT)
-    )
+    main = base_main()
+    good = good_lines(main)
+    runtime, spec, client = (path.read_text(encoding="utf-8") for path in (RUNTIME, SPEC, CLIENT))
     declared = declared_stack(main)
+
+    def _refused(label: str, lines: list[str], **sources: str) -> int:
+        return globals()["_refused"](label, lines, **({"main": main} | sources))
+
     refused = 0
     need = max(need_of({**HONEST[label]}) for label, *_ in CONFIGS)
     refused += _refused(
@@ -572,6 +609,22 @@ def source_controls() -> int:
             f"a component with no {name}",
             good,
             main=main.replace(f"const {name}: usize", f"const {name}S: usize"),
+        )
+    # The built payload is the one `main.rs` declares, 12 or 8176. The transcript follows it, and a size between them is refused.
+    for payload in BUILT_PAYLOADS:
+        sized = main.replace("pub const PAYLOAD: usize = 12;", f"pub const PAYLOAD: usize = {payload};")
+        judge(good_lines(sized), main=sized)
+        other = BUILT_PAYLOADS[1 - BUILT_PAYLOADS.index(payload)]
+        refused += _refused(
+            f"a component built for {payload} bytes and a transcript for {other}",
+            good_lines(main.replace("pub const PAYLOAD: usize = 12;", f"pub const PAYLOAD: usize = {other};")),
+            main=sized,
+        )
+    for payload in (BUILT_PAYLOADS[1] + 1, BUILT_PAYLOADS[1] - 1, 0):
+        refused += _refused(
+            f"a component built for {payload} bytes",
+            good,
+            main=main.replace("pub const PAYLOAD: usize = 12;", f"pub const PAYLOAD: usize = {payload};"),
         )
     refused += _refused(
         "a component with another Link type",
@@ -630,7 +683,7 @@ def source_controls() -> int:
         ("mappingCount = 10;", "mappingCount = 9;"),
     ):
         refused += _refused(f"a spec with `{new}` for the service", good, spec=edited(old, new))
-    judge(good, spec=spec)
+    judge(good, main=main, spec=spec)
     refused += _refused(
         "a spec with no zenoh-service instance",
         good,
@@ -682,7 +735,10 @@ def item_pins() -> tuple[int, int]:
     """The case and control counts the item's acceptance fixes, or (0, 0) when the item is not in `.tasks/items`."""
     if not ITEM.is_file():
         return 0, 0
-    text = ITEM.read_text(encoding="utf-8")
-    cases = re.search(r'h\.count "casesObserved" (\d+)', text)
-    controls = re.search(r'h\.count "negativeControlsRefused" (\d+)', text)
+    # The item binds other targets too, so the counts are the ones of this exam's own target.
+    block = re.search(r'h\.observedWhere "zenoh_service_stack_check" \{(.*?)\};', ITEM.read_text(encoding="utf-8"), re.S)
+    if block is None:
+        return 0, 0
+    cases = re.search(r'h\.count "casesObserved" (\d+)', block.group(1))
+    controls = re.search(r'h\.count "negativeControlsRefused" (\d+)', block.group(1))
     return (int(cases.group(1)) if cases else 0, int(controls.group(1)) if controls else 0)

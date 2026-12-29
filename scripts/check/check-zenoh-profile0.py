@@ -205,6 +205,7 @@ import zenoh_lanes_exam
 import zenoh_links_exam
 import zenoh_liveliness_exam
 import zenoh_link_v3_limits_exam
+import zenoh_heap_wiring_exam
 import zenoh_lease_start_exam
 import zenoh_link_v3_reader_exam
 import zenoh_grants_exam
@@ -6542,7 +6543,7 @@ def service_link_main(controls_only: bool) -> int:
 
 
 SERVICE_STACK_CASES = 12
-SERVICE_STACK_CONTROLS = 158
+SERVICE_STACK_CONTROLS = 163
 SERVICE_STACK_FILTER = "zenoh_service_stack::"
 # The exam's own Rust test, by name: a filter that matches nothing passes silently.
 SERVICE_STACK_TESTS = ("zenoh_service_stack::the_stack_exam",)
@@ -6903,6 +6904,40 @@ SERIAL_ACCEPTOR_CASES = 5
 SERIAL_ACCEPTOR_CONTROLS = 79
 
 
+HEAP_WIRING_CASES = 20
+HEAP_WIRING_CONTROLS = 20
+
+
+def heap_wiring_main(controls_only: bool) -> int:
+    """The declarations of the wired service: files read as facts. The controls run first, on synthetic file sets. The slice
+    fails on the service as it was, and passes only once the service holds the heap link, the statics and the version 2 server."""
+    exam = zenoh_heap_wiring_exam
+    try:
+        refused_controls = exam.controls()
+        item_cases, item_controls = exam.item_pins()
+    except exam.HeapWiringError as error:
+        fail(f"heap-wiring: {error}")
+    if exam.CASES != HEAP_WIRING_CASES:
+        fail(f"heap-wiring: {exam.CASES} declarations, the checker pins {HEAP_WIRING_CASES}")
+    if refused_controls != HEAP_WIRING_CONTROLS:
+        fail(f"heap-wiring: {refused_controls} controls, the checker pins {HEAP_WIRING_CONTROLS}")
+    if item_cases and item_cases != HEAP_WIRING_CASES:
+        fail(f"heap-wiring: the item fixes {item_cases} cases, the checker pins {HEAP_WIRING_CASES}")
+    if item_controls and item_controls != HEAP_WIRING_CONTROLS:
+        fail(f"heap-wiring: the item requires {item_controls} controls, the checker pins {HEAP_WIRING_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 heap-wiring judge: refused {refused_controls} corrupted file sets")
+        return 0
+    try:
+        cases = exam.check_facts()
+    except exam.HeapWiringError as error:
+        fail(f"heap-wiring: {error}")
+    print(f"[zenoh-profile0] slice=heap-wiring cases={cases} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 heap-wiring check: the service holds the heap link, the static arena, heap and stages, and the version 2 server")
+    return 0
+
+
 LEASE_START_CASES = 3
 LEASE_START_CONTROLS = 3
 
@@ -7122,7 +7157,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "limits-honor", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "limits-honor", "heap-wiring", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -7313,6 +7348,8 @@ def main() -> int:
         return serial_frame_main(arguments.controls_only)
     if arguments.slice == "serial-link":
         return serial_link_main(arguments.controls_only)
+    if arguments.slice == "heap-wiring":
+        return heap_wiring_main(arguments.controls_only)
     if arguments.slice == "lease-start":
         return lease_start_main(arguments.controls_only)
     if arguments.slice == "serial-acceptor":
