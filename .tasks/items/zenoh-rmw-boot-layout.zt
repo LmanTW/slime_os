@@ -12,6 +12,7 @@ item :: s.Item = (h.task "01a2c0f0-55d3-7480-83e7-ed2da1cc9030" "zenoh-rmw-boot-
     nonGoals = {
       h.nonGoal "A change to the system spec, the derived manifest or any component. The row freezes the layout the spec already produces." h.agentDefault;
       h.nonGoal "The slots of the node, the peer or the network service. The layout block lists init's own table, and no gate other than the composition's own booted check reads the components' slots." h.agentDefault;
+      h.nonGoal "Keeping `sel4_large_image_check` green between the merge of the row and the merge of the fixture. That recipe depends on `sel4_boot_layout_check`, so the row moves its closure digest and it fails with `no fixture` until the fixture lands. The fixture PR follows at once, and an Evidence dispatch with `include-failing` replaces the failing record." h.agentDefault;
       h.nonGoal "Rows for other compositions that have none, and the x86-64 profile. The x86-64 plane set names three planes and this composition is not one." h.agentDefault;
     };
     requirements = {
