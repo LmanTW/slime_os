@@ -656,7 +656,8 @@ holds no order between the two components' lines. `scripts/lib/zenoh_rmw_arm.py`
 
 Known limits:
 
-- The composition has no row in `check-sel4-boot-layout.py`, so its initial capability layout is not frozen.
+- `check-sel4-boot-layout.py` freezes init's table for this composition, and the table is empty (0 slots).
+  The layout block lists init's own slots only, so it does not freeze the components' grant slots.
 - The node drops samples that arrive in the same pump as a peer `CLOSE`. The boot closes after four of each, so it does not reach that case.
 - No live `rmw_zenoh` peer runs in this composition. The exchange is between two Slime components over loopback.
 
