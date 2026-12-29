@@ -98,6 +98,13 @@ system_spec_check shard_index="0" shard_count="1": component_spec_validation_che
 network_application_v5_check:
     python3 scripts/check/check-network-application-v5.py
 
+# Judges how the network service serves a loopback listener row of two local clients. A Rust test drives the real TCP engine over a
+# loopback device and prints each step's answer, and the expectation is scripts/lib/network_service_peers_exam.py. Nothing here needs
+# the Zutai evaluator, a registry or a boot. The recipe fails until the engine serves the second holder.
+[group('contracts')]
+network_service_peers_check:
+    python3 scripts/check/check-network-service-peers.py
+
 # Retired: the cancelled item network-listener-peers binds this name. It runs the version 5 judge and nothing else.
 [group('contracts')]
 network_listener_peers_check: network_application_v5_check

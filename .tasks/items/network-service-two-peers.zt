@@ -1,0 +1,62 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c11c-a32e-709d-bf5f-7f4ff5e920c9" "network-service-two-peers" "network-coverage"
+  "The network service connects and accepts both holders of a two-holder listener row"
+  "A router accepts a server and a caller on one port. `contracts/network-application/v5` lets a loopback listener row name two client holders, and the decoder reads both, but the network service still admits and connects by the first identity. A connect from the second holder is refused, and an accept of its connection is refused. This item makes the service serve both: a connect by either named holder finds the listener, and an accept admits a connection that either holder opened. The service changes in two places, the connect lookup and the local-peer check. It does not change how many sockets a listener accepts, which the row already bounds.")
+  with {
+    owns = {
+      "components/services/network-service/src/tcp.rs";
+      "components/services/network-service/src/two_peer_tests.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A new bound on accepted sockets. The row's accepted-socket limit, its byte budget, its timer budget and its queue depth already bound the children of a listener, and the decoder refuses a row of two holders with room for one socket." h.agentDefault;
+      h.nonGoal "The system spec, the router composition and the router node. They use the new row in a later item." h.agentDefault;
+      h.nonGoal "A boot. The exam drives the engine over a loopback device on the host. No QEMU gate runs here, and the closure of `sel4-io-tcp-listener` is judged by CI." h.agentDefault;
+      h.nonGoal "A listener that admits an external address and a holder, and a third holder." h.agentDefault;
+    };
+    requirements = {
+      h.req "each-named-holder-connects-and-is-accepted"
+        "On a listener row of the kind two-holders, a connect by the first holder and a connect by the second holder each succeed, and the listener's accept admits each connection. Both can be open at once."
+        { "network_service_peers_check"; };
+      h.req "nobody-else-connects"
+        "A holder that no row names is refused a connect, and the second holder is refused a connect to a listener row of one holder that names the first. An accept by a holder that does not own the listener is refused."
+        { "network_service_peers_check"; };
+      h.req "the-row-bounds-the-children"
+        "A third connection to a listener that holds two accepted connections is answered Exhausted, and a close of one accepted connection frees the room for it. Releasing one holder reclaims that holder's connection and leaves the other holder's connection accepted."
+        { "network_service_peers_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 69 corrupted records before it judges the real run: transcript mutations and a run in which the exam's test is missing."
+        { "network_service_peers_check"; };
+    };
+    acceptance = {
+      h.observedWhere "network_service_peers_check" {
+        h.count "casesObserved" 31;
+        h.count "negativeControlsRefused" 69;
+      };
+    };
+    decisions = {
+      h.decided "the-expectation-is-the-declared-rows"
+        "The exam states the answer to each step from the declared rows and the operation, never from the engine's output."
+        "an expectation read from the engine moves with an engine that admits the wrong holder, so the exam would judge the engine against itself"
+        h.agentDefault
+        { "each-named-holder-connects-and-is-accepted"; "nobody-else-connects"; };
+      h.decided "a-checker-of-its-own"
+        "The slice is judged by `check-network-service-peers.py`, which runs the service's host test and compares the lines it prints."
+        "the engine's statuses reach no other host gate, and the network plane gates boot QEMU"
+        h.agentDefault
+        { "the-row-bounds-the-children"; };
+      h.decided "grader-first"
+        "The checker, its exam, the recipe and this item land in a planning pull request, and the implementation pull request changes only the paths in owns."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "each-named-holder-connects-and-is-accepted"; };
+    };
+    knownLimits = {
+      h.knownLimit "network_service_peers_check"
+        "The exam drives the engine over a loopback device with a scripted clock. It does not boot, so the interaction of the service's request loop and the engine is judged by the existing network plane gates and not by this recipe."
+        h.agentDefault;
+    };
+  };
+
+item
