@@ -165,6 +165,28 @@ impl Qos {
     }
 }
 
+/// What `rmw_qos_profile_check_compatible` reports. rmw_zenoh_cpp 0.6.10 `rmw_qos.cpp` never reports an error,
+/// because Zenoh has no QoS incompatibility, so `Error` is the value the graph would exclude a pair for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Compatibility {
+    Ok,
+    Warning,
+    Error,
+}
+
+/// `rmw_qos_profile_check_compatible` of rmw_zenoh_cpp 0.6.10: a warning for a transient-local first profile and
+/// a volatile second, and OK for every other pair. No other field is read.
+pub const fn qos_compatibility(first: &Qos, second: &Qos) -> Compatibility {
+    if first.durability == TRANSIENT_LOCAL && second.durability == VOLATILE {
+        Compatibility::Warning
+    } else {
+        Compatibility::Ok
+    }
+}
+
+const TRANSIENT_LOCAL: u8 = 1;
+const VOLATILE: u8 = 2;
+
 /// The first `M` pieces of `text` split at `delimiter`, or `None` when it has fewer. Further pieces are
 /// ignored, as `keyexpr_to_qos` ignores them.
 fn pieces<const M: usize>(text: &str, delimiter: char) -> Option<[&str; M]> {
@@ -579,6 +601,34 @@ impl<const N: usize> Graph<N> {
         Ok(Declared::Entity)
     }
 
+    /// `GraphCache::publisher_count_matched_subscriptions`: the subscriptions on the publisher's topic name and
+    /// type whose QoS is not an error against the publisher's. Zero for an entity that is not a publisher.
+    pub fn matched_subscriptions(&self, publisher: &Entity) -> usize {
+        self.matched(publisher, Kind::Publisher, Kind::Subscription)
+    }
+
+    /// `GraphCache::subscription_count_matched_publishers`, with the arguments of the check in upstream's order.
+    pub fn matched_publishers(&self, subscription: &Entity) -> usize {
+        self.matched(subscription, Kind::Subscription, Kind::Publisher)
+    }
+
+    fn matched(&self, own: &Entity, own_kind: Kind, other_kind: Kind) -> usize {
+        let (Some(topic), Some(type_name), Some(own_qos)) =
+            (own.topic(), own.type_name(), own.qos())
+        else {
+            return 0;
+        };
+        if own.kind != own_kind {
+            return 0;
+        }
+        self.iter()
+            .filter(|held| held.kind == other_kind)
+            .filter(|held| held.topic() == Some(topic) && held.type_name() == Some(type_name))
+            .filter_map(Entity::qos)
+            .filter(|other_qos| qos_compatibility(own_qos, other_qos) != Compatibility::Error)
+            .count()
+    }
+
     /// Drops every entity. A link whose session ended holds no graph.
     pub fn clear(&mut self) {
         self.live = [None; N];
@@ -600,3 +650,6 @@ impl<const N: usize> Graph<N> {
 
 #[cfg(test)]
 include!("zenoh_rmw_graph/exam.rs");
+
+#[cfg(test)]
+mod match_tests;

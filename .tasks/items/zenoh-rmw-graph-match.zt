@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2c1c0-6e45-7468-bd43-9ee404c835cf" "zenoh-rmw-graph
   "The graph counts the subscriptions a publisher matches and the publishers a subscription matches"
   "The graph holds each entity's QoS and does not match a publisher to a subscription. The rule of rmw_zenoh_cpp 0.6.10 (tag `0.6.10`, commit c49176dc15edfcb1f176f7bfb14cf71469cfd341) is this: a publisher and a subscription match when they name one topic and one type, whatever their QoS. `graph_cache.cpp` lines 821 to 886 count the entities of the other kind on one topic name and one type name whose QoS `rmw_qos_profile_check_compatible` does not report as an error. `rmw_qos.cpp` lines 55 to 92 is rmw_zenoh's own check. It reports a warning for a transient-local publisher against a volatile subscription and OK for every other pair. It never reports an error, and its comment reads \"In Zenoh, there are no QoS incompatibilities\". So QoS never excludes a pair. `docs/plans/ros2-wire-compatibility.md` R1 says \"requested/offered matching\", which is the stricter ROS 2 rule of `rmw_dds_common`. rmw_zenoh_cpp does not use that rule, and this item follows rmw_zenoh_cpp.")
   with {
+    intent = #active;
     owns = {
       "components/lib/src/zenoh_rmw_graph.rs";
       "components/lib/src/zenoh_rmw_graph/match_tests.rs";
