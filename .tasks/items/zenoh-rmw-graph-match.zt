@@ -1,0 +1,62 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c1c0-6e45-7468-bd43-9ee404c835cf" "zenoh-rmw-graph-match" "zenoh-transport"
+  "The graph counts the subscriptions a publisher matches and the publishers a subscription matches"
+  "The graph holds each entity's QoS and does not match a publisher to a subscription. The rule of rmw_zenoh_cpp 0.6.10 (tag `0.6.10`, commit c49176dc15edfcb1f176f7bfb14cf71469cfd341) is this: a publisher and a subscription match when they name one topic and one type, whatever their QoS. `graph_cache.cpp` lines 821 to 886 count the entities of the other kind on one topic name and one type name whose QoS `rmw_qos_profile_check_compatible` does not report as an error. `rmw_qos.cpp` lines 55 to 92 is rmw_zenoh's own check. It reports a warning for a transient-local publisher against a volatile subscription and OK for every other pair. It never reports an error, and its comment reads \"In Zenoh, there are no QoS incompatibilities\". So QoS never excludes a pair. `docs/plans/ros2-wire-compatibility.md` R1 says \"requested/offered matching\", which is the stricter ROS 2 rule of `rmw_dds_common`. rmw_zenoh_cpp does not use that rule, and this item follows rmw_zenoh_cpp.")
+  with {
+    owns = {
+      "components/lib/src/zenoh_rmw_graph.rs";
+      "components/lib/src/zenoh_rmw_graph/match_tests.rs";
+    };
+    nonGoals = {
+      h.nonGoal "The stricter ROS 2 reading of requested and offered QoS. rmw_zenoh_cpp reports no QoS error, so a graph that excluded a pair for its reliability, durability, deadline, liveliness or lease would disagree with the reference." h.agentDefault;
+      h.nonGoal "A matched event, a callback, or a change to what the session or the link does when a token arrives. The graph answers a count when it is asked. It raises nothing." h.agentDefault;
+      h.nonGoal "A count for a service server or a service client. `graph_cache.cpp` counts services in other functions, and a service is not a topic here." h.agentDefault;
+      h.nonGoal "History, depth and lifespan. The check reads none of them, so no row of this exam varies them to change a count, and a row that varies them shows only that the count stays." h.agentDefault;
+      h.nonGoal "A live `ros2` run. Two probes of a stock `rclpy` pair through `rmw_zenohd` disagreed with each other and with the source, so they are not evidence and no fixture comes from them." h.agentDefault;
+      h.nonGoal "A change to `docs/plans/ros2-wire-compatibility.md`. A docs pull request corrects its wording." h.agentDefault;
+    };
+    requirements = {
+      h.req "same-topic-and-type-match"
+        "A publisher's count of matched subscriptions equals the number of live subscriptions with its topic name and its type name. A subscription's count of matched publishers equals the number of live publishers with its topic name and its type name. The type hash, the node, the namespace and the Zenoh ID are not compared. A topic name or a type name that differs gives no match."
+        { "zenoh_rmw_graph_match_check"; };
+      h.req "qos-never-excludes-a-pair"
+        "A pair that names one topic and one type matches whatever its reliability, durability, history, depth, deadline, lifespan, liveliness and lease. The exam holds a best-effort publisher against a reliable subscription, a volatile publisher against a transient-local subscription, a subscription deadline against a publisher with none, and a manual-by-topic subscription against an automatic publisher. Each counts as a match."
+        { "zenoh_rmw_graph_match_check"; };
+      h.req "the-warning-does-not-change-a-count"
+        "A transient-local publisher against a volatile subscription is a warning of the check and counts as a match. The check reports a warning for that order and OK for the reverse and for every other pair, in both argument orders. The two counts use the two argument orders of `graph_cache.cpp`, and each equals the number of matches whatever the order."
+        { "zenoh_rmw_graph_match_check"; };
+      h.req "a-count-follows-the-live-graph"
+        "A subscription withdrawn from the graph leaves a publisher's count one lower. A service server and a service client on the topic's name change neither count. Each count comes from the entities the graph holds when it is asked."
+        { "zenoh_rmw_graph_match_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 218 corrupted records before it judges the real run. They are the mutated transcripts, and the transcripts built with seven wrong readings of the rule: the ROS 2 `rmw_dds_common` rule, a reliability exclusion, a durability exclusion, a warning read as an error, a type name that is not compared, a type hash that is compared, and service entities counted."
+        { "zenoh_rmw_graph_match_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_rmw_graph_match_check" {
+        h.count "casesObserved" 97;
+        h.count "negativeControlsRefused" 218;
+      };
+    };
+    decisions = {
+      h.decided "follow-rmw-zenoh-not-ros-2"
+        "The graph follows rmw_zenoh_cpp 0.6.10: one topic name and one type name is a match, whatever the QoS."
+        "the reference is rmw_zenoh_cpp, and its own `rmw_qos_profile_check_compatible` reports no error. R1 of the wire-compatibility plan names requested and offered matching, which rmw_zenoh does not do"
+        (h.fromHuman "Source-literal, both directions" "Claude Code board question \"Which upstream QoS match rule should the graph follow?\", answered 2026-12-29, choosing the rule as graph_cache.cpp writes it, in both directions. It was asked before the author read rmw_qos.cpp, and the author reported that file to the requesting agent, who confirmed the same choice")
+        { "same-topic-and-type-match"; "qos-never-excludes-a-pair"; };
+      h.decided "the-reference-reads-no-rust"
+        "The judge builds every count from `scripts/lib/zenoh_rmw_graph.py` entities and its own transcription of the two upstream functions, and the Rust test only performs the operations and prints."
+        "a Rust test that printed a count the judge did not compute would grade itself"
+        h.agentDefault
+        { "same-topic-and-type-match"; "the-warning-does-not-change-a-count"; };
+      h.decided "grader-first"
+        "The exam, the recipe and this item land in a planning pull request. The implementation pull request changes only the paths in owns, and a docs pull request follows."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "same-topic-and-type-match"; };
+    };
+  };
+
+item

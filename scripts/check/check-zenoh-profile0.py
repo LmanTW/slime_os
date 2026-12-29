@@ -197,6 +197,7 @@ import zenoh_rmw_service_link_exam
 import zenoh_rmw_durability_link_exam
 import zenoh_rmw_graph_client_exam
 import zenoh_rmw_graph_interest_exam
+import zenoh_rmw_graph_match_exam
 import zenoh_rmw_leb64_exam
 import zenoh_rmw_graph_put_exam
 import zenoh_rmw_graph_token_exam
@@ -3675,6 +3676,60 @@ def rmw_leb64_main(controls_only: bool) -> int:
     print(f"[zenoh-profile0] slice=rmw-leb64 cases={cases} refusals={refusals} controls={refused_controls}")
     devloop_observations.record(casesObserved=cases + refusals, negativeControlsRefused=refused_controls)
     print("zenoh profile 0 rmw-leb64 check: the readers and the writer of a Put's 64-bit time took the 9-byte form the real codec writes, up to 2^64 - 1, and still refused a padded form and the standard 10-byte form")
+    return 0
+
+
+RMW_GRAPH_MATCH_FILTER = "zenoh_rmw_graph::match_tests::"
+# The exam's own Rust tests, by name: a filter that matches nothing passes silently.
+RMW_GRAPH_MATCH_TESTS = tuple(f"zenoh_rmw_graph::match_tests::{name}" for name in (
+    "the_graph_match_exam",
+))
+
+
+def exam_lines_graph_match(output: str) -> list[str]:
+    """The `[zenoh-exam] graphmatch ...` lines of a run, with the marker removed."""
+    return [line for line in exam_lines(output) if line.startswith("graphmatch ")]
+
+
+def run_rmw_graph_match() -> list[str]:
+    # The operations reach the Rust test only through this variable, one to a line.
+    stdout, output = cargo_tests((RMW_GRAPH_MATCH_FILTER,), {**_os.environ, "ZENOH_RMW_GRAPH_MATCH_OPS": zenoh_rmw_graph_match_exam.hand_off()})
+    passed = tests_passed(output)
+    missing = [name for name in RMW_GRAPH_MATCH_TESTS if name not in passed]
+    if missing:
+        fail(f"rmw-graph-match: the exam's tests did not run and pass ({len(missing)} of {len(RMW_GRAPH_MATCH_TESTS)}): {', '.join(missing[:4])}")
+    return exam_lines_graph_match(stdout)
+
+
+def rmw_graph_match_main(controls_only: bool) -> int:
+    sample = "\n".join(f"test {name} ... ok" for name in RMW_GRAPH_MATCH_TESTS[1:])
+    if all(name in tests_passed(sample) for name in RMW_GRAPH_MATCH_TESTS):
+        fail("control: a run with an rmw-graph-match exam test missing was read as complete")
+    exam = zenoh_rmw_graph_match_exam
+    try:
+        refused_controls = exam.all_controls()
+        item_cases, item_controls = exam.item_pins()
+        cases, _ = exam.judge(exam.good_lines())
+    except exam.GraphMatchExamError as error:
+        fail(str(error))
+    if cases != exam.PINNED_CASES:
+        fail(f"rmw-graph-match: an honest transcript is {cases} cases, the checker pins {exam.PINNED_CASES}")
+    if refused_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-graph-match: {refused_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if item_cases and item_cases != exam.PINNED_CASES:
+        fail(f"rmw-graph-match: the item fixes {item_cases} cases, the checker pins {exam.PINNED_CASES}")
+    if item_controls and item_controls != exam.PINNED_CONTROLS:
+        fail(f"rmw-graph-match: the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 rmw-graph-match judge: refused {refused_controls} corrupted records")
+        return 0
+    try:
+        cases, _ = exam.judge(run_rmw_graph_match())
+    except exam.GraphMatchExamError as error:
+        fail(str(error))
+    print(f"[zenoh-profile0] slice=rmw-graph-match cases={cases} refusals=0 controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 rmw-graph-match check: the graph counted a publisher's subscriptions and a subscription's publishers by topic name and type, and no QoS excluded a pair")
     return 0
 
 
@@ -7211,7 +7266,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "limits-honor", "heap-wiring", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "close-full", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "limits-honor", "heap-wiring", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-graph-match", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "close-full", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -7268,6 +7323,8 @@ def main() -> int:
         return rmw_durability_link_main(arguments.controls_only)
     if arguments.slice == "rmw-graph-token":
         return rmw_graph_token_main(arguments.controls_only)
+    if arguments.slice == "rmw-graph-match":
+        return rmw_graph_match_main(arguments.controls_only)
     if arguments.slice == "rmw-graph-interest":
         return rmw_graph_interest_main(arguments.controls_only)
     if arguments.slice == "rmw-leb64":
