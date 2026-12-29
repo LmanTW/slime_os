@@ -335,8 +335,9 @@ after a slot frees.
 
 `zenoh_close_full_check` holds this. It ends a plain link with a window of 1 and of 2, a graph link and a link
 with the router role by a stream refusal, a send that stalls past `MAX_RETRIES`, and the peer's lease running
-out. It ends each with 0 to W slots held and reads the bytes the stream took. The reason of the `CLOSE` is 0
-after a refusal or a stall and 5 after the lease. The exam judges 23 cases and refuses 135 controls. It asks
+out. It ends each with 0 to W slots held and reads the bytes the stream took. A stall needs a batch to stall
+on, so the exam judges it with 1 to W slots held, and only the window of 2 writes a `CLOSE` after a stall. The
+reason of the `CLOSE` is 0 after a refusal or a stall and 5 after the lease. The exam judges 23 cases and refuses 135 controls. It asks
 for no `CLOSE` after the slot frees, and a link that writes one would fail it. No stock peer ran against
 these links, so the exam does not say what a peer does when it reads no `CLOSE`.
 
