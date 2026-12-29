@@ -64,10 +64,17 @@ plan() {
     touch "$superseded"
     return
   fi
-  local failing=()
+  local extra failing=()
   if [ "$2" = true ]; then failing=(--include-failing); fi
   spec_ci --plan "$1" --out "$shards" "${failing[@]}"
   cat "$shards"
+  # Every host class gets a shard, so a plan can hold more shards than asked for.
+  # No job runs the shards past the count.
+  extra="$(shard $(($1 + 1)))"
+  if [ -n "$extra" ]; then
+    echo "the plan holds more than $1 shards; raise EVIDENCE_SHARDS and \`parallel\` in evidence.yml" >&2
+    return 1
+  fi
 }
 
 # Shard <index> as `<host class> <target>...`, or an empty line.
