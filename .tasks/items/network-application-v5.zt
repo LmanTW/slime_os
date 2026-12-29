@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2bc75-74e4-7148-9f30-45377f412b2d" "network-applica
   "A loopback listener row admits two local clients, in network-application v5"
   "A router accepts a server and a caller on one port, and the network application resource names exactly one admitted peer holder for a loopback listener. This item adds `contracts/network-application/v5`: the 320-byte entry of version 4 with a second admitted peer identity carved from its reserved tail, the admitted-peer kind two-holders, and format version word 5. It replaces the item network-listener-peers, which planned the same layout as an additive change inside version 4 and could not pass the judge, because generated `scripts/lib/boot_contracts.py` grades 28 bound targets and an implementation pull request cannot change a grader. The Python layout of version 5 is a module of its own under `scripts/build/`, as io-resource v3 and resource-reader v1 are, so that no grader file changes. The network service, the system spec and the router node follow in later items.")
   with {
+    intent = #active;
     owns = {
       "contracts/network-application/v5/**";
       "contracts/system-spec/v1/schema.zt";
