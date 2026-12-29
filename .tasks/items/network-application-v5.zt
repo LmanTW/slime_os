@@ -1,0 +1,90 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2bc75-74e4-7148-9f30-45377f412b2d" "network-application-v5" "network-coverage"
+  "A loopback listener row admits two local clients, in network-application v5"
+  "A router accepts a server and a caller on one port, and the network application resource names exactly one admitted peer holder for a loopback listener. This item adds `contracts/network-application/v5`: the 320-byte entry of version 4 with a second admitted peer identity carved from its reserved tail, the admitted-peer kind two-holders, and format version word 5. It replaces the item network-listener-peers, which planned the same layout as an additive change inside version 4 and could not pass the judge, because generated `scripts/lib/boot_contracts.py` grades 28 bound targets and an implementation pull request cannot change a grader. The Python layout of version 5 is a module of its own under `scripts/build/`, as io-resource v3 and resource-reader v1 are, so that no grader file changes. The network service, the system spec and the router node follow in later items.")
+  with {
+    owns = {
+      "contracts/network-application/v5/**";
+      "contracts/system-spec/v1/schema.zt";
+      "contracts/generation-manifest/v1/schema.zt";
+      "boot-contracts/src/network_application.rs";
+      "boot-contracts/src/generated/network_application_v5.rs";
+      "boot-contracts/src/generated/network_application.rs";
+      "boot-contracts/examples/admit_network_applications.rs";
+      "scripts/build/network_application_contract.py";
+      "scripts/build/generation_resources.py";
+      "scripts/generate/generate-boot-bindings.py";
+    };
+    nonGoals = {
+      h.nonGoal "The network service, `slime-root` and the runtime. They take the format version from the generated binding, so their fixtures that build version 4 objects are rebuilt in the implementation pull request, and the service still admits and connects by one identity." h.agentDefault;
+      h.nonGoal "A system spec that uses the new kind. The router spec, its composition and its closure change in the router node item." h.agentDefault;
+      h.nonGoal "A third admitted peer, a peer that is not a loopback client, and a listener that admits an external address and a holder." h.agentDefault;
+      h.nonGoal "A change to `scripts/lib/boot_contracts.py` and `scripts/check/check-system-spec.py`. Both grade bound targets. `boot_contracts.py` keeps its version 4 section, which no builder writes after this item. The spec checker already reads the layout through an alias that follows the version 5 module, and a planning pull request of its own adds its second-peer controls." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-row-of-one-peer-is-what-it-was"
+        "A row that admits one peer or none encodes to the bytes it encoded to under version 4, except the header's format version word: its second identity and the 2 bytes after it are zero. The decoder reads such a row with a zero second identity and refuses one that carries a second."
+        { "network_application_v5_check"; };
+      h.req "a-row-of-two-peers-names-both"
+        "A loopback listener row of the kind two-holders names a first and a second local client holder, each a distinct declared loopback client row other than the listener. The builder encodes both identities and the decoder reads both back, with the first in the allowed peer field and the second in the field carved from the reserved tail."
+        { "network_application_v5_check"; };
+      h.req "the-builder-refuses-what-the-decoder-refuses"
+        "The builder refuses a second peer that is not a declared instance, is the listener itself, equals the first, sits on a client row, sits on an external listener or has no first peer, and a row of two peers with room for one socket. The decoder refuses an object that holds any of these: a zero, repeated or self-naming second identity, room for one socket, a second that names no client row, a second on a client, an external or a one-peer row, nonzero bytes after the second identity, and an unknown kind. Each refusal carries the reason it is named for."
+        { "network_application_v5_check"; };
+      h.req "the-decoder-refuses-version-4"
+        "The decoder refuses an object whose format version word is 4 and reads one whose word is 5, and the layout the exam pins is version 5, 320 bytes, the second identity at bytes 286 to 318."
+        { "network_application_v5_check"; };
+      h.req "defaults-unchanged"
+        "The decoder's own tests and the repository's boot contract lint pass. That the 21 application objects of the derived compositions change only in their version word is judged for the cases the exam builds, by `a-row-of-one-peer-is-what-it-was`."
+        { "contracts_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 94 corrupted records before it judges the real run: transcript mutations."
+        { "network_application_v5_check"; };
+    };
+    acceptance = {
+      h.observedWhere "network_application_v5_check" {
+        h.count "casesObserved" 40;
+        h.count "negativeControlsRefused" 94;
+      };
+      h.observed "contracts_check";
+    };
+    decisions = {
+      h.decided "a-new-contract-version"
+        "The change is `contracts/network-application/v5`, with the entry of version 4 laid out again, a second identity in bytes 286 to 318, two reserved bytes after it, the admitted-peer kind 3, and format version 5. A row of version 4 changes only by its version word."
+        "an additive kind inside version 4 needs a change to generated `boot_contracts.py`, which grades 28 bound targets, so the judge refuses the implementation pull request that carries it. A new version with its own module needs no grader change"
+        (h.fromHuman "Same layout, version word 5, kind 3" "board question on the layout of the new version, 2026-12-28, choosing the same layout with version word 5 and kind 3")
+        { "a-row-of-two-peers-names-both"; "the-decoder-refuses-version-4"; };
+      h.decided "the-layout-is-a-builder-module"
+        "The generated Python layout of version 5 is `scripts/build/network_application_contract.py`, registered in `BUILDER_GENERATORS`. `scripts/lib/boot_contracts.py` keeps its version 4 section."
+        "`io-resource/v3` and `resource-reader/v1` took the same route, so that no grader file changes in the implementation pull request"
+        h.agentDefault
+        { "a-row-of-one-peer-is-what-it-was"; };
+      h.decided "the-expectation-is-the-declared-rows"
+        "The exam states each decoded row from the manifest fields that declared it, never from the bytes the builder wrote."
+        "an expectation read from the builder's own bytes moves with a builder that drops a field, so the exam would judge the builder against itself"
+        h.agentDefault
+        { "a-row-of-two-peers-names-both"; };
+      h.decided "a-checker-of-its-own"
+        "The slice is judged by `check-network-application-v5.py`, which writes each object to disk with the builder and reads it back with a Rust example."
+        "the protocol is bytes written by one language and read by another, which no existing checker runs"
+        h.agentDefault
+        { "the-builder-refuses-what-the-decoder-refuses"; };
+      h.decided "grader-first"
+        "The checker, its exam, the recipe, the schema and this item land in a planning pull request, and the implementation pull request changes only the paths in owns."
+        "V3 keeps a grader out of the implementation pull request"
+        h.agentDefault
+        { "a-row-of-two-peers-names-both"; };
+    };
+    knownLimits = {
+      h.knownLimit "network_application_v5_check"
+        "The recipe encodes rows it builds itself and not the 21 shipped objects. `check-system-spec.py` encodes those. It reads the layout through one alias, which names the version 5 module when that module exists and `boot_contracts.py` until then, so it follows the builder, and it carries no control for the second peer."
+        h.agentDefault;
+      h.knownLimit "network_application_v5_check"
+        "A nonzero second identity or tail on a row of one peer is refused by the decoder before the exam's `tail-zero` line is reached, so that line judges nothing the decoder's refusal does not."
+        h.agentDefault;
+    };
+  };
+
+item

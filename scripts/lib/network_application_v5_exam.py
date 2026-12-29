@@ -1,7 +1,7 @@
 """Judge how a loopback listener row admits two local client holders.
 
 A router accepts a server and a caller on one port, and the network application resource named exactly one admitted peer for a loopback
-listener. The additive change gives the row a peer kind, two holders, and carves the second identity from the first 32 bytes of the
+listener. Version 5 gives the row a peer kind, two holders, and carves the second identity from the first 32 bytes of the
 reserved tail. This exam judges the producer and the reader of that object against each other:
 
 * the producer is `scripts/build/generation_resources.build_network_applications`, which encodes a row from the declared manifest
@@ -30,14 +30,14 @@ import hashlib
 import re
 import struct
 
-import boot_contracts as wire
+import network_application_contract as wire
 from harness import ROOT
 
-ITEM = ROOT / ".tasks" / "items" / "network-listener-peers.zt"
+ITEM = ROOT / ".tasks" / "items" / "network-application-v5.zt"
 
 KIND = "netpeers"
 
-# The admitted-peer kinds, as `contracts/network-application/v4` names them.
+# The admitted-peer kinds, as `contracts/network-application/v5` names them.
 PEER_NONE, PEER_HOLDER, PEER_IPV4, PEER_HOLDERS = (
     wire.NETWORK_APPLICATION_PEER_NONE, wire.NETWORK_APPLICATION_PEER_HOLDER, wire.NETWORK_APPLICATION_PEER_IPV4,
     wire.NETWORK_APPLICATION_PEER_HOLDERS,
@@ -54,22 +54,22 @@ OFF_ACCEPTED_SOCKETS = wire.NETWORK_APPLICATION_ENTRY_ACCEPTED_SOCKET_LIMIT_OFFS
 OFF_ALLOWED_PEER = wire.NETWORK_APPLICATION_ENTRY_ALLOWED_PEER_IDENTITY_OFFSET
 
 
-PINNED_LAYOUT = {"entry": 320, "peer_kind": 234, "allowed_peer": 192, "second_peer": 286, "second_peer_end": 318,
+PINNED_LAYOUT = {"version": 5, "entry": 320, "peer_kind": 234, "allowed_peer": 192, "second_peer": 286, "second_peer_end": 318,
                  "accepted_sockets": 240, "kinds": (0, 1, 2, 3)}
 
 
-class ListenerPeersExamError(Exception):
+class NetworkApplicationV5ExamError(Exception):
     pass
 
 
 def _need(condition: bool, message: str) -> None:
     if not condition:
-        raise ListenerPeersExamError(message)
+        raise NetworkApplicationV5ExamError(message)
 
 
 def check_layout() -> None:
     """The generated bindings must put the second identity where the item says: the first 32 of the 34 reserved bytes of a 320-byte entry."""
-    actual = {"entry": ENTRY_BYTES, "peer_kind": OFF_PEER_KIND, "allowed_peer": OFF_ALLOWED_PEER, "second_peer": OFF_SECOND_PEER,
+    actual = {"version": wire.NETWORK_APPLICATION_FORMAT_VERSION, "entry": ENTRY_BYTES, "peer_kind": OFF_PEER_KIND, "allowed_peer": OFF_ALLOWED_PEER, "second_peer": OFF_SECOND_PEER,
               "second_peer_end": OFF_SECOND_PEER_END, "accepted_sockets": OFF_ACCEPTED_SOCKETS,
               "kinds": (PEER_NONE, PEER_HOLDER, PEER_IPV4, PEER_HOLDERS)}
     _need(actual == PINNED_LAYOUT, f"the generated layout moved: {actual} is not {PINNED_LAYOUT}")
@@ -164,6 +164,10 @@ def two_peer_object() -> bytes:
     return from_builder
 
 
+def one_peer_object() -> bytes:
+    return _builder().build_network_applications(manifest([client("a"), listener("b", "a")]))
+
+
 def object_with(extra: dict) -> bytes:
     """A two-peer object of at most four rows: the listener `b` with its clients `a` and `c`, and one more declared row `extra`, so a
     forged second can name that row. The format holds four rows."""
@@ -198,7 +202,7 @@ def row_offset(obj: bytes, holder: str) -> int:
         start = HEADER_BYTES + index * ENTRY_BYTES
         if obj[start:start + 32] == want:
             return start
-    raise ListenerPeersExamError(f"no row for {holder}")
+    raise NetworkApplicationV5ExamError(f"no row for {holder}")
 
 
 def patched(obj: bytes, holder: str, offset: int, value: bytes) -> bytes:
@@ -213,6 +217,11 @@ FORGED = (
     ("room-for-one", lambda o: patched(o, "b", OFF_ACCEPTED_SOCKETS, struct.pack("<I", 1)), "refused InvalidEntry"),
     ("second-names-no-client", lambda o: patched(o, "b", OFF_SECOND_PEER, identity("missing")), "refused InvalidPeer"),
     ("unknown-kind", lambda o: patched(o, "b", OFF_PEER_KIND, bytes([4])), "refused InvalidEntry"),
+    # The unknown kind on a row of one peer, whose second identity is zero, so no second-peer rule refuses the row before the kind does.
+    ("unknown-kind-alone", lambda o: patched(one_peer_object(), "b", OFF_PEER_KIND, bytes([4])), "refused InvalidEntry"),
+    ("version-4", lambda o: o[:8] + struct.pack("<I", 4) + o[12:], "refused UnsupportedVersion"),
+    ("header-flag-set", lambda o: o[:16] + struct.pack("<Q", 1) + o[24:], "refused UnknownRequiredFlags"),
+    ("tail-last-byte", lambda o: patched(o, "b", OFF_SECOND_PEER_END + 1, bytes([1])), "refused InvalidEntry"),
     ("one-peer-with-a-second", lambda o: patched(o, "b", OFF_PEER_KIND, bytes([PEER_HOLDER])), "refused InvalidEntry"),
     ("client-with-a-second", lambda o: patched(o, "a", OFF_SECOND_PEER, identity("c")), "refused InvalidEntry"),
     ("tail-not-zero", lambda o: patched(o, "b", OFF_SECOND_PEER_END, bytes([1])), "refused InvalidEntry"),
@@ -286,7 +295,7 @@ def builder_refusals() -> list[tuple[str, str]]:
             _need(reason in str(error), f"{label}: the builder refused for another reason: {error}")
             out.append((label, reason))
             continue
-        raise ListenerPeersExamError(f"{label}: the builder accepted a row it must refuse")
+        raise NetworkApplicationV5ExamError(f"{label}: the builder accepted a row it must refuse")
     return out
 
 
@@ -327,7 +336,8 @@ def one_peer_matches_old_layout(label: str, rows: list[dict], obj: bytes) -> boo
     identities = {row["holder"]: identity(row["holder"]) for row in rows}
     expected = sorted((old_entry_bytes(row, identities) for row in rows), key=lambda entry: entry[:32])
     got = [obj[start:start + ENTRY_BYTES] for start in range(HEADER_BYTES, len(obj), ENTRY_BYTES)]
-    return got == expected
+    header = struct.pack("<8sIIQII", b"SLIMENA\0", 5, 32, 0, len(rows), 32 + len(rows) * 320)
+    return got == expected and obj[:HEADER_BYTES] == header
 
 
 def tail_is_zero(obj: bytes) -> bool:
@@ -383,7 +393,7 @@ def judge(lines: list[str]) -> tuple[int, int]:
     """The printed transcript must equal the one built here, line for line. Returns (cases, 0)."""
     wanted = good_lines()
     for line in lines:
-        _need(line.startswith(f"{KIND} "), f"{KIND}: a record that is not a listener peers exam line: {line!r}")
+        _need(line.startswith(f"{KIND} "), f"{KIND}: a record that is not a network application v5 exam line: {line!r}")
         _need(line == line.strip() and "  " not in line, f"{KIND}: a line with stray spaces: {line!r}")
     missing = [line for line in wanted if line not in lines]
     extra = [line for line in lines if line not in wanted]
@@ -413,7 +423,7 @@ def transcript_mutations() -> list[tuple[str, list[str]]]:
 
     out: list[tuple[str, list[str]]] = [
         ("an empty transcript", []),
-        ("a line that is not a listener peers exam line", [*good, "sharedio ok"]),
+        ("a line that is not a network application v5 exam line", [*good, "sharedio ok"]),
         ("a line repeated", [*good, good[0]]),
         ("a line with a doubled space", [good[1].replace(" ", "  ", 1), good[0], *good[2:]]),
         ("the first two lines swapped", swapped(0, 1)),
@@ -451,16 +461,16 @@ def transcript_controls() -> int:
     seen: dict[tuple[str, ...], str] = {}
     for label, lines in transcript_mutations():
         if lines == good:
-            raise ListenerPeersExamError(f"control: {label} did not change the transcript")
+            raise NetworkApplicationV5ExamError(f"control: {label} did not change the transcript")
         if tuple(lines) in seen:
-            raise ListenerPeersExamError(f"control: {label} equals {seen[tuple(lines)]}")
+            raise NetworkApplicationV5ExamError(f"control: {label} equals {seen[tuple(lines)]}")
         seen[tuple(lines)] = label
         try:
             judge(lines)
-        except ListenerPeersExamError:
+        except NetworkApplicationV5ExamError:
             refused += 1
             continue
-        raise ListenerPeersExamError(f"control: the listener peers judge accepted {label}")
+        raise NetworkApplicationV5ExamError(f"control: the network application v5 judge accepted {label}")
     return refused
 
 
@@ -469,8 +479,8 @@ def all_controls() -> int:
 
 
 # What the item fixes, held here as well so the gate stays correct after the item is closed and moved to .tasks/terminal.
-PINNED_CASES = 36
-PINNED_CONTROLS = 82
+PINNED_CASES = 40
+PINNED_CONTROLS = 94
 
 
 def item_pins() -> tuple[int, int]:

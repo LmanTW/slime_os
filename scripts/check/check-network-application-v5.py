@@ -5,7 +5,7 @@
 The producer is the Python builder `generation_resources.build_network_applications`, which encodes each row from declared manifest
 fields. The reader is the Rust decoder, reached through `boot-contracts/examples/admit_network_applications.rs`, which decodes an
 object from a file and prints the verdict and each row it read. This checker encodes every case with the builder, runs the example
-over the bytes, and compares what it printed with `scripts/lib/network_listener_peers_exam.py`, which states the expectation from the
+over the bytes, and compares what it printed with `scripts/lib/network_application_v5_exam.py`, which states the expectation from the
 declared rows. `--controls-only` proves, without Rust, that the judge refuses missing, extra, duplicated, reordered and corrupted
 evidence.
 
@@ -24,14 +24,14 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "lib"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "build"))
 
-import network_listener_peers_exam as exam  # noqa: E402
+import network_application_v5_exam as exam  # noqa: E402
 from harness import ROOT  # noqa: E402
 
 import devloop_observations  # noqa: E402
 
 
 def fail(message: str) -> None:
-    raise SystemExit(f"network listener peers check failed: {message}")
+    raise SystemExit(f"network application v5 check failed: {message}")
 
 
 def run_decoder(path: Path) -> str:
@@ -63,7 +63,7 @@ def main() -> int:
         refused_controls = exam.all_controls()
         item_cases, item_controls = exam.item_pins()
         positive, _ = exam.judge(exam.good_lines())
-    except exam.ListenerPeersExamError as error:
+    except exam.NetworkApplicationV5ExamError as error:
         fail(str(error))
     if positive != exam.PINNED_CASES:
         fail(f"an honest transcript is {positive} cases, the checker pins {exam.PINNED_CASES}")
@@ -74,15 +74,15 @@ def main() -> int:
     if item_controls and item_controls != exam.PINNED_CONTROLS:
         fail(f"the item requires {item_controls} controls, the checker pins {exam.PINNED_CONTROLS}")
     if arguments.controls_only:
-        print(f"network listener peers judge: refused {refused_controls} corrupted records")
+        print(f"network application v5 judge: refused {refused_controls} corrupted records")
         return 0
     try:
         cases, _ = exam.judge(run_everything())
-    except exam.ListenerPeersExamError as error:
+    except exam.NetworkApplicationV5ExamError as error:
         fail(str(error))
-    print(f"[network-listener-peers] cases={cases} controls={refused_controls}")
+    print(f"[network-application-v5] cases={cases} controls={refused_controls}")
     devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
-    print("network listener peers check: a loopback listener row admitted one peer and two, the builder refused each row it must, "
+    print("network application v5 check: a loopback listener row admitted one peer and two, the builder refused each row it must, "
           "and the Rust decoder read back the identities the builder wrote and refused each forged object for the reason named")
     return 0
 

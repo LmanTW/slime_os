@@ -684,7 +684,10 @@ def first_difference(left: object, right: object, label: str) -> str:
 
 def network_application_controls(source: dict) -> int:
     """Exercise the production application encoder independently of fixtures."""
-    import boot_contracts as wire
+    try:
+        import network_application_contract as wire  # network-application/v5, a builder module
+    except ImportError:
+        import boot_contracts as wire  # version 4, until the v5 module exists
 
     manifest = copy.deepcopy(source)
     client = {
