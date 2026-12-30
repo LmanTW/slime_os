@@ -13,6 +13,8 @@ use slime_components::zenoh_service_server_v2::{REQUEST_BYTES, STAGE_BYTES, Serv
 use slime_proto::io_queue::{self, REQUEST_PAYLOAD_BYTES};
 use slime_proto::io_queue_ring::{Outstanding, Queue, QueueError};
 use slime_proto::zenoh_service_client as wire;
+use slime_proto::zenoh_service_client_v2 as wire_v2;
+use slime_proto::zenoh_service_client_v2_wire::{WireServiceCompletionV2, WireServiceRequestV2};
 use slime_proto::zenoh_service_client_wire::{
     WireServiceCompletion, WireServiceLoan, WireServiceRequest,
 };
@@ -28,7 +30,6 @@ const RING_BYTES: usize = wire::RING_BYTES as usize;
 const DATA_BYTES: usize = wire::DATA_BYTES as usize;
 const QUEUE_SLOTS: usize = wire::QUEUE_SLOTS as usize;
 const MAGIC: u32 = wire::SERVICE_MAGIC as u32;
-const VERSION: u16 = wire::FORMAT_VERSION as u16;
 const SUFFIXES: [&[u8]; 2] = [b"-zenoh-control", b"-zenoh-provision"];
 /// A holder that has not detached this long after the service started is expired.
 const HOLDER_WAIT_MS: i64 = 30000;
@@ -65,13 +66,13 @@ impl Region {
         Ok(region)
     }
 
-    fn delegate(&mut self, peer: u32, role: u8, length: usize) -> Result<(), ()> {
+    fn delegate(&mut self, peer: u32, role: u8, length: usize, version: u16) -> Result<(), ()> {
         let loan = slime_rt::shared_buffer_loan(self.buffer.slot, peer, 0, length as u64, true)
             .map_err(|_| ())?;
         self.lease = Some(loan.id);
         let descriptor = WireServiceLoan {
             magic: MAGIC,
-            version: VERSION,
+            version,
             role,
             reserved0: [0; 1],
             buffer: self.buffer.id,
@@ -129,7 +130,7 @@ struct Session {
 }
 
 impl Session {
-    fn open(index: usize, peer: u32, epoch: u64) -> Result<Self, ()> {
+    fn open(index: usize, peer: u32, epoch: u64, version: u16) -> Result<Self, ()> {
         let base = BASE
             .checked_add((index as u64).checked_mul(STRIDE).ok_or(())?)
             .ok_or(())?;
@@ -140,8 +141,8 @@ impl Session {
         // until that view is dropped.
         let bytes = unsafe { core::slice::from_raw_parts_mut(base as *mut u8, RING_BYTES) };
         slime_proto::io_queue_ring::format(bytes, QUEUE_SLOTS, epoch).map_err(|_| ())?;
-        ring.delegate(peer, wire::LOAN_ROLE_RING as u8, RING_BYTES)?;
-        data.delegate(peer, wire::LOAN_ROLE_DATA as u8, DATA_BYTES)?;
+        ring.delegate(peer, wire::LOAN_ROLE_RING as u8, RING_BYTES, version)?;
+        data.delegate(peer, wire::LOAN_ROLE_DATA as u8, DATA_BYTES, version)?;
         let queue = Queue::attach(bytes, QUEUE_SLOTS).map_err(|_| ())?;
         let outstanding = Outstanding::new(queue.epoch());
         Ok(Self {
@@ -383,7 +384,10 @@ fn control(
         .map_or(-1, |completion| completion.status);
     if op == wire::OP_ATTACH && status == 0 {
         *epoch += 1;
-        match Session::open(index, provision, *epoch) {
+        // The loans carry the version of the request that attached, as the completion does: a holder of version 1 checks for
+        // 1, and a holder of version 2 for 2.
+        let version = u16::from_le_bytes([bytes[4], bytes[5]]);
+        match Session::open(index, provision, *epoch, version) {
             Ok(opened) => {
                 *session = Some(opened);
                 let rows = core.row_count(index);
@@ -402,6 +406,24 @@ fn control(
         }
     }
     answer
+}
+
+/// Whether a request prints its exchange line. The line is written by the version 1 module, which reads a request and a
+/// completion as version 1. A sample moves in chunks in version 2, and only one chunk of it may print: the last chunk of a
+/// publication, which says how many holders it reached, and the first chunk of a take, whose page holds the sample header. A
+/// version 1 request has chunk 0 and never the more flag, so it always prints, as it did.
+fn reports(request: &[u8], answer: &Answer) -> bool {
+    let (Some(request), Some(done)) = (
+        WireServiceRequestV2::decode(request),
+        WireServiceCompletionV2::decode(&answer.completion),
+    ) else {
+        return true;
+    };
+    match i64::from(request.op) {
+        wire_v2::OP_PUBLISH => i64::from(done.flags) & wire_v2::FLAG_MORE == 0,
+        wire_v2::OP_TAKE => request.chunk == 0,
+        _ => true,
+    }
 }
 
 /// Takes one request from the holder's ring, if there is one, and completes it.
@@ -492,12 +514,14 @@ fn drive<'k>(
         now,
         now as u64,
     );
-    if let Some(line) = exchange_line(
-        holder,
-        &bytes[..submission.payload_len],
-        &answer,
-        &page[..take_room],
-    ) {
+    if reports(&bytes[..submission.payload_len], &answer)
+        && let Some(line) = exchange_line(
+            holder,
+            &bytes[..submission.payload_len],
+            &answer,
+            &page[..take_room],
+        )
+    {
         slime_rt::console_line::Line::<192>::new()
             .bytes(line.finish())
             .emit();
