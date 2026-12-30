@@ -240,7 +240,7 @@ def mutations() -> list[tuple[str, list[str]]]:
         ("a line of another component", [*good, "[zenoh-rmw-node] session closed"]),
         ("a line the exam does not list", [*good[:1], _text(PAIR, "listening"), *good[1:]]),
         ("a line that FORBIDDEN lists", [*good[:1], _text(PAIR, "session resumed"), *good[1:]]),
-        ("a line the server does not list", [*good[:1], _text(SERVER, "session open"), *good[1:]]),
+        ("a line the server does not list", [*good[: len(OWN[PAIR]) + 1], _text(SERVER, "session open"), *good[len(OWN[PAIR]) + 1 :]]),
         ("a line repeated", [*good[:1], *good]),
         ("the router answered the caller itself", [*good[:5], _text(PAIR, "call ended"), *good[5:]]),
         ("the caller read no reply", [line if line != _text(CALLER, f"reply sum={SUM}") else _text(CALLER, "no reply") for line in good]),
