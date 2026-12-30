@@ -74,11 +74,18 @@ io_tcp_buffers_check: sel4_pin_check link_peer_check io_tcp_impairment_check io_
     python3 scripts/check/check-sel4-io-network-plane.py --arm tcp-buffers
 
 # The root prints each per-operation clock and payload DMA diagnostic once per
-# key and counts the repeats, judged against the frames on the wire, with every
-# gate that reads those lines run first. Explicit, never part of `all`.
+# key and counts the repeats, at most one payload DMA per frame on the wire, with
+# every gate that reads those lines run first. Explicit, never part of `all`.
 [group('planes / mechanism')]
 root_diagnostic_volume_check: sel4_pin_check io_tcp_buffers_check clock_authority_check sel4_storage_check sel4_store_check sel4_rollback_check sel4_recovery_plane_check sel4_generation_check sel4_transfer_check sel4_filesystem_check replay_check
     python3 scripts/check/check-sel4-io-network-plane.py --arm root-diagnostics
+
+# The virtio-net driver holds no more root DMA mappings than payload pages in each
+# direction for every frame that crosses, and returns each one before it exits.
+# Explicit, never part of `all`.
+[group('planes / mechanism')]
+link_mapping_check: sel4_pin_check link_peer_check
+    python3 scripts/check/check-sel4-io-network-plane.py --arm link-mapping
 
 # network-service wakes on the virtio-net driver's completions: one declared
 # device wait-set source in every composition that has both, judged from the

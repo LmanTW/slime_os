@@ -30,8 +30,12 @@ the generation builder to the buffer sizes network-application/v4 admits and
 refuses. It is also explicit.
 The root-diagnostics arm boots the same composition and, besides everything the
 tcp-buffers arm judges, holds the root's per-operation diagnostic lines to once
-per key and its repeat counters to the frames the peer saw
+per key and its payload DMA counts to at most one per frame the peer saw
 (`scripts/lib/root_diagnostics.py`); it is also explicit.
+The link-mapping arm boots the same composition and holds the virtio-net driver
+to no more root DMA mappings than it has payload pages in each direction, all
+returned before it exits (`scripts/lib/link_mapping.py`); it saves its inputs with --save, judges a
+saved bundle with --replay, and is also explicit.
 The root-console arm holds the root's own console UART (`scripts/lib/root_console.py`):
 the actual `slime-root/src/diagnostic.rs` on the host, with an installed UART and a
 counting kernel sink, the root's sources, and the raw serial bytes of one boot of the
@@ -52,6 +56,7 @@ public DNS/HTTP remains an explicitly requested smoke, never part of ``all``.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
 import shlex
@@ -76,6 +81,8 @@ import tcp_options_peer  # noqa: E402
 import tcp_buffers_peer  # noqa: E402
 import root_console  # noqa: E402
 import root_diagnostics  # noqa: E402
+import link_mapping  # noqa: E402
+import exam_replay  # noqa: E402
 import link_wake  # noqa: E402
 import http_peer  # noqa: E402
 import http_capture  # noqa: E402
@@ -505,6 +512,7 @@ def _buffers_declaration(holder: str) -> str:
     return rf"\[network-service\] tcp buffers holder={_BP.HOLDER_NAMES[holder]} rx_bytes={declared.rx_bytes} tx_bytes={declared.tx_bytes}"
 
 
+LINK_MAPPING_TARGET = "link_mapping_check"
 BUFFERS_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("buffers admission", (rf"SLIME_ROOT generation admitted number={BUFFERS_GENERATION} executables=[0-9]+ instances=[0-9]+ grants=[0-9]+ ",)),
     # The service names rows in holder-identity order, so each declaration is its own chain.
@@ -1171,6 +1179,46 @@ def run_root_diagnostics_arm(image: Path, mac: str, retry_limits: dict[int, int]
     except ValueError as error:
         fail(f"root diagnostics: {error}")
     print(verdict.line())
+
+
+def judge_link_mapping(evidence: link_mapping.Evidence) -> int:
+    """The marker chains, the mapping judge and its controls on one boot's evidence."""
+    match_marker_contract(evidence.transcript, BUFFERS_CHAINS, FAILURE_MARKERS, fail)
+    try:
+        print(link_mapping.judge(evidence))
+        return link_mapping.controls(evidence)
+    except ValueError as error:
+        fail(f"link mapping: {error}")
+
+
+def run_link_mapping_arm(transcript_path: Path | None, save: Path | None, replay: Path | None) -> None:
+    """One tcp-buffers boot judged for mapping reuse, or a saved one with `replay`."""
+    if replay is not None:
+        try:
+            files = exam_replay.load(replay, LINK_MAPPING_TARGET)
+        except exam_replay.ReplayError as error:
+            fail(str(error))
+        frames = json.loads(files["frames.json"])
+        refused = judge_link_mapping(link_mapping.Evidence(files["transcript.txt"].decode(), frames["received"], frames["sent"]))
+        print(f"seL4 link mapping check (replayed {replay}): controls-refused={refused}")
+        return
+    mac, _ = check_buffers_fixture()
+    peer = tcp_buffers_peer.BuffersPeer()
+    transcript = run_with_peer(build_image(BUFFERS_CLOSURE), mac, tcp_buffers_peer.serve, peer, BUFFERS_CHAINS)
+    write_wire_transcript(transcript_path, transcript, peer.ledger.summary(), (("received", peer.ledger.received), ("sent", peer.ledger.sent)))
+    evidence = link_mapping.Evidence(transcript, len(peer.ledger.received), len(peer.ledger.sent))
+    if save is not None:
+        frames = json.dumps({"received": evidence.received, "sent": evidence.sent}, sort_keys=True)
+        try:
+            exam_replay.save(save, LINK_MAPPING_TARGET, {"transcript.txt": transcript.encode(), "frames.json": frames.encode()})
+        except exam_replay.ReplayError as error:
+            fail(str(error))
+    refused = judge_link_mapping(evidence)
+    devloop_observations.record(casesObserved=evidence.received + evidence.sent, negativeControlsRefused=refused)
+    print(
+        "seL4 link mapping check: the root made no more DMA mappings than the virtio-net driver has payload pages in "
+        f"each direction for every frame on the wire, and the driver returned each one before it exited; controls-refused={refused}"
+    )
 
 
 def run_root_console_arm(transcript_path: Path | None) -> None:
@@ -1899,7 +1947,7 @@ def run_http_public_arm(image: Path, transcript_path: Path | None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Boot and check the seL4 I/O network proof planes")
     parser.add_argument("--no-build", action="store_true")
-    parser.add_argument("--arm", choices=("authority", "tcp", "local", "lifetime", "service-fault", "driver-reset", "tcp-impairment", "tcp-listener", "tcp-options", "tcp-buffers", "root-diagnostics", "root-console", "link-wake", "net", "zenoh", "zenoh-service", "zenoh-service-four", "zenoh-service-fault", "zenoh-service-hostile", "zenoh-rmw", "zenoh-router-boot", "zenoh-external", "http", "http-public", "all"), default="all")
+    parser.add_argument("--arm", choices=("authority", "tcp", "local", "lifetime", "service-fault", "driver-reset", "tcp-impairment", "tcp-listener", "tcp-options", "tcp-buffers", "root-diagnostics", "link-mapping", "root-console", "link-wake", "net", "zenoh", "zenoh-service", "zenoh-service-four", "zenoh-service-fault", "zenoh-service-hostile", "zenoh-rmw", "zenoh-router-boot", "zenoh-external", "http", "http-public", "all"), default="all")
     parser.add_argument("--controls-only", action="store_true", help="zenoh-external arm only: run the judges against their mutated evidence, without QEMU or a listener")
     parser.add_argument("--allow-public", action="store_true", help="explicitly authorize the opt-in public DNS/HTTP smoke")
     parser.add_argument("--http-case", choices=tuple(case.name for case in http_peer.cases()))
@@ -1910,7 +1958,13 @@ def main() -> None:
     )
     parser.add_argument("--local-runs", type=int, help="local arm only: run the same image 1..20 times, stopping at the first failure")
     parser.add_argument("--raw-directory", type=Path, help="local arm only: exclusively create a directory for original serial byte prefixes, including failed runs")
+    parser.add_argument("--save", type=Path, help="link-mapping arm only: save every input the judge reads into this new directory")
+    parser.add_argument("--replay", type=Path, help="link-mapping arm only: judge a saved bundle; builds and boots nothing")
     arguments = parser.parse_args()
+    if arguments.arm != "link-mapping" and (arguments.save is not None or arguments.replay is not None):
+        fail("--save and --replay require --arm link-mapping")
+    if arguments.save is not None and arguments.replay is not None:
+        fail("--save and --replay exclude each other")
     if arguments.arm != "local" and (arguments.local_runs is not None or arguments.raw_directory is not None):
         fail("--local-runs and --raw-directory require --arm local")
     if arguments.local_runs is None:
@@ -1977,11 +2031,14 @@ def main() -> None:
         print(f"[root-diagnostics] controls refused={controls}")
         mac, limits = check_buffers_fixture()
         run_root_diagnostics_arm(build_image(BUFFERS_CLOSURE), mac, limits, arguments.transcript)
+        devloop_observations.record(negativeControlsRefused=controls)
         print(
             "seL4 root diagnostics check: the root printed each per-operation clock and payload DMA "
-            "diagnostic once per key, its repeat counters matched the frames on the wire, and the "
+            "diagnostic once per key and counted at most one payload DMA per frame on the wire, and the "
             "tcp-buffers plane passed with its throughput recorded"
         )
+    if arguments.arm == "link-mapping":
+        run_link_mapping_arm(arguments.transcript, arguments.save, arguments.replay)
     if arguments.arm == "root-console":
         run_root_console_arm(arguments.transcript)
         print(

@@ -1,0 +1,68 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c290-df95-733c-8a0c-4ada86a350ba" "link-mapping-reuse" "planes-mechanism"
+  "The virtio-net driver reuses its root DMA mappings across frames"
+  "For each frame, the virtio-net driver asks the root to map, begin, settle and release a payload page. network-service lends it the same 8 pages for the whole run. One `sel4-io-tcp-buffers` boot on main made 2636 device-read mappings for 2636 frames. A promise requires those two numbers to be equal, so no driver that reuses a mapping can meet it.")
+  with {
+    intent = #planned;
+    supersedes = {
+      "01a1b49c-acf0-718c-841e-41ba17abdebc";
+      "01a1b49c-acf0-718c-841e-41bc28660252";
+    };
+    owns = {
+      "components/services/virtio-net-driver/src/main.rs";
+    };
+    nonGoals = {
+      h.nonGoal "A bound on throughput or latency. The tcp-buffers arm records both holders' elapsed times and compares them with no bound." h.agentDefault;
+      h.nonGoal "The other costs of a frame: the root's service lookup, network-service's timers, the driver's device notifications and its completion signals. This item does not change them." h.agentDefault;
+      h.nonGoal "The moment at which the driver returns a mapping. The exam sees that the driver returned each one before it exited. It does not see that the device was quiesced first." h.agentDefault;
+      h.nonGoal "The page each mapping names. The exam holds the total in each direction, because the root prints the frame address of the first mapping alone." h.agentDefault;
+      h.nonGoal "The number of root requests. The exam does not see whether the driver begins one request with each mapping or one for each frame." h.agentDefault;
+      h.nonGoal "A DMA containment claim. QEMU arm-virt has no IOMMU in this profile." h.agentDefault;
+      h.nonGoal "The mappings of the block drivers and the xHCI driver." h.agentDefault;
+    };
+    requirements = {
+      h.req "mappings-within-the-payload-pages"
+        "In one `sel4-io-tcp-buffers` boot, the root counts 1 to 4 device-read payload DMA mappings and exactly 4 device-write ones. In the same boot the scripted peer receives at least 2048 frames and sends at least 2048."
+        { "link_mapping_check"; };
+      h.req "mappings-returned-before-exit"
+        "The root admits one virtio-net-driver task and reclaims it once. The reclaim finds no outstanding request and 2 DMA mappings. It leaves no DMA page, no DMA mapping and no request."
+        { "link_mapping_check"; };
+      h.req "boot-passes-the-shared-judges"
+        "The same boot passes the marker chains and failure markers of the tcp-buffers arm. It also passes the root-diagnostics judge."
+        { "link_mapping_check"; };
+      h.req "mapping-controls-refused"
+        "The judge refuses 17 altered copies of the accepted boot's evidence, each for the reason its control names."
+        { "link_mapping_check"; };
+      h.req "diagnostic-counts-bounded-by-the-wire"
+        "The `sel4-io-tcp-buffers` run prints exactly one `SLIME_ROOT diagnostic repeats` line before `SLIME_GRAPH served`, and its `clock_served` count is positive. The printed device-read DMA lines plus `io_device_read` lie between 1 and the frames the peer received. The printed device-write DMA lines plus `io_device_write` lie between 1 and the frames the peer sent plus the 4 posted receive slots."
+        { "root_diagnostic_volume_check"; };
+      h.req "diagnostic-controls-refused"
+        "Before it boots, the root-diagnostics arm refuses 18 altered inputs. They are a repeated served, refused and payload DMA line, a payload DMA line without its frame line, two interleaved payload DMA records, a payload DMA line that names no frame, a stray frame line, no and two summary lines, a malformed second summary, a summary after `SLIME_GRAPH served` and one with no such line, a zero `clock_served` count, no `SLIME_CLOCK served` line, a zero total in each direction, and a total above the bound in each direction."
+        { "root_diagnostic_volume_check"; };
+    };
+    acceptance = {
+      h.observedWhere "link_mapping_check" { h.atLeast "negativeControlsRefused" 17; };
+      h.observedWhere "root_diagnostic_volume_check" { h.atLeast "negativeControlsRefused" 18; };
+    };
+    decisions = {
+      h.decided "mapping-held-until-reset"
+        "The driver maps a lent page on its first use in a direction and begins one root request with the mapping. It settles and releases both after it quiesces the device."
+        "the root then counts the page as reachable by the device for as long as it is, and the io-queue ring already records the completion of each frame"
+        h.agentDefault
+        { "mappings-within-the-payload-pages"; "mappings-returned-before-exit"; };
+      h.decided "new-target-for-the-new-bound"
+        "The bound by payload pages is judged by a new arm and target, link_mapping_check. The root-diagnostics judge keeps an upper bound of one DMA per frame, which holds before and after the driver changes."
+        "root_diagnostic_volume_check carries two promises this item does not replace, and tightening it in place would fail them on main until the driver changes"
+        h.agentDefault
+        { "mappings-within-the-payload-pages"; "diagnostic-counts-bounded-by-the-wire"; };
+      h.decided "frame-floor-from-the-streams"
+        "The floor of 2048 frames in each direction is two streams of 1048576 bytes in segments of at most 1024 bytes. The peer acknowledges each segment with one frame."
+        "a boot with few frames would meet the mapping bound without any reuse, and one draft run held 2634 frames received and 2657 sent"
+        h.agentDefault
+        { "mappings-within-the-payload-pages"; };
+    };
+  };
+
+item

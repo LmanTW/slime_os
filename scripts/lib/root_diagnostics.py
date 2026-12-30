@@ -10,12 +10,13 @@ repeats. This module holds a serial transcript to that rule:
 * exactly one `SLIME_ROOT diagnostic repeats clock_served=N clock_refused=N
   io_device_read=N io_device_write=N` line, before `SLIME_GRAPH served`.
 
-The counters are not trusted on their own. A device-read DMA carries every
-frame the guest transmits and a device-write DMA backs every receive buffer the
-driver posts, so the printed lines plus the repeats must equal what the
-scripted peer saw on the wire: device reads exactly the frames the peer
-received, device writes the frames the peer sent plus at most the posted
-receive slots. Standard library only.
+The counters are not trusted on their own. A driver that maps its payload
+pages makes at least one DMA in each direction and at most one per frame, so
+the printed lines plus the repeats must lie between one and what the scripted
+peer saw on the wire: device reads at most the frames the peer received, device
+writes at most the frames the peer sent plus the posted receive slots.
+`link_mapping.py` holds the virtio-net driver to no more than its payload pages.
+Standard library only.
 """
 
 from __future__ import annotations
@@ -32,6 +33,7 @@ SUMMARY = re.compile(
     r"^SLIME_ROOT diagnostic repeats clock_served=(\d+) clock_refused=(\d+) "
     r"io_device_read=(\d+) io_device_write=(\d+)$"
 )
+SUMMARY_PREFIX = "SLIME_ROOT diagnostic repeats"
 GRAPH_SERVED = re.compile(r"^SLIME_GRAPH served live=")
 # The receive slots the network service posts to the virtio-net driver
 # (`RX_FRAMES` in components/services/network-service/src/link.rs).
@@ -84,13 +86,14 @@ def judge(transcript: str, guest_tx_frames: int, guest_rx_frames: int, rx_slots:
         elif (match := REFUSED.match(line)) is not None:
             refused[(match[1], match[2], match[3])] += 1
         elif (match := DMA.match(line)) is not None:
-            require(pending_frames == 0, "a payload DMA line was not followed by its frame lines")
             dma[match[4]] += 1
             pending_frames = int(match[2])
             require(pending_frames >= 1, "a payload DMA line named no frame")
         elif FRAME.match(line):
             raise ValueError("a payload frame line follows no printed payload DMA line")
-        elif (match := SUMMARY.match(line)) is not None:
+        elif line.startswith(SUMMARY_PREFIX):
+            match = SUMMARY.match(line)
+            require(match is not None, f"a diagnostic repeat summary is malformed: {line}")
             summaries.append((position, (int(match[1]), int(match[2]), int(match[3]), int(match[4]))))
         elif GRAPH_SERVED.match(line) and graph_served is None:
             graph_served = position
@@ -109,12 +112,12 @@ def judge(transcript: str, guest_tx_frames: int, guest_rx_frames: int, rx_slots:
     device_read = dma["DeviceRead"] + read_repeats
     device_write = dma["DeviceWrite"] + write_repeats
     require(
-        device_read == guest_tx_frames,
-        f"the root accounted {device_read} device-read DMA operations, but the guest put {guest_tx_frames} frames on the wire",
+        1 <= device_read <= guest_tx_frames,
+        f"the root accounted {device_read} device-read DMA operations, outside one to the {guest_tx_frames} frames the guest put on the wire",
     )
     require(
-        guest_rx_frames <= device_write <= guest_rx_frames + rx_slots,
-        f"the root accounted {device_write} device-write DMA operations, outside the {guest_rx_frames} frames the guest received plus {rx_slots} posted slots",
+        1 <= device_write <= guest_rx_frames + rx_slots,
+        f"the root accounted {device_write} device-write DMA operations, outside one to the {guest_rx_frames} frames the guest received plus {rx_slots} posted slots",
     )
     return Verdict(len(served), len(refused), device_read, device_write, repeats)
 
@@ -145,8 +148,8 @@ def controls() -> int:
     honest = honest_transcript(tx, rx)
     verdict = judge(honest, tx, rx)
     require(verdict.device_read == tx and verdict.device_write == rx + RX_SLOTS, "the honest transcript did not reconcile")
-    # The lower edge of the device-write window and an interleaved line before a frame line are accepted.
-    judge(honest.replace(f"io_device_write={rx + RX_SLOTS - 1}", f"io_device_write={rx - 1}"), tx, rx)
+    # One DMA in each direction and an interleaved line before a frame line are accepted.
+    judge(honest.replace(f"io_device_read={tx - 1} io_device_write={rx + RX_SLOTS - 1}", "io_device_read=0 io_device_write=0"), tx, rx)
     judge(honest.replace("SLIME_IO payload frame index=0 slot=1235", "[io-tcp-buffers-probe] role=large attached=1\nSLIME_IO payload frame index=0 slot=1235"), tx, rx)
     refused = 0
 
@@ -163,19 +166,24 @@ def controls() -> int:
     served = "SLIME_CLOCK served task=0 label=44 result=100 live=0\n"
     refused_line = "SLIME_CLOCK refused task=3 label=46 class=stale detail=NoTimer\n"
     read_dma = "SLIME_IO payload dma pages=1 frames=1 writable=false direction=DeviceRead\nSLIME_IO payload frame index=0 slot=1235 paddr=Some(1613774848)\n"
+    write_dma = "SLIME_IO payload dma pages=1 frames=1 writable=true direction=DeviceWrite\nSLIME_IO payload frame index=0 slot=1249 paddr=Some(1614823424)\n"
     summary = next(line for line in honest.splitlines() if line.startswith("SLIME_ROOT diagnostic repeats"))
     refuse("SLIME_CLOCK served more than once", honest.replace(served, served + served.replace("result=100", "result=101")))
     refuse("SLIME_CLOCK refused more than once", honest.replace(refused_line, refused_line * 2))
     refuse("SLIME_IO payload dma more than once", honest.replace(read_dma, read_dma * 2))
     refuse("not followed by its frame lines", honest.replace("SLIME_IO payload frame index=0 slot=1235 paddr=Some(1613774848)\n", ""))
+    refuse("not followed by its frame lines", honest.replace(write_dma, "").replace(read_dma, "".join(line for pair in zip(write_dma.splitlines(True), read_dma.splitlines(True), strict=True) for line in pair)))
+    refuse("named no frame", honest.replace(read_dma, read_dma.splitlines(True)[0].replace("frames=1", "frames=0")))
     refuse("follows no printed payload DMA line", honest.replace(read_dma, read_dma + "SLIME_IO payload frame index=0 slot=7 paddr=None\n"))
     refuse("expected exactly one", honest.replace(summary + "\n", ""))
     refuse("expected exactly one", honest.replace(summary + "\n", summary + "\n" + summary + "\n"))
+    refuse("summary is malformed", honest.replace(summary + "\n", summary + "\nSLIME_ROOT diagnostic repeats clock_served=1\n"))
+    refuse("does not precede SLIME_GRAPH served", honest.replace("SLIME_GRAPH served live=0 unsupported=0 buffers=32 windows=3 tasks=3\n", ""))
     refuse("does not precede SLIME_GRAPH served", honest.replace(summary + "\n", "").replace("SLIME_GRAPH served live=0 unsupported=0 buffers=32 windows=3 tasks=3\n", "SLIME_GRAPH served live=0 unsupported=0 buffers=32 windows=3 tasks=3\n" + summary + "\n"))
+    refuse("counted no repeated clock service", "".join(line for line in honest.splitlines(True) if not line.startswith("SLIME_CLOCK served")))
     refuse("counted no repeated clock service", honest.replace("clock_served=900", "clock_served=0"))
-    refuse("device-read DMA operations", honest, tx_frames=tx + 1)
     refuse("device-read DMA operations", honest, tx_frames=tx - 1)
-    refuse("device-write DMA operations", honest, rx_frames=rx + RX_SLOTS + 1)
+    refuse("device-read DMA operations", honest.replace(read_dma, "").replace(f"io_device_read={tx - 1}", "io_device_read=0"))
     refuse("device-write DMA operations", honest.replace(f"io_device_write={rx + RX_SLOTS - 1}", f"io_device_write={rx + RX_SLOTS}"))
-    refuse("device-write DMA operations", honest.replace(f"io_device_write={rx + RX_SLOTS - 1}", f"io_device_write={rx - 2}"))
+    refuse("device-write DMA operations", honest.replace(write_dma, "").replace(f"io_device_write={rx + RX_SLOTS - 1}", "io_device_write=0"))
     return refused
