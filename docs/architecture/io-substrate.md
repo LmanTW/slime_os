@@ -180,8 +180,11 @@ and a second boot checks that the root refuses a wrong identity.
 
 ### xHCI driver
 
-`components/services/xhci-driver` reads one USB device's descriptors through
-qemu-xhci on qemu-arm-virt. For a boot keyboard it then reads one key's press
+`components/services/xhci-driver` addresses every attached USB device and reads
+its descriptors through qemu-xhci on qemu-arm-virt. When the bus holds a hub or
+more than one device, it runs the [hub stage](#hub-stage) and configures the
+hubs alone. A device alone on a root port takes one of the other stages.
+For a boot keyboard the driver then reads one key's press
 and release. For a bulk-only mass storage device it reads the device's
 identity and its capacity. Without a block client it then reads the first and
 last blocks. With one, it serves the stick as a read-only `block/v2`
@@ -193,7 +196,9 @@ number.
 
 Every xHCI and USB structure lives in the driver. The root parses no register,
 ring, context, descriptor, bulk-only wrapper, or SCSI data. The driver writes
-into the controller only the device addresses its own DMA mapping returned.
+into the controller only the device addresses its own DMA mappings returned.
+
+The driver maps four fixed pages:
 
 | Page | Contents |
 |---|---|
@@ -206,8 +211,7 @@ The driver does these steps in order:
 
 1. It requires the controller halted, resets it once, and runs it once with
    interrupter 0 enabled.
-2. It finds the one port whose PORTSC reports a connection, and resets that port
-   alone.
+2. It resets the first root port whose PORTSC reports a connection.
 3. It issues Enable Slot, then Address Device. Endpoint 0's maximum packet size
    comes from the port speed: 8 bytes at full speed, 64 at high speed, and 512
    at SuperSpeed.
@@ -215,10 +219,11 @@ The driver does these steps in order:
    endpoint 0.
 5. It reads the 9-byte configuration header, then the whole configuration, at
    most 64 bytes.
-6. It selects a stage. A boot keyboard is an interface of class 3, subclass 1
-   and protocol 1 with an interrupt IN endpoint. A mass storage device is an
-   interface of class 8, subclass 6 and protocol 0x50 with one bulk IN and one
-   bulk OUT endpoint.
+6. It selects a stage. If the device is a hub, or another root port also reports
+   a connection, it runs the [hub stage](#hub-stage). A boot keyboard is an
+   interface of class 3, subclass 1 and protocol 1 with an interrupt IN
+   endpoint. A mass storage device is an interface of class 8, subclass 6 and
+   protocol 0x50 with one bulk IN and one bulk OUT endpoint.
 7. It runs the [boot keyboard stage](#boot-keyboard-stage) or the
    [mass storage stage](#mass-storage-stage). For any other device it reports no
    boot keyboard and configures nothing.
@@ -228,14 +233,14 @@ The driver keeps at most one interrupt or bulk transfer queued at a time. Its
 event loop keeps only the first event that matches, so a second
 queued transfer could complete unseen.
 
-Every ring on page 1 holds 16 TRBs, and the driver keeps the last position
-for a link TRB. Only the bulk rings wrap. When a bulk transfer does not fit
-before the ring's end, the driver writes a link TRB at the next free position.
-The link TRB returns the controller to the ring's start and toggles the
-producer cycle. The one-transfer rule means the controller has consumed every
-TRB a wrap reuses. A TRB's buffer never crosses a 64 KiB boundary, so a bulk
-transfer is one TRB per 64 KiB segment. The TRBs are chained, and only the
-last one requests an interrupt.
+Every command and transfer ring holds 16 TRBs, and its last position always
+holds the link TRB. The link TRB returns the controller to the ring's start and
+toggles the producer cycle. Its position must not change between passes. A TRB
+behind a moved link TRB keeps the cycle bit of two passes ago, and the
+controller takes it as new. The driver waits for each command and transfer, so
+the controller has consumed every TRB a wrap reuses. A TRB's buffer never
+crosses a 64 KiB boundary, so a bulk transfer is one TRB per 64 KiB segment.
+The TRBs are chained, and only the last one requests an interrupt.
 
 Every event arrives through the [interrupt dispatch](#interrupt-dispatch). On
 each wake the driver clears the interrupter's pending bit, drains the event
@@ -245,8 +250,53 @@ returns them: a running controller could otherwise write an event into a page
 the root had already reclaimed.
 
 QEMU arm-virt has no IOMMU in this profile, so the composition makes no DMA
-containment claim. No timeout, controller restart, MSI, hub, or hotplug exists
-in either stage.
+containment claim. No timeout, controller restart, MSI, or hotplug exists in
+any stage.
+
+#### Hub stage
+
+The driver walks the bus depth first and in port order. It finishes every device
+behind one port before it reads the next port. For each device it does these
+steps:
+
+1. It resets the device's port. For a root port it writes PORTSC. For a hub port
+   it sends PORT_RESET to the hub, reads the port status once, and clears the
+   reset and connection changes. A port not enabled by that read stops the
+   driver.
+2. It issues Enable Slot, then Address Device. The slot context names the root
+   port and the route string, which holds one hub port in each four bits.
+3. It reads the device descriptor and the configuration, and reports both with
+   the device's slot, root port, route, speed, address, hub slot and hub port.
+4. For a hub, it reads the first 7 bytes of the hub descriptor. It then issues
+   Configure Endpoint, whose slot context states the hub and its port count.
+   Last, it sends SET_CONFIGURATION and powers every port. It configures no
+   other device.
+
+After the last device, the driver reports the device and hub counts, then halts
+the controller. Every device keeps its slot until then.
+
+The first device takes the output device context and the endpoint 0 ring of the
+fixed pages. When the driver addresses a second device, it maps one slot region
+from its DMA account. The region holds one output device context and one
+endpoint 0 ring for each slot the controller has. For qemu-xhci's 64 slots and
+32-byte contexts it takes 20 pages. The `sel4-usb-hub` budget therefore declares
+24 DMA pages in two mappings. In a composition that declares four pages, a
+second device stops the driver.
+
+The driver accepts at most five hub tiers and 15 ports on a hub, the limits of
+the route string. It refuses SuperSpeed hubs and low-speed devices. It does not
+wait for the power-on time a hub descriptor states, and it does not read the
+hub's status change endpoint. A block client in a composition whose bus holds a
+hub stops the driver, because no stage behind a hub serves storage.
+
+`just usb_hub_enumeration_check` boots one `sel4-usb-hub` image twice. The wide
+boot attaches 8 hubs and 50 other devices in three hub tiers. The narrow boot
+attaches 2 hubs and 6 other devices, the first of them without a hub. The judge
+compares the driver's reports with QEMU's trace, one packet capture per device,
+and monitor reads of the controller after the guest finishes. QEMU 11.0.1's
+`usb-hub` is a full-speed hub, so the exam observes no high-speed hub and no
+transaction translator field. QEMU's trace records no slot context, so the exam
+does not observe the hub flag or the port count that Configure Endpoint carries.
 
 #### Boot keyboard stage
 
@@ -351,17 +401,24 @@ A request the ring's authority does not grant gets a refusal line, and no
 command reaches the device. The root copies the authority table and enforces
 no block right.
 
-A READ(10) whose status wrapper reports a failed command status, or whose
-data stage is short, gets a device error. The driver then marks the ring dead,
+A served READ(10) fails in one of three ways:
+
+- its status wrapper reports a failed command status;
+- its data stage is short;
+- a bulk transfer ends with another completion, or the status wrapper is short
+  or names another signature, tag or residue.
+
+Each failure gets a device error. The driver then marks the ring dead,
 settles every outstanding request, and signals the client's completion and
 state notifications. Last, it halts the controller and fails. The death of the
-client takes the same path.
+client takes the same path. The driver recovers no failed command.
 
-A failed transfer during a served READ(10) takes neither path. A stalled data
-stage, a status wrapper with a wrong signature or tag, and a residue mismatch
-stop the driver with `[xhci-driver] fail:`, as in the mass storage stage. The
-driver then publishes no completion, marks no ring dead, and does not halt the
-controller. The driver recovers no failed command.
+Two failures do not take that path. The driver exits with `[xhci-driver] fail:`,
+answers no request and does not halt the controller:
+
+- a transfer event of a served READ(10) never arrives;
+- the storage stage fails before the driver serves.
+
 It serves one ring, one client and one logical unit, with one request on the
 device at a time, and it sends no WRITE or FLUSH.
 
@@ -375,6 +432,16 @@ READ(10) the driver serves to appear once in QEMU's trace, the device's capture
 and the disk image, and the three records to agree. Both boots share one
 manifest, so the exam does not observe that the driver takes its rights from
 the generation.
+
+`just usb_storage_fault_check` boots the same image once, at high speed, with
+the fixture volume. QEMU's `blkdebug` driver fails every read of block 2.
+QEMU's usb-storage then answers that READ(10) with a failed status wrapper
+whose residue is the whole length. The judge requires the device's last
+command to be that READ(10), one controller stop after its status wrapper, and
+the driver's exit with status 1 to end the graph. The root ends the graph
+before the probe prints, so the exam observes neither the client's device
+error nor the dead ring. QEMU stalls no endpoint for an honest driver, so the
+exam observes no stalled data stage.
 
 ### Data volumes
 
