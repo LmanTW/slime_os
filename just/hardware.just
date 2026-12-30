@@ -808,11 +808,11 @@ zenoh_service_limits_honor_check:
 zenoh_service_heap_wiring_check:
     python3 scripts/check/check-zenoh-profile0.py --slice heap-wiring
 
-# Judges that the version 2 closure contract admits the two counts of the Zenoh service as build parameters. The judge reads the
-# declarations of the schema, its generator and the generated bindings: `zenohHolders` and `zenohRows`, the five-name tuple and
-# the two constants. A declaration shows that code exists and not what the builder does, so the scenario exam refuses a malformed
-# count and the later pull requests show the rest. The expectation is scripts/lib/zenoh_counts_exam.py. The recipe fails until
-# the contract change lands.
+# Judges that the holder and row counts of the Zenoh service come from the generation's manifest. The judge reads the
+# declarations of the builder, the knob list of build-support and main.rs, and runs the builder function on synthetic manifests:
+# it exports the counts, exports none for a manifest without the service, and refuses a count that is not a positive integer.
+# `option_env!` end to end is shown by the booted checks of the service. The expectation is scripts/lib/zenoh_counts_exam.py.
+# The recipe fails until the implementation lands.
 [group('hardware')]
 zenoh_service_counts_check:
     python3 scripts/check/check-zenoh-profile0.py --slice counts

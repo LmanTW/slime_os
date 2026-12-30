@@ -7111,14 +7111,14 @@ SERIAL_ACCEPTOR_CASES = 5
 SERIAL_ACCEPTOR_CONTROLS = 79
 
 
-COUNTS_CASES = 8
-COUNTS_CONTROLS = 8
+COUNTS_CASES = 18
+COUNTS_CONTROLS = 12
 
 
 def counts_main(controls_only: bool) -> int:
-    """The declarations that admit the two counts of the Zenoh service as closure build parameters: files read as facts. The
-    controls run first, on synthetic file sets. The slice fails on the contract as it was and passes once the schema, its
-    generator and the generated bindings carry both parameters."""
+    """The counts of the Zenoh service come from the manifest: declarations of the builder, the knob list and `main.rs` read as
+    facts, and the builder function run on synthetic manifests. The controls run first. The slice fails on the files as they
+    were and passes once the builder exports both counts and `main.rs` reads them."""
     exam = zenoh_counts_exam
     try:
         refused_controls = exam.controls()
@@ -7137,12 +7137,12 @@ def counts_main(controls_only: bool) -> int:
         print(f"zenoh profile 0 counts judge: refused {refused_controls} corrupted file sets")
         return 0
     try:
-        cases = exam.check_facts()
+        cases = exam.check_all()
     except exam.CountsError as error:
         fail(f"counts: {error}")
     print(f"[zenoh-profile0] slice=counts cases={cases} controls={refused_controls}")
     devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
-    print("zenoh profile 0 counts check: the closure contract admits zenohHolders and zenohRows as build parameters")
+    print("zenoh profile 0 counts check: the builder derives the holder and row counts from the manifest and main.rs reads them")
     return 0
 
 

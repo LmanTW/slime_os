@@ -150,6 +150,9 @@ def frame_line(label: str, text: str | None = None) -> str:
     return f"stack frame {label} {' '.join(names)}"
 
 
+COUNT_KNOBS = {"HOLDERS": "SLIME_ZENOH_HOLDERS", "ROWS": "SLIME_ZENOH_ROWS"}
+
+
 def built_binding(text: str | None = None) -> None:
     """The built size and the tables the test restates, read from the component.
 
@@ -159,11 +162,15 @@ def built_binding(text: str | None = None) -> None:
     body = _read(MAIN, text)
     _, holders, slots, payload, rows = configs(body)[0]
     for name, value in (("HOLDERS", holders), ("ROWS", rows), ("SLOTS", slots), ("PAYLOAD", payload), ("PAGE_ROWS", 6)):
-        found = re.search(rf"^(?:pub )?const {name}: usize = (\d+);$", body, re.M)
+        # `HOLDERS` and `ROWS` are a literal, or the default of the constant function that reads the manifest's count
+        # (`zenoh-service-counts`). The built size is the default: a build without the variable.
+        knob = COUNT_KNOBS.get(name)
+        form = rf"(?:(\d+)|count\(option_env!\(\"{knob}\"\), (\d+)\))" if knob else r"(\d+)"
+        found = re.search(rf"^(?:pub )?const {name}: usize = {form};$", body, re.M)
         _need(found is not None, f"the component does not declare {name} as `const {name}: usize = <n>;`")
         _need(
-            int(found.group(1)) == value,
-            f"stack: the component declares {name} = {found.group(1)}, the exam measured {value}",
+            int(next(group for group in found.groups() if group is not None)) == value,
+            f"stack: the component declares {name} = {next(group for group in found.groups() if group is not None)}, the exam measured {value}",
         )
     _need(
         sum(body.count(alias) for alias in LINK_ALIASES) == 1,
@@ -433,6 +440,8 @@ def base_main(text: str | None = None) -> str:
     """
     body = _read(MAIN, text)
     body = re.sub(r"^((?:pub )?const PAYLOAD: usize = )\d+;$", r"\g<1>12;", body, flags=re.M)
+    # The controls change the literal, so the form that reads the manifest's count is the literal of its default.
+    body = re.sub(r'^((?:pub )?const (?:HOLDERS|ROWS): usize = )count\(option_env!\("[A-Z_]+"\), (\d+)\);$', r"\g<1>\2;", body, flags=re.M)
     body = body.replace(HEAP_LINK_ALIAS, LINK_ALIAS)
     if ARENA_ARRAY not in body:
         body = body.replace(ARENA_STATIC, "")

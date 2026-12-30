@@ -422,6 +422,15 @@ def check_no_undeclared_build_knobs(
         "SLIME_WRONG_TARGET_EXECUTABLE",
     }
 
+    # Names the closure builder reads from the manifest it builds. They are classified before any build script quotes them, so the
+    # builder change lands without a red gate. A later planning pull request moves both into `CLOSURE_DECLARED` and deletes this
+    # set. The builder pull request cannot do it, because this file is a grader (V3). A name left here after a build script
+    # quotes it is that pull request's defect.
+    PENDING_FIRST_READ = {
+        "SLIME_ZENOH_HOLDERS",
+        "SLIME_ZENOH_ROWS",
+    }
+
     if also_non_keying is not None:
         NON_KEYING[also_non_keying] = "a negative control's second classification"
     classes = {
@@ -429,6 +438,7 @@ def check_no_undeclared_build_knobs(
         "closure parameter": set(CLOSURE_PARAMETERS),
         "non-keying": set(NON_KEYING),
         "legacy pending deletion": set(LEGACY_PENDING_DELETION),
+        "pending first read": set(PENDING_FIRST_READ),
     }
     for knob in sorted(set().union(*classes.values())):
         owners = [name for name, members in classes.items() if knob in members]
@@ -455,6 +465,7 @@ def check_no_undeclared_build_knobs(
         | set(CLOSURE_PARAMETERS)
         | set(NON_KEYING)
         | LEGACY_PENDING_DELETION
+        | PENDING_FIRST_READ
     )
     undeclared = sorted(set(found) - classified)
     if undeclared:
@@ -463,7 +474,7 @@ def check_no_undeclared_build_knobs(
             f"{[(knob, sorted(found[knob])) for knob in undeclared]}; "
             "a knob that changes image bytes belongs in a closure"
         )
-    stale = sorted(classified - set(found))
+    stale = sorted(classified - set(found) - PENDING_FIRST_READ)
     if stale:
         fail(f"classified knob(s) no build script reads: {stale}")
     # The legacy set may only shrink: a knob named legacy must not be reachable

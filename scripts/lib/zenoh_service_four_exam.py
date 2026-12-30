@@ -34,8 +34,11 @@ SAMPLES = arm.SAMPLES
 DECLARED = stack_exam.declared_stack()
 
 FACTS: tuple[facts.Fact, ...] = (
-    ("component-holders", MAIN, r"^pub const HOLDERS: usize = 4;$", "pub const HOLDERS: usize = 4;"),
-    ("component-rows", MAIN, r"^pub const ROWS: usize = 6;$", "pub const ROWS: usize = 6;"),
+    # The counts are literals, or the default of the constant function that reads them from the manifest (`zenoh-service-counts`).
+    ("component-holders", MAIN, r'^pub const HOLDERS: usize = (?:4|count\(option_env!\("SLIME_ZENOH_HOLDERS"\), 4\));$',
+     "pub const HOLDERS: usize = 4;"),
+    ("component-rows", MAIN, r'^pub const ROWS: usize = (?:6|count\(option_env!\("SLIME_ZENOH_ROWS"\), 6\));$',
+     "pub const ROWS: usize = 6;"),
     ("spec-name", SPEC, rf'^\s*name = "{SYSTEM}";$', f'  name = "{SYSTEM}";'),
     ("spec-generation", SPEC, rf"^\s*generation = {arm.FOUR_GENERATION};$", f"  generation = {arm.FOUR_GENERATION};"),
     ("spec-limits", SPEC, r"\bzenohLimits = \{ holders = 4; ringSlots = 4; sampleBytes = 12; keyBytes = 129; localSubscriptions = 3; stackBytes = " + f"{DECLARED}" + r"; \}",

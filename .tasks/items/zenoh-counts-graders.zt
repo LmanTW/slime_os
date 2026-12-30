@@ -1,0 +1,35 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c606-1161-774d-98fe-6f5a34ee9beb" "zenoh-counts-graders" "zenoh-service-core"
+  "Two judges accept the Zenoh service counts before and after they come from the manifest"
+  "`zenoh-service-counts` makes `main.rs` read `HOLDERS` and `ROWS` from the manifest, and the builder export `SLIME_ZENOH_HOLDERS` and `SLIME_ZENOH_ROWS`. Two judges would fail one side of that change. `check-system-image-aggregate.py` refuses a quoted `SLIME_*` name that is in no class, and a classified name that no build script reads, so the builder pull request and the class entry cannot land in either order without a red gate. `zenoh_service_four_exam.py` and `zenoh_stack_exam.py` read `pub const HOLDERS: usize = 4;` and the same for `ROWS` from `main.rs`. This item adds a named pending set to the first and lets the other two accept the literal and the constant function.")
+  with {
+    owns = {
+      "scripts/check/check-system-image-aggregate.py";
+      "scripts/lib/zenoh_service_four_exam.py";
+      "scripts/lib/zenoh_stack_exam.py";
+    };
+    nonGoals = {
+      h.nonGoal "Moving the two names into `CLOSURE_DECLARED` and deleting the pending set. That is a later planning pull request, after the builder reads both names." h.agentDefault;
+      h.nonGoal "The other classes and controls of the aggregate check, and the other facts and controls of the four-holder exam. They are unchanged." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-pending-set-holds-the-two-names"
+        "`PENDING_FIRST_READ` in `check-system-image-aggregate.py` holds `SLIME_ZENOH_HOLDERS` and `SLIME_ZENOH_ROWS`. A name in it is classified, is not reported as read by no build script, and may not be in another class. The gate passes before and after the builder reads the names."
+        { "system_image_closure_aggregate_check"; };
+      h.req "the-exams-accept-both-forms"
+        "The facts `component-holders` and `component-rows` of `zenoh_service_four_exam.py`, and `built_binding` of `zenoh_stack_exam.py`, accept the literal `4` and `6`, and the `count(option_env!(...), default)` form with the default 4 and 6 and the knob of its own count. They refuse another default and the knob of the other count. The four-holder exam keeps 30 cases and 68 controls. The stack exam keeps its pins."
+        { "zenoh_service_four_check"; "zenoh_service_stack_check"; };
+    };
+    acceptance = {
+      h.observed "system_image_closure_aggregate_check";
+      h.observedWhere "zenoh_service_four_check" {
+        h.count "casesObserved" 30;
+        h.count "negativeControlsRefused" 68;
+      };
+      h.observed "zenoh_service_stack_check";
+    };
+  };
+
+item
