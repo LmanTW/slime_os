@@ -302,6 +302,15 @@ and the graph refuses each. A token may not have more or fewer parts than its ki
 canonical decimal. A Zenoh ID must be 1 to 32 lowercase hexadecimal digits. A graph serves one domain and
 refuses another as `wrong-domain`. A key outside `@ros2_lv` is ignored and counted.
 
+`Graph::matched_subscriptions` counts the subscriptions a publisher matches, and `Graph::matched_publishers` counts
+the publishers a subscription matches. A pair matches when both name one topic and one type, whatever their QoS. The
+type hash, the enclave, the namespace, the node and the Zenoh ID are not compared. This is the rule of `rmw_zenoh_cpp`
+0.6.10 `graph_cache.cpp`, which counts every pair that `rmw_qos_profile_check_compatible` does not report as an error.
+The check in rmw_zenoh's own `rmw_qos.cpp` never reports an error. It reports a warning for a transient-local publisher
+against a volatile subscription, and the warning does not change a count. The stricter ROS 2 rule of `rmw_dds_common`,
+which excludes a best-effort publisher from a reliable subscription, is not the rule here. A service server or client is
+not counted. `just zenoh_rmw_graph_match_check` judges the counts. No live `ros2` count is judged.
+
 ### Graph link
 
 `zenoh_rmw_link.rs` carries a graph session over a `ByteLink`. Its type is
@@ -1956,7 +1965,8 @@ arm does not show that the node is running when the shell answers.
 - The plain link, `zenoh_link.rs`, cannot carry a graph session, because it matches `Event` exhaustively.
   The graph link does. No component, composition or QEMU gate runs it, so it is judged on the host over a
   scripted byte stream.
-- The graph holds each entity's QoS and does not match a publisher to a subscription. The link answers
+- The graph counts the subscriptions a publisher matches and the publishers a subscription matches, and raises no
+  matched event. The link answers
   no query, and neither does the service. A client-role plain link declares tokens, as the client role section says, and
   serves a ROS service call, as the section on serving a call over a link says. In one earlier run,
   with no token declared, `ros2 topic list` and `ros2 node list` showed no Slime node, and `ros2 topic echo` received the
