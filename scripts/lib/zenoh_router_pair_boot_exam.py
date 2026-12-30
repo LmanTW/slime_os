@@ -36,6 +36,10 @@ CLOSURE = "sel4-zenoh-router-pair"
 SYSTEM = CLOSURE
 GENERATION = 183
 
+# The two waits the caller makes, as the item names them. The source must hold each as a constant of exactly this value.
+DIAL_DELAY_MS = 1000
+SETTLE_MS = 500
+
 # The call, as the caller is declared to make it. The expectation is computed from these two, never read from a component.
 FIRST, SECOND = 3, 4
 SUM = FIRST + SECOND
@@ -62,6 +66,9 @@ FACTS: tuple[facts.Fact, ...] = (
      f'    {{ holder = "{SERVER}"; transport = "tcp"; address = "127.0.0.1"; port = 7447; }};'),
     ("spec-caller-dials", SPEC, rf'\{{ holder = "{CALLER}"; transport = "tcp";[^\n]*address = "127\.0\.0\.1"; port = 7447;',
      f'    {{ holder = "{CALLER}"; transport = "tcp"; address = "127.0.0.1"; port = 7447; }};'),
+    ("spec-network-service", SPEC, r'\bname = "network-service"; executable = "network-service";', '    { name = "network-service"; executable = "network-service"; dependencies = []; };'),
+    ("spec-pair-listens-on-loopback", SPEC, rf'\{{ holder = "{PAIR}";[^\n]*role = "listener"; backend = "loopback"; localAddress = "127\.0\.0\.1";',
+     f'    {{ holder = "{PAIR}"; role = "listener"; backend = "loopback"; localAddress = "127.0.0.1"; }};'),
     ("spec-no-nic", SPEC, r"^\s*networkInterfaces = \[\];$", "  networkInterfaces = [];"),
     ("manifest-generation", MANIFEST, rf"^\s*generation = {GENERATION};$", f"  generation = {GENERATION};"),
     ("inventory-entry", "contracts/composition-inventory/v1/inventory.zti",
@@ -69,12 +76,12 @@ FACTS: tuple[facts.Fact, ...] = (
      f'    {{\n      composition = "{SYSTEM}";\n      owningGate = "zenoh_router_pair_boot_check";\n    }};'),
     ("closure-source", f"contracts/system-image-closure/v3/closures/{SYSTEM}.zti", rf'^\s*name = "{SYSTEM}";$', f'  name = "{SYSTEM}";'),
     ("test-run-record", f"contracts/system-test-run/v2/runs/{SYSTEM}.zti", rf'^\s*imageClosure = "{SYSTEM}";$', f'  imageClosure = "{SYSTEM}";'),
-    ("pair-takes-the-role-twice", PAIR_MAIN, r"\.with_router_role\(\)[\s\S]*\.with_router_role\(\)", "        .with_router_role()\n        .with_router_role()"),
-    ("server-takes-the-role", SERVER_MAIN, r"\.with_client_role\(\)", "        .with_client_role()"),
-    ("caller-takes-the-role", CALLER_MAIN, r"\.with_client_role\(\)", "        .with_client_role()"),
-    ("caller-dials-late", CALLER_MAIN, r"^const DIAL_DELAY_MS: i64 = (?:[1-9]\d{3,});$", "const DIAL_DELAY_MS: i64 = 1000;"),
+    ("pair-takes-the-role-twice", PAIR_MAIN, r"^\s*\.with_router_role\(\)\n[\s\S]*^\s*\.with_router_role\(\)", "        .with_router_role()\n        .with_router_role()"),
+    ("server-takes-the-role", SERVER_MAIN, r"^\s*\.with_client_role\(\)", "        .with_client_role()"),
+    ("caller-takes-the-role", CALLER_MAIN, r"^\s*\.with_client_role\(\)", "        .with_client_role()"),
+    ("caller-dials-late", CALLER_MAIN, rf"^const DIAL_DELAY_MS: i64 = {DIAL_DELAY_MS};$", f"const DIAL_DELAY_MS: i64 = {DIAL_DELAY_MS};"),
     ("caller-calls-three-and-four", CALLER_MAIN, rf"^const A: i64 = {FIRST};\nconst B: i64 = {SECOND};$", f"const A: i64 = {FIRST};\nconst B: i64 = {SECOND};"),
-    ("caller-waits-to-call", CALLER_MAIN, r"^const SETTLE_MS: i64 = (?:[1-9]\d{2,});$", "const SETTLE_MS: i64 = 500;"),
+    ("caller-waits-to-call", CALLER_MAIN, rf"^const SETTLE_MS: i64 = {SETTLE_MS};$", f"const SETTLE_MS: i64 = {SETTLE_MS};"),
     ("arm-choice", PLANE, r'"zenoh-router-pair-boot"', 'choices=("zenoh-rmw", "zenoh-router-pair-boot")'),
     ("arm-function", PLANE, r"^def run_zenoh_router_pair_boot_arm\(", "def run_zenoh_router_pair_boot_arm(transcript_path: Path | None) -> None:"),
     ("arm-chains", PLANE, r"^ZENOH_ROUTER_PAIR_BOOT_CHAINS\b", "ZENOH_ROUTER_PAIR_BOOT_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = ("),
@@ -105,7 +112,7 @@ OWN = {
 ORDER = {
     PAIR: (
         ("role router", "server connected"), ("server connected", "caller connected"),
-        ("caller connected", "server session open"), ("caller connected", "caller session open"),
+        ("server connected", "server session open"), ("caller connected", "caller session open"),
         ("server session open", "queryable declared"), ("queryable declared", "call forwarded"),
         ("caller session open", "call forwarded"), ("call forwarded", "call answered"), ("call answered", CLOSED),
     ),

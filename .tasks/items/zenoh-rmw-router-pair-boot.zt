@@ -38,7 +38,7 @@ item :: s.Item = (h.task "01a2c58d-cafe-7672-a885-1e4a29a64752" "zenoh-rmw-route
         "The source of `zenoh-router-pair` calls `with_router_role` twice, once for each link, and the sources of `zenoh-router-server` and `zenoh-router-caller` call `with_client_role`. Each component prints its role, `role router` or `role client`, before any other line."
         { "zenoh_router_pair_boot_check"; };
       h.req "the-call-crosses-the-router"
-        "The pair node prints `server connected`, then `caller connected`, then `queryable declared`, then `call forwarded`, then `call answered`. The server prints `service declared` and `call served`. The caller prints `call sent`. The pair node never prints `call ended`, which is what it prints when it holds no queryable and answers the caller itself."
+        "The pair node prints `server connected`, then `caller connected`. It prints `server session open` after `server connected` and `caller session open` after `caller connected`, and the two sessions may open in either order. It prints `queryable declared` after `server session open`, then `call forwarded` after `queryable declared` and `caller session open`, then `call answered`. The server prints `service declared`, then `call served`. The caller prints `session open`, then `call sent`. The pair node never prints `call ended`, which is what it prints when it holds no queryable and answers the caller itself."
         { "zenoh_router_pair_boot_check"; };
       h.req "the-caller-reads-the-sum"
         "The caller calls `add_two_ints` with 3 and 4 and prints `reply sum=7` once. The expected sum is computed in the exam from the two declared integers. A caller that prints no sum, a sum of 0, the sum plus or minus one, or the product 12 fails."
@@ -47,19 +47,19 @@ item :: s.Item = (h.task "01a2c58d-cafe-7672-a885-1e4a29a64752" "zenoh-rmw-route
         "The caller prints `session closing` after `reply sum=7`. Each component ends with `session closed` and prints nothing after it. Neither prints a `fail:` line."
         { "zenoh_router_pair_boot_check"; };
       h.req "the-assumed-order-is-judged"
-        "Nothing in the generation orders the two clients. The pair node takes the first connection it accepts as the server's. The caller dials one second after it starts, and the exam requires that constant, so a caller that dials at once is refused. The caller calls 500 ms after its session opens, and the exam requires that constant. These two waits are guesses that the exam can only check for presence, and a boot is what shows whether they hold."
+        "Nothing in the generation orders the two clients. The pair node takes the first connection it accepts as the server's. The caller dials one second after it starts, so `DIAL_DELAY_MS` is 1000 in its source. The caller calls 500 ms after its session opens, so `SETTLE_MS` is 500. The exam requires each constant at exactly that value on a code line, and a constant in a comment does not match. These two waits are guesses that the exam can only check for presence, and a boot is what shows whether they hold."
         { "zenoh_router_pair_boot_check"; };
       h.req "no-order-across-components"
         "The judge accepts the honest transcript in the six interleavings of the three components' lines, and line by line. It orders each component's lines against its own only."
         { "zenoh_router_pair_boot_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 80 corrupted inputs before it boots. 26 remove one declaration from a synthetic file set. 54 corrupt an honest transcript."
+        "The judge refuses 82 corrupted inputs before it boots. 28 remove one declaration from a synthetic file set. 54 corrupt an honest transcript. The 29 cases are the 28 declarations and the arm."
         { "zenoh_router_pair_boot_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_router_pair_boot_check" {
-        h.count "casesObserved" 27;
-        h.count "negativeControlsRefused" 80;
+        h.count "casesObserved" 29;
+        h.count "negativeControlsRefused" 82;
       };
     };
     decisions = {
@@ -93,6 +93,12 @@ item :: s.Item = (h.task "01a2c58d-cafe-7672-a885-1e4a29a64752" "zenoh-rmw-route
         h.agentDefault;
       h.knownLimit "zenoh_router_pair_boot_check"
         "The network service's engine has four sockets, and a loopback connection takes two. The listener and two connections use all four, so a fifth holder or a second listener cannot be added to this composition. The host test of the service holds the same limit and no boot has shown the booted service allows it."
+        h.agentDefault;
+      h.knownLimit "zenoh_router_pair_boot_check"
+        "The sum is judged by what the caller prints and not by what the server computed. A caller that prints `reply sum=7` with no call, or a server that prints `call served` without a call, passes the exam. The sources are held to the role calls and the two constants, and not to a path from the server's answer to the caller's line."
+        h.agentDefault;
+      h.knownLimit "zenoh_router_pair_boot_check"
+        "The fact patterns match source lines and not behavior. A role call on a line of code satisfies its fact even if the call is never reached, and the exam has no fact that refuses a client-role call in the pair node."
         h.agentDefault;
       h.knownLimit "zenoh_router_pair_boot_check"
         "The exam judges what each component prints and not the bytes the router wrote. A pair node that printed `call forwarded` without forwarding would pass. The host exam `zenoh_rmw_router_pair_check` judges the bytes."
