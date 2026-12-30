@@ -1,0 +1,34 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c61e-8380-76e4-981a-6925a1fb9b69" "zenoh-pair-arm-closure" "zenoh-transport"
+  "Repair the router pair boot arm so the test-run generator can read the closure it builds"
+  "`generate-system-test-runs.py --check` fails on `main` with `cannot resolve the closure named by Attribute(exam, CLOSURE)`. The arm `run_zenoh_router_pair_boot_arm` of `scripts/check/check-sel4-io-network-plane.py`, which `zenoh-rmw-router-pair-boot` landed, binds its exam module to a local name `exam` and writes `build_image(exam.CLOSURE)`. The generator reads each arm's closure from the source with an AST reader. It follows a string, a module-level constant and an attribute of an imported module, and it cannot follow a local alias. Every later arm of the checker is blocked on the same check, because the check fails before it reads the arm.")
+  with {
+    intent = #active;
+    owns = {
+      "scripts/check/check-sel4-io-network-plane.py";
+    };
+    nonGoals = {
+      h.nonGoal "A change to the generator. The generator's reader follows the forms the other arms use, and the arm should use one of them." h.agentDefault;
+      h.nonGoal "A change to the markers, the chains, the pin of `check-sel4-gate-controls.py` or the exam of `zenoh-rmw-router-pair-boot`. The arm keeps its 18 markers and its judge." h.agentDefault;
+      h.nonGoal "A record of the composition `sel4-zenoh-router-pair`. The composition does not exist yet, and its test-run record comes with it." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-arm-names-its-closure-through-the-module"
+        "`run_zenoh_router_pair_boot_arm` passes `zenoh_router_pair_boot_exam.CLOSURE` to `build_image`, the form the arm of `zenoh-router-boot` uses. `generate-system-test-runs.py --check` reads every arm of the checker and reports every record current."
+        { "system_test_run_check"; };
+    };
+    acceptance = {
+      h.observed "system_test_run_check";
+    };
+    decisions = {
+      h.decided "one-line-and-no-generator-change"
+        "The repair changes the argument of one `build_image` call. The generator keeps the forms it reads."
+        "the generator's forms are the ones every other arm already uses, and a generator that followed local aliases would read a name that no reviewer sees at the call site"
+        h.agentDefault
+        { "the-arm-names-its-closure-through-the-module"; };
+    };
+  };
+
+item
