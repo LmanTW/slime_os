@@ -1202,6 +1202,18 @@ duo_gate_control_check:
 zenoh_router_boot_check:
     python3 scripts/check/check-zenoh-profile0.py --slice router-boot
 
+# Judges the composition that runs a router pair node and two clients, and boots it. The pair node listens on 127.0.0.1:7447 over the
+# loopback backend of the network service and accepts two connections: the server's first and the caller's second. It opens a router-role
+# link on each and moves one `add_two_ints` call of 3 and 4 from the caller to the server and the answer back. The judge requires the
+# system spec, the manifest derived from it, the composition inventory row, the test-run record, the components' role calls, the
+# caller's two constants and the arm of the network plane checker, and then runs that arm under QEMU. The arm requires each component to
+# print its role, the pair node to forward and answer the call, the server to serve it and the caller to read the sum 7. The expectation is
+# scripts/lib/zenoh_router_pair_boot_exam.py and the marker chains in scripts/check/check-sel4-io-network-plane.py. The recipe is in no
+# aggregate. It fails until the composition lands.
+[group('hardware')]
+zenoh_router_pair_boot_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice router-pair-boot
+
 # Judges the composition that runs the rmw_zenoh node and its native peer, and boots it. The judge requires the system
 # spec, the manifest derived from it, the composition inventory row, the test-run record and the arm of the network plane
 # checker, and then runs that arm under QEMU. The arm requires each component to publish and receive the sequence numbers

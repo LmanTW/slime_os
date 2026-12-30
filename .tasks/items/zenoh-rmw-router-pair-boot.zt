@@ -1,0 +1,98 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c58d-cafe-7672-a885-1e4a29a64752" "zenoh-rmw-router-pair-boot" "zenoh-transport"
+  "A seL4 composition boots a router pair node and two clients, and one ROS service call crosses it"
+  "The router core, the router-role decoder, the session and link writes, the pair and the shared transport are on `main`, and the network service serves both holders of a two-holder listener row. Each is judged on the host. No component moves a call: the existing nodes only publish, and nothing serves or calls a ROS service over a link in a guest. This item plans a composition of four holders. A router pair node accepts two connections on one listener row that admits two clients, opens a router-role link on each, and steps the pair. A serving client declares the `add_two_ints` queryable and answers one call. A calling client calls it with 3 and 4 and prints the sum it reads. The item pins the lines each component prints and the sum, and the implementation pull request adds the three components and the composition. No byte is compared with a capture, and the guest has not run any of it.")
+  with {
+    owns = {
+      "components/applications/zenoh-router-pair/**";
+      "components/applications/zenoh-router-server/**";
+      "components/applications/zenoh-router-caller/**";
+      "contracts/component-spec/v1/components/zenoh-router-pair.zti";
+      "contracts/component-spec/v1/components/zenoh-router-server.zti";
+      "contracts/component-spec/v1/components/zenoh-router-caller.zti";
+      "contracts/system-spec/v1/systems/sel4-zenoh-router-pair.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-zenoh-router-pair.zti";
+      "contracts/composition-inventory/v1/inventory.zti";
+      "contracts/system-image-closure/v3/closures/sel4-zenoh-router-pair.zti";
+      "contracts/system-test-run/v2/runs/sel4-zenoh-router-pair.zti";
+      "scripts/generate/generate-system-test-runs.py";
+      "Cargo.toml";
+      "Cargo.lock";
+    };
+    nonGoals = {
+      h.nonGoal "Limit of the exam: nothing here has booted. The three components compile for the target and pass clippy with warnings denied, and no QEMU run has judged them. The recipe fails until the composition and its three derived files land, and it boots only on a machine with an installed seL4 prefix." h.agentDefault;
+      h.nonGoal "Limit of the exam: the pair node takes the first connection as the server's by position. The caller's one-second dial delay is the only thing that orders them, and the exam checks that the constant exists, not that it is long enough. A slow server could connect second, and the router would then route the call to the caller." h.agentDefault;
+      h.nonGoal "Limit of the exam: the network service's engine has four sockets, and a loopback connection takes two. The listener and two connections use all four, so a fifth holder or a second listener cannot be added to this composition. The host test of the service holds the same limit and no boot has shown the booted service allows it." h.agentDefault;
+      h.nonGoal "Limit of the exam: the sum is judged by what the caller prints and not by what the server computed. A caller that prints `reply sum=7` with no call, or a server that prints `call served` without a call, passes the exam. The sources are held to the role calls and the two constants, and not to a path from the server's answer to the caller's line." h.agentDefault;
+      h.nonGoal "Limit of the exam: the fact patterns match source lines and not behavior. A role call on a line of code satisfies its fact even if the call is never reached, and the exam has no fact that refuses a client-role call in the pair node." h.agentDefault;
+      h.nonGoal "Limit of the exam: the exam judges what each component prints and not the bytes the router wrote. A pair node that printed `call forwarded` without forwarding would pass. The host exam `zenoh_rmw_router_pair_check` judges the bytes." h.agentDefault;
+      h.nonGoal "A change to the router core, the pair, the shared transport, the links or the network service. This item runs them as they are on `main`." h.agentDefault;
+      h.nonGoal "A stock client, a registry or a wheel. A stock `ros2 service call` against the router is a later item." h.agentDefault;
+      h.nonGoal "A NIC. All four holders run over the loopback backend of the network service, so no packet leaves the guest." h.agentDefault;
+      h.nonGoal "A comparison of any byte with a capture of `rmw_zenohd`. The host exams `zenoh_rmw_router_pair_check` and `zenoh_rmw_router_link_check` judge the bytes." h.agentDefault;
+      h.nonGoal "A second call, a second server, or a call that no queryable holds. The router holds one queryable and one call." h.agentDefault;
+      h.nonGoal "A boot in this pull request chain by the author. The worktree has no installed seL4 prefix of its own, and the three derived files of a new composition come from a generator that needs more memory than the queue allows. The human generates them, and an operator boots the image." h.agentDefault;
+      h.nonGoal "A frozen boot layout for the composition, as `zenoh-router-boot` left it." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-composition-exists"
+        "A system spec `sel4-zenoh-router-pair` of generation 183 runs `init`, `network-service`, `zenoh-router-pair`, `zenoh-router-server` and `zenoh-router-caller`. The pair node declares one loopback listener row on 127.0.0.1:7447 that admits the server as its first holder and the caller as its second. The server and the caller each declare a destination row to that endpoint. The spec declares no network interface. The manifest derived from the spec, the closure source, the test-run record, an inventory row owned by `zenoh_router_pair_boot_check` and the arm of the network plane checker exist."
+        { "zenoh_router_pair_boot_check"; };
+      h.req "each-component-takes-its-role"
+        "The source of `zenoh-router-pair` calls `with_router_role` twice, once for each link, and the sources of `zenoh-router-server` and `zenoh-router-caller` call `with_client_role`. Each component prints its role, `role router` or `role client`, before any other line."
+        { "zenoh_router_pair_boot_check"; };
+      h.req "the-call-crosses-the-router"
+        "The pair node prints `server connected`, then `caller connected`. It prints `server session open` after `server connected` and `caller session open` after `caller connected`, and the two sessions may open in either order. It prints `queryable declared` after `server session open`, then `call forwarded` after `queryable declared` and `caller session open`, then `call answered`. The server prints `service declared`, then `call served`. The caller prints `session open`, then `call sent`. The pair node never prints `call ended`, which is what it prints when it holds no queryable and answers the caller itself."
+        { "zenoh_router_pair_boot_check"; };
+      h.req "the-caller-reads-the-sum"
+        "The caller calls `add_two_ints` with 3 and 4 and prints `reply sum=7` once. The expected sum is computed in the exam from the two declared integers. A caller that prints no sum, a sum of 0, the sum plus or minus one, or the product 12 fails."
+        { "zenoh_router_pair_boot_check"; };
+      h.req "the-caller-closes-the-session"
+        "The caller prints `session closing` after `reply sum=7`. Each component ends with `session closed` and prints nothing after it. Neither prints a `fail:` line."
+        { "zenoh_router_pair_boot_check"; };
+      h.req "the-assumed-order-is-judged"
+        "Nothing in the generation orders the two clients. The pair node takes the first connection it accepts as the server's. The caller dials one second after it starts, so `DIAL_DELAY_MS` is 1000 in its source. The caller calls 500 ms after its session opens, so `SETTLE_MS` is 500. The exam requires each constant at exactly that value on a code line, and a constant in a comment does not match. These two waits are guesses that the exam can only check for presence, and a boot is what shows whether they hold."
+        { "zenoh_router_pair_boot_check"; };
+      h.req "each-component-prints-its-lines-and-no-other"
+        "Each component prints each line the exam lists for it once, and no other line. A line the exam does not list, such as `[zenoh-router-server] session open` or `[zenoh-router-pair] listening`, fails the run."
+        { "zenoh_router_pair_boot_check"; };
+      h.req "no-order-across-components"
+        "The judge accepts the honest transcript in the six interleavings of the three components' lines, and line by line. It orders each component's lines against its own only."
+        { "zenoh_router_pair_boot_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 85 corrupted inputs before it boots. 29 remove one declaration from a synthetic file set. 56 corrupt an honest transcript. The 30 cases are the 29 declarations and the arm."
+        { "zenoh_router_pair_boot_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_router_pair_boot_check" {
+        h.count "casesObserved" 30;
+        h.count "negativeControlsRefused" 85;
+      };
+    };
+    decisions = {
+      h.decided "a-new-pair-component"
+        "The pair node is a crate of its own, `zenoh-router-pair`. `zenoh-router-node` and `zenoh-router-client` stay as they are."
+        "the gate `zenoh_router_boot_check` is bound to them and judges a router that publishes to one client. A router that moves a call changes what the node does, so it cannot share the crate"
+        h.agentDefault
+        { "the-composition-exists"; };
+      h.decided "the-sum-is-computed-here"
+        "The caller sends 3 and 4, and the exam computes the sum 7 from those two integers. It states no sum that a component printed."
+        "a first draft sent 2 and 3, and the exam's own control showed that the product 6 equalled the sum one too high, so two wrong results looked alike. 3 and 4 give a sum of 7 and a product of 12"
+        h.agentDefault
+        { "the-caller-reads-the-sum"; };
+      h.decided "the-order-is-a-guess-the-exam-names"
+        "The caller dials one second late and waits 500 ms before it calls. Both are constants in its source, and the exam holds each by pattern."
+        "the generation orders no two holders, and the exam cannot see time. Naming the guess keeps it from looking like a guarantee"
+        h.agentDefault
+        { "the-assumed-order-is-judged"; };
+      h.decided "grader-first"
+        "The exam, the checker slice, the arm, the gate-controls pin, the recipe and this item land in a planning pull request. The implementation pull request adds the three components and the composition and sets `intent = #active`."
+        "V3 keeps a grader out of the implementation pull request, and `check-zenoh-profile0.py`, the network plane checker and `zenoh_facts.py` each grade bound targets"
+        h.agentDefault
+        { "the-composition-exists"; };
+    };
+  };
+
+item
