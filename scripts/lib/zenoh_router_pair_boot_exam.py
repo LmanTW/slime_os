@@ -66,6 +66,7 @@ FACTS: tuple[facts.Fact, ...] = (
      f'    {{ holder = "{SERVER}"; transport = "tcp"; address = "127.0.0.1"; port = 7447; }};'),
     ("spec-caller-dials", SPEC, rf'\{{ holder = "{CALLER}"; transport = "tcp";[^\n]*address = "127\.0\.0\.1"; port = 7447;',
      f'    {{ holder = "{CALLER}"; transport = "tcp"; address = "127.0.0.1"; port = 7447; }};'),
+    ("spec-init", SPEC, r'\bname = "init"; executable = "init";', '    { name = "init"; executable = "init"; };'),
     ("spec-network-service", SPEC, r'\bname = "network-service"; executable = "network-service";', '    { name = "network-service"; executable = "network-service"; dependencies = []; };'),
     ("spec-pair-listens-on-loopback", SPEC, rf'\{{ holder = "{PAIR}";[^\n]*role = "listener"; backend = "loopback"; localAddress = "127\.0\.0\.1";',
      f'    {{ holder = "{PAIR}"; role = "listener"; backend = "loopback"; localAddress = "127.0.0.1"; }};'),
@@ -237,7 +238,9 @@ def mutations() -> list[tuple[str, list[str]]]:
     out: list[tuple[str, list[str]]] = [
         ("an empty transcript", []),
         ("a line of another component", [*good, "[zenoh-rmw-node] session closed"]),
-        ("a line the exam does not list", [*good[:1], _text(PAIR, "session resumed"), *good[1:]]),
+        ("a line the exam does not list", [*good[:1], _text(PAIR, "listening"), *good[1:]]),
+        ("a line that FORBIDDEN lists", [*good[:1], _text(PAIR, "session resumed"), *good[1:]]),
+        ("a line the server does not list", [*good[:1], _text(SERVER, "session open"), *good[1:]]),
         ("a line repeated", [*good[:1], *good]),
         ("the router answered the caller itself", [*good[:5], _text(PAIR, "call ended"), *good[5:]]),
         ("the caller read no reply", [line if line != _text(CALLER, f"reply sum={SUM}") else _text(CALLER, "no reply") for line in good]),

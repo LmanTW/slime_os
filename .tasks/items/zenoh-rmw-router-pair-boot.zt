@@ -22,6 +22,12 @@ item :: s.Item = (h.task "01a2c58d-cafe-7672-a885-1e4a29a64752" "zenoh-rmw-route
       "Cargo.lock";
     };
     nonGoals = {
+      h.nonGoal "Limit of the exam: nothing here has booted. The three components compile for the target and pass clippy with warnings denied, and no QEMU run has judged them. The recipe fails until the composition and its three derived files land, and it boots only on a machine with an installed seL4 prefix." h.agentDefault;
+      h.nonGoal "Limit of the exam: the pair node takes the first connection as the server's by position. The caller's one-second dial delay is the only thing that orders them, and the exam checks that the constant exists, not that it is long enough. A slow server could connect second, and the router would then route the call to the caller." h.agentDefault;
+      h.nonGoal "Limit of the exam: the network service's engine has four sockets, and a loopback connection takes two. The listener and two connections use all four, so a fifth holder or a second listener cannot be added to this composition. The host test of the service holds the same limit and no boot has shown the booted service allows it." h.agentDefault;
+      h.nonGoal "Limit of the exam: the sum is judged by what the caller prints and not by what the server computed. A caller that prints `reply sum=7` with no call, or a server that prints `call served` without a call, passes the exam. The sources are held to the role calls and the two constants, and not to a path from the server's answer to the caller's line." h.agentDefault;
+      h.nonGoal "Limit of the exam: the fact patterns match source lines and not behavior. A role call on a line of code satisfies its fact even if the call is never reached, and the exam has no fact that refuses a client-role call in the pair node." h.agentDefault;
+      h.nonGoal "Limit of the exam: the exam judges what each component prints and not the bytes the router wrote. A pair node that printed `call forwarded` without forwarding would pass. The host exam `zenoh_rmw_router_pair_check` judges the bytes." h.agentDefault;
       h.nonGoal "A change to the router core, the pair, the shared transport, the links or the network service. This item runs them as they are on `main`." h.agentDefault;
       h.nonGoal "A stock client, a registry or a wheel. A stock `ros2 service call` against the router is a later item." h.agentDefault;
       h.nonGoal "A NIC. All four holders run over the loopback backend of the network service, so no packet leaves the guest." h.agentDefault;
@@ -49,17 +55,20 @@ item :: s.Item = (h.task "01a2c58d-cafe-7672-a885-1e4a29a64752" "zenoh-rmw-route
       h.req "the-assumed-order-is-judged"
         "Nothing in the generation orders the two clients. The pair node takes the first connection it accepts as the server's. The caller dials one second after it starts, so `DIAL_DELAY_MS` is 1000 in its source. The caller calls 500 ms after its session opens, so `SETTLE_MS` is 500. The exam requires each constant at exactly that value on a code line, and a constant in a comment does not match. These two waits are guesses that the exam can only check for presence, and a boot is what shows whether they hold."
         { "zenoh_router_pair_boot_check"; };
+      h.req "each-component-prints-its-lines-and-no-other"
+        "Each component prints each line the exam lists for it once, and no other line. A line the exam does not list, such as `[zenoh-router-server] session open` or `[zenoh-router-pair] listening`, fails the run."
+        { "zenoh_router_pair_boot_check"; };
       h.req "no-order-across-components"
         "The judge accepts the honest transcript in the six interleavings of the three components' lines, and line by line. It orders each component's lines against its own only."
         { "zenoh_router_pair_boot_check"; };
       h.req "controls-are-refused"
-        "The judge refuses 82 corrupted inputs before it boots. 28 remove one declaration from a synthetic file set. 54 corrupt an honest transcript. The 29 cases are the 28 declarations and the arm."
+        "The judge refuses 85 corrupted inputs before it boots. 29 remove one declaration from a synthetic file set. 56 corrupt an honest transcript. The 30 cases are the 29 declarations and the arm."
         { "zenoh_router_pair_boot_check"; };
     };
     acceptance = {
       h.observedWhere "zenoh_router_pair_boot_check" {
-        h.count "casesObserved" 29;
-        h.count "negativeControlsRefused" 82;
+        h.count "casesObserved" 30;
+        h.count "negativeControlsRefused" 85;
       };
     };
     decisions = {
@@ -83,26 +92,6 @@ item :: s.Item = (h.task "01a2c58d-cafe-7672-a885-1e4a29a64752" "zenoh-rmw-route
         "V3 keeps a grader out of the implementation pull request, and `check-zenoh-profile0.py`, the network plane checker and `zenoh_facts.py` each grade bound targets"
         h.agentDefault
         { "the-composition-exists"; };
-    };
-    knownLimits = {
-      h.knownLimit "zenoh_router_pair_boot_check"
-        "Nothing here has booted. The three components compile for the target and pass clippy with warnings denied, and no QEMU run has judged them. The recipe fails until the composition and its three derived files land, and it boots only on a machine with an installed seL4 prefix."
-        h.agentDefault;
-      h.knownLimit "zenoh_router_pair_boot_check"
-        "The pair node takes the first connection as the server's by position. The caller's one-second dial delay is the only thing that orders them, and the exam checks that the constant exists, not that it is long enough. A slow server could connect second, and the router would then route the call to the caller."
-        h.agentDefault;
-      h.knownLimit "zenoh_router_pair_boot_check"
-        "The network service's engine has four sockets, and a loopback connection takes two. The listener and two connections use all four, so a fifth holder or a second listener cannot be added to this composition. The host test of the service holds the same limit and no boot has shown the booted service allows it."
-        h.agentDefault;
-      h.knownLimit "zenoh_router_pair_boot_check"
-        "The sum is judged by what the caller prints and not by what the server computed. A caller that prints `reply sum=7` with no call, or a server that prints `call served` without a call, passes the exam. The sources are held to the role calls and the two constants, and not to a path from the server's answer to the caller's line."
-        h.agentDefault;
-      h.knownLimit "zenoh_router_pair_boot_check"
-        "The fact patterns match source lines and not behavior. A role call on a line of code satisfies its fact even if the call is never reached, and the exam has no fact that refuses a client-role call in the pair node."
-        h.agentDefault;
-      h.knownLimit "zenoh_router_pair_boot_check"
-        "The exam judges what each component prints and not the bytes the router wrote. A pair node that printed `call forwarded` without forwarding would pass. The host exam `zenoh_rmw_router_pair_check` judges the bytes."
-        h.agentDefault;
     };
   };
 

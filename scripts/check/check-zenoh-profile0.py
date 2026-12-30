@@ -4501,7 +4501,7 @@ def rmw_peer_main(controls_only: bool) -> int:
     return 0
 
 
-ROUTER_PAIR_BOOT_CONTROLS = 82
+ROUTER_PAIR_BOOT_CONTROLS = 85
 
 
 def router_pair_boot_main(controls_only: bool) -> int:
