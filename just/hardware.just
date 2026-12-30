@@ -781,6 +781,16 @@ zenoh_service_client_abort_check:
 zenoh_service_server_v2_check:
     python3 scripts/check/check-zenoh-profile0.py --slice server-v2
 
+# Judges the composition that moves one sample of 8176 bytes through the Zenoh service in two chunks, and boots it. A publisher
+# holder publishes the sample in two chunks, a subscriber holder takes it in two, and a peer on a heap link joins it from
+# fragments. The judge requires the three to agree on its length and SHA-256, and the service to print one publication and one
+# delivery for it. The expectation is scripts/lib/zenoh_service_chunks_exam.py. The recipe is in no aggregate. It fails until the
+# composition lands and until the service's `holders.rs` gives a version 2 holder a version 2 loan and prints one line for a
+# chunked sample. That fix merges before the composition does.
+[group('hardware')]
+zenoh_service_chunks_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice service-chunks
+
 # Judges which declared limits a Zenoh service honors. The rule is `Limits::honored_by` in `slime-proto`: every limit is at
 # most its ceiling, and the ring depth equals it, because the core fixes the ring depth in its type. A sample size below the
 # ceiling is honored. The judge reads what the Rust test prints, one line for each declaration it asked about. The

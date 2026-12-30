@@ -1,0 +1,68 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2c57e-7961-716a-9739-e4a2f47b7820" "zenoh-service-chunks" "zenoh-service-client"
+  "A booted Zenoh service moves one sample of 8176 bytes in two chunks between a publisher holder, a subscriber holder and a peer"
+  "The Zenoh service serves a sample of up to 8176 bytes in two chunks, and its server, its heap link and its holder adapter each have a host test. No boot shows it. Every booted holder uses the version 1 adapter and moves 12 bytes, and the one peer of the compositions is a fixed link that cannot join fragments. This item adds a composition with a publisher holder and a subscriber holder on the version 2 adapter and a peer on a heap link. A boot of it moves one sample of 8176 bytes, and the publisher, the subscriber and the peer each print the length and the SHA-256 of the bytes they saw. The service prints one publication and one delivery for the sample, and prints neither for the first chunk of a publication or the second chunk of a take.")
+  with {
+    depends = { "01a2a33a-b30e-74a2-9cb0-b69f494a5d61"; "01a2a6d1-fcd7-715b-bc13-1f34656027ab"; "01a2a755-2aa2-7770-b092-59d0028f268a"; "01a2bb49-6a25-737a-bb9b-819dc42a7fda"; };
+    owns = {
+      "components/applications/zenoh-chunks-publisher/**";
+      "components/applications/zenoh-chunks-subscriber/**";
+      "components/applications/zenoh-chunks-peer/**";
+      "contracts/component-spec/v1/components/zenoh-chunks-publisher.zti";
+      "contracts/component-spec/v1/components/zenoh-chunks-subscriber.zti";
+      "contracts/component-spec/v1/components/zenoh-chunks-peer.zti";
+      "contracts/system-spec/v1/systems/sel4-zenoh-service-chunks.zti";
+      "contracts/generation-manifest/v1/compositions/sel4-zenoh-service-chunks.zti";
+      "contracts/system-image-closure/v3/closures/sel4-zenoh-service-chunks.zti";
+      "contracts/system-test-run/v2/runs/sel4-zenoh-service-chunks.zti";
+      "contracts/composition-inventory/v1/inventory.zti";
+      "Cargo.toml";
+      "Cargo.lock";
+    };
+    nonGoals = {
+      h.nonGoal "A change to `holders.rs`, `main.rs` or any component of the service. The service prints a line for each request of a chunked sample as it does today, and the item that fixes `holders.rs` (the loan version a version 2 holder is given, and the lines printed for a chunk) is Lane A's. This recipe fails on main until that fix lands." h.agentDefault;
+      h.nonGoal "A refused chunk, a holder that stops halfway, and a sample of any length but 8176 bytes. The host test of the server covers them, and this boot shows one sample." h.agentDefault;
+      h.nonGoal "The existing compositions and their judges. They move 12 bytes in one chunk and stay as they are." h.agentDefault;
+      h.nonGoal "A stock peer, a router, and a second boot of the same image. The peer is the repository's own link on a heap." h.agentDefault;
+      h.nonGoal "The release profile and the seL4 stack depth of a service that serves 8176 bytes. The service prints its stack line, and the stack judge reads it in its own item." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-composition-declares-the-exchange"
+        "The system spec of `sel4-zenoh-service-chunks` declares generation 183, two holders `alpha` and `beta` on the executables of the version 2 publisher and subscriber, the peer on the heap link, a limits record of 2 holders, 4 ring slots, 8176 sample bytes, 129 key bytes, 3 local subscriptions and a stack of 65536, and two grant rows on the exchange key: `alpha` publishes it and `beta` subscribes to it. The derived manifest, the closure source, the test-run record and the inventory row name the same composition."
+        { "zenoh_service_chunks_check"; };
+      h.req "one-sample-moves-in-two-chunks-under-qemu"
+        "One boot of the composition prints two attaches and the peer's session. `alpha` publishes one sample of 8176 bytes with sequence 7 and is told it reached 1 holder and that the peer was sent a copy. `beta` takes a sample of sequence 7 and 8176 bytes, and detaches after it took it. `alpha` detaches in a task of its own, and no requirement orders its detach against the delivery. The peer joins a sample of sequence 7 and 8176 bytes from fragments."
+        { "zenoh_service_chunks_check"; };
+      h.req "the-three-readers-agree-on-the-bytes"
+        "`alpha`, `beta` and the peer each print the SHA-256 of the 8176 bytes they saw, and each equals the SHA-256 the judge computes from the seeded payload. A publisher that sent other bytes, a subscriber that took other bytes, or a peer that joined other bytes prints a different digest."
+        { "zenoh_service_chunks_check"; };
+      h.req "the-service-prints-one-line-for-the-sample"
+        "The service prints exactly one `published` line for the sample, with sequence 7, `reached=1` and `peer=sent`, and exactly one `delivered` line, to `beta` on row 0 with sequence 7. It prints no `published` line for the first chunk of the publication and no `delivered` line for the second chunk of the take, no denial, one stack line after every holder detached, and each holder detaches once."
+        { "zenoh_service_chunks_check"; };
+      h.req "controls-are-refused"
+        "The judge refuses 66 corruptions before it boots anything: 17 that remove one declaration from a synthetic file set, and 49 that corrupt the honest transcript in one line each. No two are the same corruption."
+        { "zenoh_service_chunks_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_chunks_check" {
+        h.count "casesObserved" 21;
+        h.count "negativeControlsRefused" 66;
+      };
+    };
+    decisions = {
+      h.decided "a-new-composition-and-no-change-to-the-old-ones"
+        "The sample moves in a new composition `sel4-zenoh-service-chunks`, with its own holders and peer. The four existing compositions, their holders and their judges do not change."
+        "each existing judge pins four samples of 12 bytes, and a grader of a promise changes only through a new item (V4). The version 2 adapter, a heap-link peer and a digest line are also new components, so a new composition shows them with no change to a promise already made"
+        h.agentDefault
+        { "one-sample-moves-in-two-chunks-under-qemu"; };
+      h.decided "each-reader-prints-a-digest-of-what-it-saw"
+        "The publisher, the subscriber and the peer each print the length and the SHA-256 of the bytes they saw, and the judge writes the expected digest from the seed."
+        "the service's own completion says it reached a holder and the peer, and a judge that read only that would take its word. A digest from each reader is a witness the service does not write"
+        h.agentDefault
+        { "the-three-readers-agree-on-the-bytes"; };
+    };
+  };
+
+item

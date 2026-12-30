@@ -1618,6 +1618,52 @@ def run_zenoh_service_fault_arm(transcript_path: Path | None) -> None:
     print("[zenoh-service-fault] chains matched")
 
 
+ZENOH_SERVICE_CHUNKS_CLOSURE = "sel4-zenoh-service-chunks"
+ZENOH_SERVICE_CHUNKS_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("zenoh-service-chunks admission", (r"SLIME_ROOT generation admitted number=183 executables=\d+ instances=\d+ grants=\d+ ",)),
+    ("zenoh-service-chunks grants", (
+        r"\[zenoh-service\] grants rows=2 holders=2",
+        r"\[zenoh-service\] holder attached holder=[a-z-]+ rows=1",
+        r"\[zenoh-service\] holder attached holder=[a-z-]+ rows=1",
+    )),
+    # The component lines are each a chain of one marker, which the gate requires and orders against nothing: the peer, the
+    # publisher and the subscriber are tasks of their own. `zenoh_service_chunks_exam` holds what each line says.
+    ("zenoh-service-chunks publisher", (r"\[alpha\] published sequence=7 len=8176 sha256=[0-9a-f]{64} reached=1 peer=sent",)),
+    ("zenoh-service-chunks subscriber", (r"\[beta\] took sequence=7 len=8176 sha256=[0-9a-f]{64}",)),
+    ("zenoh-service-chunks peer", (r"\[zenoh-chunks-peer\] received sequence=7 len=8176 sha256=[0-9a-f]{64}",)),
+    ("zenoh-service-chunks service", (
+        r"\[zenoh-service\] published holder=alpha row=0 sequence=7 reached=1 peer=sent",
+        r"\[zenoh-service\] delivered holder=beta row=0 sequence=7",
+    )),
+    ("zenoh-service-chunks success", (
+        r"\[zenoh-service\] holder detached holder=[a-z-]+",
+        r"SLIME_GRAPH HEALTHY generation=183 required=\d+ live=0 completed=\d+ failed=0",
+    )),
+)
+
+
+def run_zenoh_service_chunks_arm(transcript_path: Path | None) -> None:
+    """Boot the Zenoh service with a publisher, a subscriber and a peer on a heap link, and print what they said.
+
+    One sample of 8176 bytes moves in two chunks. The chains hold that each component printed its line, and `zenoh_service_chunks_exam`
+    holds what the lines say: the length and SHA-256 of the sample, read by the three components, and the service's one
+    publication and one delivery for it.
+    """
+    fixture = COMPOSITIONS / f"{ZENOH_SERVICE_CHUNKS_CLOSURE}.zti"
+    if not fixture.is_file():
+        fail(f"{fixture.relative_to(ROOT)} does not exist; the {ZENOH_SERVICE_CHUNKS_CLOSURE} composition has not landed")
+    image = build_image(ZENOH_SERVICE_CHUNKS_CLOSURE)
+    terminal = re.compile(ZENOH_SERVICE_CHUNKS_CHAINS[-1][1][-1] + "|" + "|".join(FAILURE_MARKERS))
+    transcript = run_plane(image=image, timeout=TIMEOUT, terminal_condition=terminal, fail=fail, pins_path=PINS)
+    if transcript_path is not None:
+        transcript_path.write_text(transcript, encoding="utf-8")
+    try:
+        match_marker_contract(transcript, ZENOH_SERVICE_CHUNKS_CHAINS, FAILURE_MARKERS, fail)
+    except SystemExit:
+        print(transcript)
+        raise
+
+
 ZENOH_SERVICE_HOSTILE_CLOSURE = "sel4-zenoh-service-hostile"
 ZENOH_SERVICE_HOSTILE_CHAINS: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("zenoh-service-hostile admission", (r"SLIME_ROOT generation admitted number=179 executables=\d+ instances=\d+ grants=\d+ ",)),
@@ -2003,7 +2049,7 @@ def run_http_public_arm(image: Path, transcript_path: Path | None) -> None:
 def main() -> None:
     parser = argparse.ArgumentParser(description="Boot and check the seL4 I/O network proof planes")
     parser.add_argument("--no-build", action="store_true")
-    parser.add_argument("--arm", choices=("authority", "tcp", "local", "lifetime", "service-fault", "driver-reset", "tcp-impairment", "tcp-listener", "tcp-options", "tcp-buffers", "root-diagnostics", "link-mapping", "root-console", "link-wake", "net", "zenoh", "zenoh-service", "zenoh-service-four", "zenoh-service-fault", "zenoh-service-hostile", "zenoh-rmw", "zenoh-router-boot", "zenoh-router-pair-boot", "zenoh-external", "http", "http-public", "all"), default="all")
+    parser.add_argument("--arm", choices=("authority", "tcp", "local", "lifetime", "service-fault", "driver-reset", "tcp-impairment", "tcp-listener", "tcp-options", "tcp-buffers", "root-diagnostics", "link-mapping", "root-console", "link-wake", "net", "zenoh", "zenoh-service", "zenoh-service-four", "zenoh-service-fault", "zenoh-service-hostile", "zenoh-service-chunks", "zenoh-rmw", "zenoh-router-boot", "zenoh-router-pair-boot", "zenoh-external", "http", "http-public", "all"), default="all")
     parser.add_argument("--controls-only", action="store_true", help="zenoh-external arm only: run the judges against their mutated evidence, without QEMU or a listener")
     parser.add_argument("--allow-public", action="store_true", help="explicitly authorize the opt-in public DNS/HTTP smoke")
     parser.add_argument("--http-case", choices=tuple(case.name for case in http_peer.cases()))
@@ -2225,6 +2271,9 @@ def main() -> None:
     if arguments.arm == "zenoh-service-fault":
         run_zenoh_service_fault_arm(arguments.transcript)
         print("zenoh profile 0 service-fault check: a holder faulted and the service reclaimed it")
+    if arguments.arm == "zenoh-service-chunks":
+        run_zenoh_service_chunks_arm(arguments.transcript)
+        print("zenoh profile 0 service-chunks check: a sample of 8176 bytes moved in two chunks and the three components that saw it agree")
     if arguments.arm == "zenoh-service-hostile":
         run_zenoh_service_hostile_arm(arguments.transcript)
         print("zenoh profile 0 service-hostile check: a holder broke the protocol and the service answered it")
