@@ -113,6 +113,9 @@ fn main(_: u32) {
     }
     .unwrap_or_else(|error| fail(attach_reason(error)));
 
+    while clock.millis(monotonic_read().unwrap_or_else(|_| fail(b"clock read"))) < DIAL_DELAY_MS {
+        yield_now();
+    }
     let connection = connect(&mut io, &clock);
     {
         let wire = Wire {
@@ -212,6 +215,10 @@ const CALL_TIMEOUT_MS: u32 = 10_000;
 /// How many pumps the caller waits after its session opens before it calls, so the router holds the server's queryable. A
 /// call that arrives first is answered by the router itself with an empty RESPONSE_FINAL, and the caller prints `no server`.
 const SETTLE_MS: i64 = 500;
+/// How long the caller waits after boot before it dials. The pair node takes the first connection it accepts as the server's, and the
+/// server dials at once, so a caller that dials a full second later is the second. The wait is a guess that the server's first
+/// attempt lands within it; nothing in the generation orders the two components.
+const DIAL_DELAY_MS: i64 = 1000;
 
 /// Drives the link: opens the session, calls the service once the router has had time to hold the server's queryable, prints the
 /// sum the reply holds, and closes the session.
