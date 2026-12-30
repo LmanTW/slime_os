@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2e5f1-7a3c-7b92-8d14-6c0a9e3f5b71" "zenoh-service-c
   "The Zenoh service is built for the holder and row counts of its manifest"
   "`HOLDERS` (4) and `ROWS` (6) are literals in the Zenoh service's `main.rs`. They size the core, the rosters and the tables, so an image that needs more holders edits the source and four exams. The generation already declares both numbers: the holders in the `zenohLimits` of the `zenoh-service` instance and the rows as the `zenohGrants` it lists. The image builder passes no number into a component's build, because it copies the environment without every `SLIME_` variable. This item makes the builder read the two counts from the manifest it builds and export them to the component build as `SLIME_ZENOH_HOLDERS` and `SLIME_ZENOH_ROWS`. `main.rs` reads them in a constant function that fails the build on a value that is not a positive integer. A build with no such variable uses 4 holders and 6 rows, as it does today. No closure contract changes: the manifest is part of the closure identity already.")
   with {
+    intent = #active;
     depends = {
       "01a2d9c0-3b7e-7f14-a5c2-8d6e1f0b9a42";
     };

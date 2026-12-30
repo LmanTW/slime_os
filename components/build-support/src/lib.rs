@@ -68,6 +68,8 @@ const COMPILE_TIME_KNOBS: &[&str] = &[
     "SLIME_RECOVERY_IMAGE",
     "SLIME_NETWORK_FAULT_IN_FLIGHT",
     "SLIME_NETWORK_DRIVER_RESET_IN_FLIGHT",
+    "SLIME_ZENOH_HOLDERS",
+    "SLIME_ZENOH_ROWS",
 ];
 
 /// Select the component target's linker script and propagate the build knobs.
