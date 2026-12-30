@@ -2007,6 +2007,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "slime-component-zenoh-router-caller"
+version = "0.1.0"
+dependencies = [
+ "slime-build-support",
+ "slime-components",
+ "slime-proto",
+ "slime-rt",
+]
+
+[[package]]
 name = "slime-component-zenoh-router-client"
 version = "0.1.0"
 dependencies = [
@@ -2028,6 +2038,16 @@ dependencies = [
 
 [[package]]
 name = "slime-component-zenoh-router-pair"
+version = "0.1.0"
+dependencies = [
+ "slime-build-support",
+ "slime-components",
+ "slime-proto",
+ "slime-rt",
+]
+
+[[package]]
+name = "slime-component-zenoh-router-server"
 version = "0.1.0"
 dependencies = [
  "slime-build-support",
