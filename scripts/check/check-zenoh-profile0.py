@@ -207,6 +207,7 @@ import zenoh_lanes_exam
 import zenoh_links_exam
 import zenoh_liveliness_exam
 import zenoh_link_v3_limits_exam
+import zenoh_counts_exam
 import zenoh_heap_wiring_exam
 import zenoh_lease_start_exam
 import zenoh_link_v3_reader_exam
@@ -7013,6 +7014,41 @@ SERIAL_ACCEPTOR_CASES = 5
 SERIAL_ACCEPTOR_CONTROLS = 79
 
 
+COUNTS_CASES = 8
+COUNTS_CONTROLS = 8
+
+
+def counts_main(controls_only: bool) -> int:
+    """The declarations that admit the two counts of the Zenoh service as closure build parameters: files read as facts. The
+    controls run first, on synthetic file sets. The slice fails on the contract as it was and passes once the schema, its
+    generator and the generated bindings carry both parameters."""
+    exam = zenoh_counts_exam
+    try:
+        refused_controls = exam.controls()
+        item_cases, item_controls = exam.item_pins()
+    except exam.CountsError as error:
+        fail(f"counts: {error}")
+    if exam.CASES != COUNTS_CASES:
+        fail(f"counts: {exam.CASES} declarations, the checker pins {COUNTS_CASES}")
+    if refused_controls != COUNTS_CONTROLS:
+        fail(f"counts: {refused_controls} controls, the checker pins {COUNTS_CONTROLS}")
+    if item_cases and item_cases != COUNTS_CASES:
+        fail(f"counts: the item fixes {item_cases} cases, the checker pins {COUNTS_CASES}")
+    if item_controls and item_controls != COUNTS_CONTROLS:
+        fail(f"counts: the item requires {item_controls} controls, the checker pins {COUNTS_CONTROLS}")
+    if controls_only:
+        print(f"zenoh profile 0 counts judge: refused {refused_controls} corrupted file sets")
+        return 0
+    try:
+        cases = exam.check_facts()
+    except exam.CountsError as error:
+        fail(f"counts: {error}")
+    print(f"[zenoh-profile0] slice=counts cases={cases} controls={refused_controls}")
+    devloop_observations.record(casesObserved=cases, negativeControlsRefused=refused_controls)
+    print("zenoh profile 0 counts check: the closure contract admits zenohHolders and zenohRows as build parameters")
+    return 0
+
+
 HEAP_WIRING_CASES = 20
 HEAP_WIRING_CONTROLS = 20
 
@@ -7266,7 +7302,7 @@ def linkstate_main(controls_only: bool) -> int:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "limits-honor", "heap-wiring", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-graph-match", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "close-full", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
+    parser.add_argument("--slice", choices=(*JUDGES, "composition", "xcheck", "stock", "links", "undeclare", "wildcard", "liveliness", "queries", "tokens", "rmw", "rmw-graph", "rmw-link", "rmw-data", "rmw-data-link", "rmw-client", "rmw-router-link", "rmw-graph-client", "limits-honor", "counts", "heap-wiring", "rmw-service", "rmw-service-link", "rmw-caller", "rmw-durability", "rmw-durability-link", "rmw-link-caller", "rmw-router-forward", "rmw-router-decoder", "rmw-router-session", "rmw-router-link-forward", "rmw-router-pair", "rmw-shared-io", "rmw-client-put", "rmw-graph-put", "rmw-graph-token", "rmw-graph-interest", "rmw-graph-match", "rmw-leb64", "rmw-token", "rmw-entity", "rmw-nodes", "rmw-topics", "rmw-live", "rmw-discover", "rmw-parity-live", "rmw-component", "rmw-peer", "rmw-booted", "router-boot", "subscribers", "qos", "congestion", "priorities", "best-effort", "send-window", "lanes", "link-limits-v3", "grants", "client", "client-v2", "client-v2-io", "client-v2-wire", "client-wire", "client-io", "client-abort", "grants-table", "grants-reader", "server", "server-v2", "grading", "limits", "service-component", "service-booted", "service-peer", "service-four", "service-fault", "service-hostile", "router", "router-link", "close-full", "scouting", "linkstate", "stack-boot", "stack-compositions", "reclaim-release", "service", "service-link", "service-ranges", "service-receive", "service-send", "stored-subscription", "holder-fault", "service-stack", "link-v3-reader", "lost-holder", "tls-dependency", "serial-frame", "serial-link", "serial-device", "serial-acceptor", "lease-start"), required=True)
     parser.add_argument("--controls-only", action="store_true")
     arguments = parser.parse_args()
     if arguments.slice == "composition":
@@ -7461,6 +7497,8 @@ def main() -> int:
         return serial_frame_main(arguments.controls_only)
     if arguments.slice == "serial-link":
         return serial_link_main(arguments.controls_only)
+    if arguments.slice == "counts":
+        return counts_main(arguments.controls_only)
     if arguments.slice == "heap-wiring":
         return heap_wiring_main(arguments.controls_only)
     if arguments.slice == "lease-start":

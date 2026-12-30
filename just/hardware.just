@@ -798,6 +798,15 @@ zenoh_service_limits_honor_check:
 zenoh_service_heap_wiring_check:
     python3 scripts/check/check-zenoh-profile0.py --slice heap-wiring
 
+# Judges that the version 2 closure contract admits the two counts of the Zenoh service as build parameters. The judge reads the
+# declarations of the schema, its generator and the generated bindings: `zenohHolders` and `zenohRows`, the five-name tuple and
+# the two constants. A declaration shows that code exists and not what the builder does, so the scenario exam refuses a malformed
+# count and the later pull requests show the rest. The expectation is scripts/lib/zenoh_counts_exam.py. The recipe fails until
+# the contract change lands.
+[group('hardware')]
+zenoh_service_counts_check:
+    python3 scripts/check/check-zenoh-profile0.py --slice counts
+
 # Judges the Zenoh service core over a link. The core queues a declaration or a publication through the
 # link's single send slot and delivers to its rings after the slot flushed. The judge reads what the Rust
 # test prints. The expectation is scripts/lib/zenoh_service_link_exam.py. The subscribers, links and

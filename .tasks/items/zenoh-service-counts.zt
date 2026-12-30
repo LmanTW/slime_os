@@ -1,0 +1,39 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.task "01a2e5f1-7a3c-7b92-8d14-6c0a9e3f5b71" "zenoh-service-counts" "zenoh-service-core"
+  "A closure sets the holder and row counts the Zenoh service is built for"
+  "`HOLDERS` (4) and `ROWS` (6) are literals in the Zenoh service's `main.rs`. They size the core, the rosters and the tables, so an image that needs more holders edits the source and four exams. The image builder passes no number into a component's build: it copies the environment without every `SLIME_` variable, and a closure selects only fixed build profiles. This item adds two build parameters to the version 2 closure contract, `zenohHolders` and `zenohRows`. A closure carries them in its identity. The builder exports them to the component build as `SLIME_ZENOH_HOLDERS` and `SLIME_ZENOH_ROWS`, and `main.rs` reads them in a constant function that fails the build on a value that is not a positive integer. A closure that sets neither builds the service for 4 holders and 6 rows, as it does today.")
+  with {
+    depends = {
+      "01a2d9c0-3b7e-7f14-a5c2-8d6e1f0b9a42";
+    };
+    owns = {
+      "contracts/system-image-closure/v2/schema.zt";
+      "contracts/system-image-closure/v2/gen_python.zt";
+    };
+    nonGoals = {
+      h.nonGoal "The generated bindings, `scripts/lib/system_image_closure_contract.py`. It is in the grader set of `system_image_closure_gates_check`, so no implementation PR may carry it (V3), and a PR that carries it beside the schema is two classes (V1), which no approval clears. It lands in its own planning PR, which adds a second item that owns it: a binding alone is refused (V4) unless the pull request adds an item. `generate-bindings.py --check system-image-closure` compares the binding with what the schema generates, so whichever of the two merges first leaves that check, and the target `system_image_closure_gates_check`, red until the other merges. I observed it for the binding first: the check exits 1 with `stale generated bindings`. The red window is the gap between two pull requests." h.agentDefault;
+      h.nonGoal "The builder, the knob list and `main.rs`. The contract names the two parameters and the scenario exam judges the vocabulary. The export into a component's build and the constant function are later pull requests, each judged by the exam of this item." h.agentDefault;
+      h.nonGoal "A closure source that sets either parameter. None does yet, so no closure identity moves and no closure source is regenerated." h.agentDefault;
+      h.nonGoal "`PAGE_ROWS`. The root caps a page of the grants read, and that cap is not a count of the service." h.agentDefault;
+      h.nonGoal "The stack the service declares, which stays 65536. A host measure by Lane B (debug, x86_64, scratch) put the need at 50184 for 4 holders and 6 rows, 58978 for 16 and 24, and 70714 for 32 and 48. The depth is flat across the counts and the frames grow, so a closure that sets a count near 32 and 48 needs a larger stack or locals moved to statics. This item admits the parameter and does not bound it by the stack." h.agentDefault;
+    };
+    requirements = {
+      h.req "the-contract-admits-the-two-counts"
+        "The version 2 closure contract admits five build parameters: `generationNumber`, `fabricLimitOverride`, `fabricQosOverride`, `zenohHolders` and `zenohRows`. The schema declares both new names and admits them, and the generator lists and names them. The generated bindings carry the five-name tuple and the constants `PARAMETER_ZENOH_HOLDERS` and `PARAMETER_ZENOH_ROWS`, in that pull request. The strict recipe reads 8 declarations of the schema and its generator, and fails on the contract as it was. The binding is judged by the recipe of a second item, added in the planning pull request that carries the binding. The scenario exam accepts the three names of CP14 or those three and the two counts, and refuses any other set, so it holds before and after the contract change."
+        { "zenoh_service_counts_check"; "system_image_scenario_check"; };
+      h.req "a-malformed-count-is-refused"
+        "The builder refuses a `zenohHolders` or `zenohRows` of 0, of a negative number, or that is not a number. It refuses the name itself until it admits the count, and it refuses the value once it does. A builder that accepts one of the four values fails the exam. The exam refuses 12 malformed parameters: the 8 it refused before and these 4."
+        { "system_image_scenario_check"; };
+    };
+    acceptance = {
+      h.observedWhere "zenoh_service_counts_check" {
+        h.count "casesObserved" 8;
+        h.count "negativeControlsRefused" 8;
+      };
+      h.observed "system_image_scenario_check";
+    };
+  };
+
+item

@@ -84,7 +84,13 @@ ROOT_ROLE_ARM = "sel4-channel-fixture"
 # The negative case whose build the expensive arm proves.
 NEGATIVE_ARM = "sel4-b40-missing"
 
-EXPECTED_PARAMETERS = ("generationNumber", "fabricLimitOverride", "fabricQosOverride")
+# The three parameters CP14 names, and the two counts of the Zenoh service that a later contract change adds. The exam reads which
+# set the contract admits, so it holds before and after that change, and it refuses any set between or beside them.
+BASE_PARAMETERS = ("generationNumber", "fabricLimitOverride", "fabricQosOverride")
+COUNT_PARAMETERS = ("zenohHolders", "zenohRows")
+EXPECTED_PARAMETERS = BASE_PARAMETERS + (
+    COUNT_PARAMETERS if "zenohHolders" in tuple(CONTRACT.BUILD_PARAMETERS) else ()
+)
 
 
 def fail(message: str) -> None:
@@ -131,11 +137,11 @@ def applied(resolved) -> dict:
 
 
 def check_vocabulary() -> None:
-    """The admitted set is exactly the three parameters CP14 names."""
-    if tuple(CONTRACT.BUILD_PARAMETERS) != EXPECTED_PARAMETERS:
+    """The admitted set is exactly the three parameters CP14 names and the two counts of the Zenoh service."""
+    if tuple(CONTRACT.BUILD_PARAMETERS) not in (BASE_PARAMETERS, BASE_PARAMETERS + COUNT_PARAMETERS):
         fail(
             "the closure contract admits build parameters "
-            f"{tuple(CONTRACT.BUILD_PARAMETERS)}; expected {EXPECTED_PARAMETERS}"
+            f"{tuple(CONTRACT.BUILD_PARAMETERS)}; expected {BASE_PARAMETERS} or {BASE_PARAMETERS + COUNT_PARAMETERS}"
         )
 
 
@@ -565,12 +571,24 @@ def check_malformed_refused() -> None:
         ({CONTRACT.PARAMETER_FABRIC_QOS_OVERRIDE: "nope:x:y:z"}, "undeclared route"),
         ({CONTRACT.PARAMETER_FABRIC_QOS_OVERRIDE: "telemetry:nobody:reliability:x"}, "unique participant"),
         ({CONTRACT.PARAMETER_FABRIC_QOS_OVERRIDE: "a:b:c"}, "<route>:<component>:<field>:<value>"),
+        # A count of the Zenoh service is a positive integer. The builder refuses a value that is not one, whether it admits the
+        # name as a count or, before it does, refuses the name itself. A builder that accepts the value fails here.
+        *(
+            ({name: value}, ("positive integer", "not an admitted build parameter"))
+            for name, value in (
+                ("zenohHolders", "0"),
+                ("zenohHolders", "four"),
+                ("zenohRows", "0"),
+                ("zenohRows", "-6"),
+            )
+        ),
     ):
+        needles = needle if isinstance(needle, tuple) else (needle,)
         try:
             BUILDER.apply_parameters(copy.deepcopy(base.manifest), parameters)
         except SystemExit as error:
-            if needle not in str(error):
-                fail(f"{parameters}: wrong refusal {error}; expected {needle!r}")
+            if not any(wanted in str(error) for wanted in needles):
+                fail(f"{parameters}: wrong refusal {error}; expected one of {needles!r}")
             continue
         fail(f"{parameters}: a malformed build parameter was accepted")
 
@@ -711,7 +729,7 @@ print(
     f"{len(EXPECTED_PARAMETERS)} build parameters and refuses any other; "
     f"{scenario_count} scenario closure(s) resolve with identities distinct from their base "
     f"and from each other, changing exactly the manifest fields they name; "
-    f"8 malformed parameters refused; the {len(CONTRACT.BUILD_PROFILES)}-name build-profile "
+    f"{8 + 4} malformed parameters refused; the {len(CONTRACT.BUILD_PROFILES)}-name build-profile "
     "vocabulary is closed with a same-knob conflict and an unadmitted profile both refused; "
     f"all {closure_count} closures' parameters apply to their own manifests; and "
     f"{BYTE_ARM}'s profile moved its component ELF from {base_elf[:12]} to "
