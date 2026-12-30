@@ -1,0 +1,119 @@
+{
+  formatVersion = 1;
+  name = "sel4-zenoh-router-pair";
+  generation = 183;
+  targetRequirement = "aarch64-sel4-qemu-virt";
+  bootAction = "wait-set";
+  bootstrapInstance = "init";
+  bootAttempts = 3;
+  components = [ "init"; "network-service"; "zenoh-router-caller"; "zenoh-router-pair"; "zenoh-router-server"; ];
+  placements = [
+    { component = "init"; spawnBudget = 0; };
+    { component = "network-service"; dependencies = []; };
+    { component = "zenoh-router-caller"; dependencies = []; };
+    { component = "zenoh-router-pair"; dependencies = []; };
+    { component = "zenoh-router-server"; dependencies = []; };
+  ];
+  instances = [
+    { name = "init"; executable = "init"; };
+    { name = "network-service"; executable = "network-service"; dependencies = []; bufferBytePages = 6; bufferCount = 6; mappingCount = 6; loanCount = 6; };
+    { name = "zenoh-router-caller"; executable = "zenoh-router-caller"; dependencies = []; mappingCount = 2; loanCount = 2; };
+    { name = "zenoh-router-pair"; executable = "zenoh-router-pair"; dependencies = []; mappingCount = 2; loanCount = 2; };
+    { name = "zenoh-router-server"; executable = "zenoh-router-server"; dependencies = []; mappingCount = 2; loanCount = 2; };
+  ];
+  grants = [
+    { name = "zenoh-router-caller-control"; capabilityKind = "endpoint"; source = "zenoh-router-caller"; target = "network-service"; rights = [ "send"; "recv"; ]; transferable = false; };
+    { name = "zenoh-router-caller-provision"; capabilityKind = "endpoint"; source = "network-service"; target = "zenoh-router-caller"; rights = [ "send"; "recv"; ]; transferable = true; };
+    { name = "zenoh-router-pair-control"; capabilityKind = "endpoint"; source = "zenoh-router-pair"; target = "network-service"; rights = [ "send"; "recv"; ]; transferable = false; };
+    { name = "zenoh-router-pair-provision"; capabilityKind = "endpoint"; source = "network-service"; target = "zenoh-router-pair"; rights = [ "send"; "recv"; ]; transferable = true; };
+    { name = "zenoh-router-server-control"; capabilityKind = "endpoint"; source = "zenoh-router-server"; target = "network-service"; rights = [ "send"; "recv"; ]; transferable = false; };
+    { name = "zenoh-router-server-provision"; capabilityKind = "endpoint"; source = "network-service"; target = "zenoh-router-server"; rights = [ "send"; "recv"; ]; transferable = true; };
+    { name = "network-service-buffer-factory"; capabilityKind = "sharedBufferFactory"; source = "init"; target = "network-service"; rights = [ "bufferCreate"; ]; transferable = false; };
+  ];
+  slotPins = [
+    { holder = "network-service"; grant = "zenoh-router-caller-control"; slot = 2; reason = "encodedLayout"; };
+    { holder = "network-service"; grant = "zenoh-router-pair-control"; slot = 3; reason = "encodedLayout"; };
+    { holder = "network-service"; grant = "zenoh-router-server-control"; slot = 4; reason = "encodedLayout"; };
+    { holder = "network-service"; grant = "network-service-buffer-factory"; slot = 1; reason = "encodedLayout"; };
+    { holder = "network-service"; grant = "zenoh-router-caller-provision"; slot = 29; reason = "encodedLayout"; };
+    { holder = "network-service"; grant = "zenoh-router-pair-provision"; slot = 30; reason = "encodedLayout"; };
+    { holder = "network-service"; grant = "zenoh-router-server-provision"; slot = 31; reason = "encodedLayout"; };
+  ];
+  extraBindings = [];
+  mintedBindings = [];
+  commandBindings = [];
+  defaultImageBytes = 65536;
+  imageSizes = [ { component = "network-service"; bytes = 262144; }; ];
+  sharedBufferBudgetObject = true;
+  bootLayoutObject = true;
+  interfaceSchemas = [];
+  state = [];
+  notifications = [
+    { name = "zenoh-network-request"; source = "zenoh-router-caller"; target = "network-service"; };
+    { name = "zenoh-router-caller-done"; source = "network-service"; target = "zenoh-router-caller"; };
+    { name = "zenoh-router-pair-done"; source = "network-service"; target = "zenoh-router-pair"; };
+    { name = "zenoh-router-server-done"; source = "network-service"; target = "zenoh-router-server"; };
+  ];
+  notificationBindings = [
+    { grant = "zenoh-network-request"; holder = "zenoh-router-caller"; role = "signal"; slot = 0; };
+    { grant = "zenoh-network-request"; holder = "zenoh-router-pair"; role = "signal"; slot = 1; };
+    { grant = "zenoh-network-request"; holder = "zenoh-router-server"; role = "signal"; slot = 2; };
+    { grant = "zenoh-network-request"; holder = "network-service"; role = "wait"; slot = 0; };
+    { grant = "zenoh-router-caller-done"; holder = "network-service"; role = "signal"; slot = 1; };
+    { grant = "zenoh-router-caller-done"; holder = "zenoh-router-caller"; role = "wait"; slot = 0; };
+    { grant = "zenoh-router-pair-done"; holder = "network-service"; role = "signal"; slot = 2; };
+    { grant = "zenoh-router-pair-done"; holder = "zenoh-router-pair"; role = "wait"; slot = 0; };
+    { grant = "zenoh-router-server-done"; holder = "network-service"; role = "signal"; slot = 3; };
+    { grant = "zenoh-router-server-done"; holder = "zenoh-router-server"; role = "wait"; slot = 0; };
+  ];
+  bootProfiles = [];
+  clockAuthority = [
+    { holder = "network-service"; simulatedAdvance = false; simulatedRead = false; timerQuota = 1; timerUse = true; timerNotification = "zenoh-network-request"; timerBadgeBit = 3; };
+    { holder = "zenoh-router-caller"; simulatedAdvance = false; simulatedRead = false; timerQuota = 1; timerUse = true; timerNotification = "zenoh-router-caller-done"; timerBadgeBit = 4; };
+    { holder = "zenoh-router-pair"; simulatedAdvance = false; simulatedRead = false; timerQuota = 1; timerUse = true; timerNotification = "zenoh-router-pair-done"; timerBadgeBit = 4; };
+    { holder = "zenoh-router-server"; simulatedAdvance = false; simulatedRead = false; timerQuota = 1; timerUse = true; timerNotification = "zenoh-router-server-done"; timerBadgeBit = 4; };
+  ];
+  clockAuthorityObject = true;
+  ioResourceBudget = [];
+  ioResourceBudgetObject = false;
+  networkDestinations = [
+    { holder = "zenoh-router-caller"; transport = "tcp"; addressKind = "ipv4"; address = "127.0.0.1"; port = 7447; rights = [ "connect"; "send"; "recv"; ]; queueDepth = 4; byteBudget = 4096; timerBudget = 1; retryLimit = 2; reconnectLimit = 0; socketLimit = 1; listenerLimit = 0; dnsRecordLimit = 0; };
+    { holder = "zenoh-router-server"; transport = "tcp"; addressKind = "ipv4"; address = "127.0.0.1"; port = 7447; rights = [ "connect"; "send"; "recv"; ]; queueDepth = 4; byteBudget = 4096; timerBudget = 1; retryLimit = 2; reconnectLimit = 0; socketLimit = 1; listenerLimit = 0; dnsRecordLimit = 0; };
+  ];
+  networkDestinationsObject = true;
+  networkApplications = [
+    { holder = "zenoh-router-caller"; controlBinding = "zenoh-router-caller-control"; provisionBinding = "zenoh-router-caller-provision"; supervisionBinding = ""; requestNotification = "zenoh-network-request"; completionNotification = "zenoh-router-caller-done"; role = "client"; backend = "loopback"; localAddress = "0.0.0.0"; localPort = 0; admittedPeer = ""; admittedPeerAddress = ""; rights = []; backlog = 0; acceptedSocketLimit = 0; byteBudget = 0; timerBudget = 0; queueDepth = 0; retryLimit = 0; reconnectLimit = 0; keepaliveMs = 0; idleTimeoutMs = 10000; hopLimit = 64; nagle = true; rxBufferBytes = 2048; txBufferBytes = 2048; };
+    { holder = "zenoh-router-pair"; controlBinding = "zenoh-router-pair-control"; provisionBinding = "zenoh-router-pair-provision"; supervisionBinding = ""; requestNotification = "zenoh-network-request"; completionNotification = "zenoh-router-pair-done"; role = "listener"; backend = "loopback"; localAddress = "127.0.0.1"; localPort = 7447; admittedPeer = "zenoh-router-server"; secondAdmittedPeer = "zenoh-router-caller"; admittedPeerAddress = ""; rights = [ "listen"; "send"; "recv"; ]; backlog = 1; acceptedSocketLimit = 2; byteBudget = 8192; timerBudget = 2; queueDepth = 4; retryLimit = 2; reconnectLimit = 0; keepaliveMs = 0; idleTimeoutMs = 10000; hopLimit = 64; nagle = true; rxBufferBytes = 2048; txBufferBytes = 2048; };
+    { holder = "zenoh-router-server"; controlBinding = "zenoh-router-server-control"; provisionBinding = "zenoh-router-server-provision"; supervisionBinding = ""; requestNotification = "zenoh-network-request"; completionNotification = "zenoh-router-server-done"; role = "client"; backend = "loopback"; localAddress = "0.0.0.0"; localPort = 0; admittedPeer = ""; admittedPeerAddress = ""; rights = []; backlog = 0; acceptedSocketLimit = 0; byteBudget = 0; timerBudget = 0; queueDepth = 0; retryLimit = 0; reconnectLimit = 0; keepaliveMs = 0; idleTimeoutMs = 10000; hopLimit = 64; nagle = true; rxBufferBytes = 2048; txBufferBytes = 2048; };
+  ];
+  networkApplicationsObject = true;
+  networkInterfaces = [];
+  networkInterfacesObject = false;
+  blockRingAuthority = [];
+  blockRingAuthorityObject = false;
+  waitSet = [
+    { waiter = "network-service"; notification = "zenoh-network-request"; badgeBit = 0; kind = "stream"; drainSlot = 2; };
+    { waiter = "network-service"; notification = "zenoh-network-request"; badgeBit = 1; kind = "stream"; drainSlot = 3; };
+    { waiter = "network-service"; notification = "zenoh-network-request"; badgeBit = 2; kind = "stream"; drainSlot = 4; };
+    { waiter = "network-service"; notification = "zenoh-network-request"; badgeBit = 3; kind = "timer"; };
+    { waiter = "zenoh-router-caller"; notification = "zenoh-router-caller-done"; badgeBit = 1; kind = "stream"; drainSlot = 0; };
+    { waiter = "zenoh-router-caller"; notification = "zenoh-router-caller-done"; badgeBit = 4; kind = "timer"; };
+    { waiter = "zenoh-router-pair"; notification = "zenoh-router-pair-done"; badgeBit = 2; kind = "stream"; drainSlot = 0; };
+    { waiter = "zenoh-router-pair"; notification = "zenoh-router-pair-done"; badgeBit = 4; kind = "timer"; };
+    { waiter = "zenoh-router-server"; notification = "zenoh-router-server-done"; badgeBit = 3; kind = "stream"; drainSlot = 0; };
+    { waiter = "zenoh-router-server"; notification = "zenoh-router-server-done"; badgeBit = 4; kind = "timer"; };
+  ];
+  waitSetObject = true;
+  lifecyclePolicy = {
+    initialState = "Initialize";
+    terminalState = "Error";
+    transitions = [ { from = "Initialize"; to = "Running"; }; { from = "Running"; to = "Error"; }; ];
+    restarts = [];
+    dependencies = [];
+    parameters = [ { holder = "network-service"; subject = "network-service"; read = true; write = true; }; ];
+  };
+  recording = [];
+  recordingObject = false;
+  deploymentConstraint = "AArch64 seL4 QEMU Zenoh Profile 0 over loopback TCP without a NIC: a router pair node with two listener links with the router role, a serving client and a calling client. No stock client, liveliness token or physical device claim.";
+  acceptanceCriteria = "The pair node accepts the server and the caller on 127.0.0.1:7447 and opens a router session with each. The caller calls add_two_ints with 3 and 4, the pair node forwards the call to the server and the answer back, the caller reads the sum 7 and closes its session, and every component ends with the session closed.";
+}

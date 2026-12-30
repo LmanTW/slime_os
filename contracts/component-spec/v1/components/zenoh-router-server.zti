@@ -1,0 +1,50 @@
+{
+  formatVersion = 1;
+  name = "zenoh-router-server";
+  componentType = "application";
+  version = "1.0.0";
+  owner = "root";
+  purpose = "Dials the router pair node, takes the client role on a Zenoh Profile 0 link, declares add_two_ints, answers one call with the sum and closes the session.";
+  implementation = {
+    provider = "workspace";
+    binary = "zenoh-router-server";
+    contentHash = "";
+  };
+  provides = [];
+  requires = [ "endpoint"; ];
+  interfaces = [];
+  dependencies = [ "network-service"; ];
+  communication = { semantic = "none"; qos = []; };
+  configuration = [];
+  lifecycle = [ "Initialize"; "Start"; "Running"; "Error"; ];
+  runtime = {
+    executionEnvironment = "aarch64-sel4-qemu-virt";
+    resource = {
+      stackBytes = 16384;
+      spawnBudget = 0;
+      extraThreads = 0;
+      bufferBytePages = 0;
+      bufferCount = 0;
+      mappingCount = 2;
+      loanCount = 2;
+      privatePageQuota = 0;
+    };
+    devices = [];
+  };
+  health = "required";
+  lifetime = "bounded";
+  compatibility = {
+    platform = "aarch64-sel4-qemu-virt";
+    interface = "contracts/interface-schema/v1";
+    dependency = "exact";
+    resource = "atMost";
+    runtime = "exact";
+    qos = "none";
+  };
+  test = {
+    testCondition = "the zenoh_router_pair_boot_check gate boots the sel4-zenoh-router-pair composition";
+    expectedResult = "the server declares the service, serves one call and closes the session";
+    passFailCriteria = "zenoh profile 0 router-pair-boot check";
+    requiredTestEnvironment = "zenoh_router_pair_boot_check";
+  };
+}
