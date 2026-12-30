@@ -200,9 +200,9 @@ fn fail(reason: &[u8]) -> ! {
     exit(1)
 }
 
-/// The call: `add_two_ints` of 2 and 3, as classic CDR (a 4-byte encapsulation header, then two little-endian `int64` values).
-const A: i64 = 2;
-const B: i64 = 3;
+/// The call: `add_two_ints` of 3 and 4, as classic CDR (a 4-byte encapsulation header, then two little-endian `int64` values).
+const A: i64 = 3;
+const B: i64 = 4;
 /// The identity the call carries: the attachment's GID, its sequence number and its timestamp.
 const CALL_GID: [u8; 16] = [0xc4; 16];
 const CALL_SEQUENCE: i64 = 1;
