@@ -559,7 +559,8 @@ does not cover the network attachment, `holders::serve` or `holders::drive`. The
 
 Known limits of the component:
 
-- It is built for at most four holders and six rows. It refuses a table above that, and it serves a table below it.
+- It is built for the holder and row counts of its manifest. The closure builder reads `holders` from the `zenohLimits` of the `zenoh-service` instance and counts the `zenohGrants`. `main.rs` reads both as `HOLDERS` and `ROWS`. A build with no count uses four holders and six rows. It refuses a table above its built counts, and it serves a table below them.
+- The service declares a stack of 65536 bytes, and no check bounds a count by it. A host measure put the need at 58978 bytes for 16 holders and 24 rows. It put the need at 70714 bytes for 32 holders and 48 rows.
 - A settled holder gets no answer once every holder has settled, because the service returns when the roster is done.
   One boot shows a settled holder sending while another holder is still attached: `mallory` detaches, sends an attach, and is
   refused. No boot shows a settled holder sending after the service has returned.
