@@ -42,11 +42,30 @@ slime_rt::entry!(main);
 /// for at most `HOLDERS` holders. The generation declares its own limits. A declaration above any of these is refused at
 /// start, and so is one below `SLOTS`, which the core cannot enforce. A sample size below `PAYLOAD` is honored by the limits
 /// record, and the service holds samples of `PAYLOAD` bytes.
-pub const HOLDERS: usize = 4;
-pub const ROWS: usize = 6;
+pub const HOLDERS: usize = count(option_env!("SLIME_ZENOH_HOLDERS"), 4);
+pub const ROWS: usize = count(option_env!("SLIME_ZENOH_ROWS"), 6);
 pub const SLOTS: usize = 4;
 pub const PAYLOAD: usize = 8176;
 const STACK_BYTES: u32 = 65536;
+
+/// The count a build was given, or `default` when it was given none. The image builder sets the variable from the manifest. A
+/// value that is not digits only, or is zero, fails the build: a size must not fall back to a default.
+const fn count(value: Option<&str>, default: usize) -> usize {
+    let Some(text) = value else {
+        return default;
+    };
+    let bytes = text.as_bytes();
+    let mut total = 0usize;
+    let mut index = 0;
+    while index < bytes.len() {
+        let digit = bytes[index];
+        assert!(digit.is_ascii_digit(), "not a positive integer");
+        total = total * 10 + (digit - b'0') as usize;
+        index += 1;
+    }
+    assert!(total > 0, "not a positive integer");
+    total
+}
 /// The cursor of the grants read that returns the limits record and no row.
 const ZENOH_LIMITS_CURSOR: usize = limits_wire::LIMITS_CURSOR;
 const CEILINGS: Ceilings = Ceilings {

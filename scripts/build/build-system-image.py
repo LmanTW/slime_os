@@ -56,6 +56,29 @@ def write_json(path: Path, value: object) -> None:
     path.write_text(json.dumps(value, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 
 
+# The instance whose limits record sizes the Zenoh service, as `ZENOH_GRANTS_READER_INSTANCE` in generation_resources.py names it.
+ZENOH_SERVICE_INSTANCE = "zenoh-service"
+
+
+def zenoh_environment(manifest: dict) -> dict[str, str]:
+    """The compile-time knobs that size the Zenoh service, read from the manifest the closure builds.
+
+    The holders come from the `zenohLimits` the service instance declares and the rows from the `zenohGrants` the manifest
+    declares, which are the two values the generation hands the service at run time. A manifest with no service instance sets
+    neither, so a build of any other composition is unchanged. A count that is not a positive integer is refused, because a
+    component reads it as a size and a value that does not parse must fail the build and not fall back to a default.
+    """
+    instance = next((entry for entry in manifest.get("instances") or [] if entry.get("name") == ZENOH_SERVICE_INSTANCE), None)
+    declared = instance.get("zenohLimits") if instance is not None else None
+    if not isinstance(declared, dict):
+        return {}
+    counts = {"SLIME_ZENOH_HOLDERS": declared.get("holders"), "SLIME_ZENOH_ROWS": len(manifest.get("zenohGrants") or [])}
+    for knob, count in counts.items():
+        if isinstance(count, bool) or not isinstance(count, int) or count <= 0:
+            fail(f"{knob}: the manifest gives {count!r}, which is not a positive integer")
+    return {knob: str(count) for knob, count in counts.items()}
+
+
 def apply_parameters(manifest: dict, parameters: dict[str, str]) -> dict:
     """Apply the closure's declared build parameters to the derived manifest.
 
@@ -266,6 +289,7 @@ def build(closure: Path, output: Path, *, mutation: str | None = None) -> Path:
         # generation builder's `closure` profile strips any it did not get
         # from here.
         os.environ.update(profile_environment(resolved.build_profiles))
+        os.environ.update(zenoh_environment(resolved.manifest))
         generation_dir = output / "generation"
         generation_dir.mkdir()
         # CP14: the three deltas that used to arrive as ambient environment

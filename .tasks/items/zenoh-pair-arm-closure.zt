@@ -5,6 +5,7 @@ item :: s.Item = (h.task "01a2c61e-8380-76e4-981a-6925a1fb9b69" "zenoh-pair-arm-
   "Repair the router pair boot arm so the test-run generator can read the closure it builds"
   "`generate-system-test-runs.py --check` fails on `main` with `cannot resolve the closure named by Attribute(exam, CLOSURE)`. The arm `run_zenoh_router_pair_boot_arm` of `scripts/check/check-sel4-io-network-plane.py`, which `zenoh-rmw-router-pair-boot` landed, binds its exam module to a local name `exam` and writes `build_image(exam.CLOSURE)`. The generator reads each arm's closure from the source with an AST reader. It follows a string, a module-level constant and an attribute of an imported module, and it cannot follow a local alias. Every later arm of the checker is blocked on the same check, because the check fails before it reads the arm.")
   with {
+    intent = #active;
     owns = {
       "scripts/check/check-sel4-io-network-plane.py";
     };
