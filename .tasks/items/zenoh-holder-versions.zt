@@ -1,0 +1,30 @@
+s ::= import "./schema.zt";
+h ::= import "./helpers.zt";
+
+item :: s.Item = (h.bug "01a2c60c-a795-77bf-9097-94cf54efa1aa" "zenoh-holder-versions" "zenoh-service-core"
+  "The Zenoh service gives a holder loans of the holder's version and prints one line for a chunked sample"
+  "The holder loop of the service, `holders.rs`, has two defects that no booted holder showed, because every booted holder is a version 1 holder that moves 12 bytes in one chunk. First, every loan descriptor carries the version 1 format version. The version 2 adapter requires version 2 in a loan and refuses the descriptor, so a version 2 holder fails its attach and the service prints no `holder attached` line for it. Second, every request goes to the version 1 line writer `exchange_line`, which decodes a version 2 request as version 1. The first chunk of a publication prints `published ... reached=0 peer=none`, and the second chunk of a take reads sample bytes as a header and prints a wrong sequence. This item makes the loan carry the version of the request that attached, and prints a line only for the last chunk of a publication and the first chunk of a take. A version 1 request has chunk 0 and never the more flag, so the four existing compositions print what they printed.")
+  with {
+    owns = {
+      "components/services/zenoh-service/src/holders.rs";
+    };
+    nonGoals = {
+      h.nonGoal "The version 1 module `zenoh_service_server.rs`, `exchange_line` and the text of its lines. The filter sits in `holders.rs` and leaves the line writer alone." h.agentDefault;
+      h.nonGoal "The composition, the three components and the judge of the booted exchange. They are the item `zenoh-service-chunks`, and its recipe is the proof of this item. The recipe fails on main until this item lands, and its implementation pull request does not open before." h.agentDefault;
+      h.nonGoal "A refused chunk on a boot, a second boot of the same image, and the release profile. The host test of the server covers the refusals." h.agentDefault;
+      h.nonGoal "`main.rs`, the stack and the counts of the service. `zenoh-service-counts` owns `main.rs`." h.agentDefault;
+    };
+    requirements = {
+      h.req "a-version-2-holder-attaches"
+        "The loan descriptors of a holder carry the version of the request that attached it. A version 1 holder is given version 1 and a version 2 holder version 2, as each adapter requires. The booted exchange of `zenoh_service_chunks_check` prints a `holder attached` line for each of its two version 2 holders, and no `fail: attach`."
+        { "zenoh_service_chunks_check"; };
+      h.req "one-line-for-a-chunked-sample"
+        "The service prints one `published` line for a sample moved in two chunks, for the last chunk, with `reached=1` and `peer=sent`, and one `delivered` line, for the first chunk of the take, with the sequence of the sample. It prints neither for the first chunk of the publication nor for the second chunk of the take."
+        { "zenoh_service_chunks_check"; };
+    };
+    acceptance = {
+      h.observed "zenoh_service_chunks_check";
+    };
+  };
+
+item
