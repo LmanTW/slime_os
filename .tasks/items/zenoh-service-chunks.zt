@@ -18,6 +18,7 @@ item :: s.Item = (h.task "01a2c57e-7961-716a-9739-e4a2f47b7820" "zenoh-service-c
       "contracts/system-image-closure/v3/closures/sel4-zenoh-service-chunks.zti";
       "contracts/system-test-run/v2/runs/sel4-zenoh-service-chunks.zti";
       "contracts/composition-inventory/v1/inventory.zti";
+      "scripts/generate/generate-system-test-runs.py";
       "Cargo.toml";
       "Cargo.lock";
     };
