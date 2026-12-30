@@ -1785,7 +1785,7 @@ def run_zenoh_router_pair_boot_arm(transcript_path: Path | None) -> None:
         controls = exam.controls()
     except exam.RouterPairBootError as error:
         fail(str(error))
-    image = build_image(exam.CLOSURE)
+    image = build_image(zenoh_router_pair_boot_exam.CLOSURE)
     terminal = re.compile(ZENOH_ROUTER_PAIR_BOOT_CHAINS[-1][1][-1] + "|" + "|".join(FAILURE_MARKERS))
     transcript = run_plane(image=image, timeout=TIMEOUT, terminal_condition=terminal, fail=fail, pins_path=PINS)
     if transcript_path is not None:
